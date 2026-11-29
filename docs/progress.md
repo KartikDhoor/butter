@@ -6,7 +6,14 @@
 - [x] **Session 0.3 (2026-11-29):** Antigravity IDE workflow: project rules for Butter itself, run/debug config
 - [x] **Session 0.4 (2026-11-29):** Core dataclasses: Message, ToolCall, ToolResult, Decision, Risk
 - [x] **Session 0.5 (2026-11-29):** Fake provider + scripted-response helper
-- [ ] **Session 0.6 [HW]:** Hello-world Ollama call via the native adapter
+- [x] **Session 0.6 [HW] (2026-11-29):** Hello-world Ollama call via the native adapter
+
+### Phase 0 Exit Gate: PASSED (2026-11-29)
+- [x] `pip install -e .` works cleanly in editable mode.
+- [x] `butter --version` prints version string `butter 0.1.0`.
+- [x] `pytest` test suite is 100% green with 92% coverage across core and providers.
+- [x] Real Ollama model call succeeds from Python on local GTX 1650 Ti GPU (`docs/benchmarks.md`).
+
 
 ## Phase 1: MVP — The Agent Loop with Read Tools (12 sessions)
 - [ ] **Session 1.1:** Workspace guard: resolve_inside, PathEscape, traversal test corpus

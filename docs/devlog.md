@@ -139,6 +139,40 @@
 ### Follow-ups for Session 0.6 [HW]
 - Hello-world Ollama call via the native adapter (first hardware benchmark on 1650 Ti).
 
+## Session 0.6 [HW] — 2026-11-29
+**Goal:** Hello-world Ollama call via the native adapter — Butter makes its first live model call, and we record the first hardware benchmark.
+
+### What happened
+- Performed target hardware pre-checks:
+  - Ollama service verified active on `http://localhost:11434` (Ollama 0.20.7).
+  - Verified pulled models: `qwen2.5-coder:3b` (1.9 GB) and `qwen2.5-coder:7b-instruct-q4_K_M` (4.7 GB).
+  - Hardware specs: NVIDIA GeForce GTX 1650 Ti (4,096 MiB VRAM), 24 GB System RAM (12.78 GB available).
+- Implemented `OllamaProvider` in `src/butter/providers/ollama.py`:
+  - Implements the `Provider` protocol using standard library `urllib` only (zero new external dependencies).
+  - Supports streaming generation with `on_delta` callback.
+  - Normalizes tool definitions and response tool calls into `ToolCall` dataclasses.
+  - Handles Ollama options (`num_ctx`, `temperature`, `keep_alive`).
+  - Added friendly typed exceptions: `OllamaConnectionError` (with actionable instructions) and `OllamaModelNotFoundError` (suggesting `ollama pull <model>`).
+- Implemented offline automated tests in `tests/test_ollama.py` (7 tests):
+  - Uses mocked HTTP responses (`urllib.request.urlopen`) so CI and standard test suites remain completely offline and fast.
+- Conducted manual live model call with prompt: *"Say hello and name yourself in one sentence."* to `qwen2.5-coder:3b`:
+  - Model Response: *"Hello! I'm Qwen, an AI language model developed by Alibaba Cloud."*
+  - Benchmark recorded in `docs/benchmarks.md`:
+    - Cold load TTFT: 22.36 s, total wall time: 22.78 s.
+    - Warm load TTFT: 2.89 s, total wall time: 3.39 s.
+    - Generation throughput: 34.05 – 40.98 tokens/s.
+    - VRAM usage: 2,433 MiB / 4,096 MiB (fits 100% in GPU VRAM with ~1.5 GB headroom).
+- Phase 0 Exit Gate verified and passed!
+
+### What works now
+- Butter can successfully talk to local LLMs via native Ollama HTTP API without third-party dependencies.
+- Hardware baseline benchmark established and logged.
+- Phase 0 (Setup and Foundations) is 100% complete.
+
+### Follow-ups for Phase 1 / Session 1.1
+- Session 1.1: Workspace guard (`resolve_inside`, `PathEscape`, traversal test corpus).
+
+
 
 
 
