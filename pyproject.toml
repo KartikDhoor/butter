@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "butter-agent"
+version = "0.1.0"
+description = "Terminal-based AI coding agent built for ordinary hardware."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "Kartik"}
+]
+dependencies = [
+    "ollama",
+    "openai",
+    "rich",
+    "prompt_toolkit",
+    "httpx",
+    "pathspec",
+    "beautifulsoup4",
+    "tomli-w",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp"]
+keyring = ["keyring"]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "mypy",
+    "pytest-asyncio",
+]
+
+[project.scripts]
+butter = "butter.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

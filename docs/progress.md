@@ -1,0 +1,38 @@
+# Butter Roadmap Progress Tracker
+
+## Phase 0: Setup and Foundations (6 sessions)
+- [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
+- [ ] **Session 0.2:** Set up ruff, mypy, pytest; first passing test; CI-ready commands in README
+- [ ] **Session 0.3:** Antigravity IDE workflow: project rules for Butter itself, run/debug config
+- [ ] **Session 0.4:** Core dataclasses: Message, ToolCall, ToolResult, Decision, Risk
+- [ ] **Session 0.5:** Fake provider + scripted-response helper
+- [ ] **Session 0.6 [HW]:** Hello-world Ollama call via the native adapter
+
+## Phase 1: MVP — The Agent Loop with Read Tools (12 sessions)
+- [ ] **Session 1.1:** Workspace guard: resolve_inside, PathEscape, traversal test corpus
+- [ ] **Session 1.2:** Tool base class, registry, JSON-schema-subset validator
+- [ ] **Session 1.3:** list_files tool: ignore rules, caps, truncation notice
+- [ ] **Session 1.4:** read_file tool: line numbers, ranges, binary detection
+- [ ] **Session 1.5:** search_files tool: text/regex/glob, 40-match cap
+- [ ] **Session 1.6:** Executor pipeline: validate, guard, run, cap, catch-all
+- [ ] **Session 1.7:** Agent loop v1 against the fake provider: limits, failure counter
+- [ ] **Session 1.8 [HW]:** Real Ollama adapter wired to the loop (streaming, tool calls)
+- [ ] **Session 1.9:** Tool-call repair: JSON-string args, alias keys, type coercion
+- [ ] **Session 1.10:** Minimal CLI: interactive prompt, one-shot mode, Ctrl+C handling
+- [ ] **Session 1.11:** System prompt v1 + error-hint table
+- [ ] **Session 1.12 [HW]:** Run validation tasks 1-4; record timings; fix top failure
+
+## Phase 2: Permissions, Editing, and Shell (14 sessions)
+- [ ] Sessions 2.1 to 2.14
+
+## Phase 3: Rules, Providers, Config, Context (14 sessions)
+- [ ] Sessions 3.1 to 3.14
+
+## Phase 4: Web Tools and Session Memory (12 sessions)
+- [ ] Sessions 4.1 to 4.12
+
+## Phase 5: TUI and MCP (18 sessions)
+- [ ] Sessions 5.1 to 5.18
+
+## Phase 6: Packaging, VS Code, Docs, Release (14 sessions)
+- [ ] Sessions 6.1 to 6.14
