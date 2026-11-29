@@ -22,7 +22,7 @@
 - [x] **Session 1.4 (2026-11-29):** Read tools: list_files, read_file, search_files through the executor pipeline
 - [x] **Session 1.5 (2026-11-29):** Agent loop core: reason-act cycle, limits, and fake provider tests
 - [x] **Session 1.6 (2026-11-29):** Wire agent loop into CLI — interactive chat, single-task execution, transparent tool display, 3B tool repair, and live Ollama verification
-- [ ] **Session 1.7:** System prompt v1 + error-hint table
+- [x] **Session 1.7 (2026-11-29):** Session persistence — SessionStore, crash-safe JSON save/resume, context discipline truncation, and CLI integration (--new)
 - [ ] **Session 1.8 [HW]:** Real Ollama adapter wired to the loop (streaming, tool calls)
 - [ ] **Session 1.9:** Minimal CLI: interactive prompt, one-shot mode, Ctrl+C handling
 - [ ] **Session 1.10 [HW]:** Run validation tasks 1-4; record timings; fix top failure

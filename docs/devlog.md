@@ -412,7 +412,54 @@
 - Automatically drives local `qwen2.5-coder:3b` through the workspace guard and tool executor pipeline, safely exploring files with transparent real-time tool reporting.
 
 ### Follow-ups for Next Session
+- Completed in Session 1.7.
+
+## Session 1.7 — 2026-11-29
+**Goal:** Session persistence — save and resume conversation history so `butter chat` survives across runs.
+
+### What happened
+- Implemented `src/butter/session/store.py`:
+  - `SessionStore`: manages persistent session storage rooted in `<workspace>/.butter/sessions/`.
+  - `save(session_id, messages)`: persists conversations crash-safely by writing to a temporary file (`.tmp`) and atomically replacing the target (`os.replace`), writing serialized `Message` dicts using `Message.to_dict()`.
+  - `load(session_id)`: deserializes JSON session data back into `Message` dataclasses using `Message.from_dict()`.
+  - `SessionCorruptionError`: catches malformed JSON or invalid schema structures with clear error diagnostics rather than crashing.
+  - `list_sessions()`: discovers and enumerates sessions sorted in reverse chronological order (newest first).
+  - `get_most_recent_session_id()`: queries the most recently updated session for automatic CLI resumption.
+  - `prune_old_sessions()`: enforces retention policy, keeping the 30 most recent sessions and pruning older ones.
+  - Context discipline (`truncate_history`, `load_with_budget`): estimates message and history character sizes (~4 chars/token). When loaded history exceeds the character budget (`max_context_chars`, default 16,000 chars), truncates the oldest turns, preserves the initial system prompt, cleans any orphaned tool responses, and inserts a system truncation notice.
+- Exported session classes in `src/butter/session/__init__.py`.
+- Integrated session management into `src/butter/cli.py`:
+  - `butter chat` (or `butter`) resumes the most recent session by default, displaying message count and truncation status.
+  - Added `--new` CLI flag to explicitly start a fresh session even if prior sessions exist.
+  - Interactive chat saves conversation state after every turn.
+  - Added resilient recovery: if a previous session file is corrupted, Butter displays a warning and automatically starts a new session instead of crashing.
+- Implemented unit tests in `tests/test_session.py` (21 test cases) and expanded `tests/test_cli.py`:
+  - Round-trip save and load verification.
+  - Crash-safe temp write and atomic replacement.
+  - Nonexistent session detection (`SessionNotFoundError`).
+  - Corrupt JSON and invalid schema handling (`SessionCorruptionError`).
+  - Reverse chronological listing and retention pruning.
+  - Character estimation for content and tool calls.
+  - Context budget truncation preserving system prompt and dropping orphaned tool responses.
+  - Multi-run CLI chat resumption, `--new` flag, and corrupted session recovery.
+- Verification & Test Coverage:
+  - Total test suite: **175 passed**, 2 skipped in 9.40s.
+  - `src/butter/permissions/`: **100% test coverage** (34/34 statements).
+  - `src/butter/agent/`: **100% test coverage** (74/74 statements).
+  - `src/butter/session/`: **94% test coverage** (164/173 statements).
+  - `src/butter/tools/`: **97% test coverage**.
+  - Overall project coverage: **93%**.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 21 source files.
+
+### What works now
+- Interactive chat sessions persist across restarts.
+- `butter chat` seamlessly resumes past conversations or starts fresh with `butter chat --new`.
+- Long session histories are kept within small-model context budgets with graceful turn truncation.
+
+### Follow-ups for Next Session
 - Proceed to the next roadmap milestone in Phase 1 (system prompt tuning, tool error hints, or validation tasks).
+
 
 
 

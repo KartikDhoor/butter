@@ -8,7 +8,7 @@ from pathlib import Path
 
 from butter import __version__
 from butter.agent import Agent, AgentConfig
-from butter.core import ToolCall, ToolResult
+from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import PermissionPolicy, WorkspaceGuard
 from butter.providers.base import Provider
 from butter.providers.ollama import (
@@ -16,6 +16,7 @@ from butter.providers.ollama import (
     OllamaModelNotFoundError,
     OllamaProvider,
 )
+from butter.session import SessionCorruptionError, SessionStore
 from butter.tools import ToolExecutor, create_default_registry
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
@@ -42,6 +43,11 @@ def create_parser() -> argparse.ArgumentParser:
         "--workspace",
         default=None,
         help="Workspace root path (default: current working directory).",
+    )
+    parser.add_argument(
+        "--new",
+        action="store_true",
+        help="Start a new chat session instead of resuming the most recent one.",
     )
     parser.add_argument(
         "task",
@@ -113,12 +119,52 @@ def run_single_task(agent: Agent, task: str) -> int:
         return 1
 
 
-def run_interactive_chat(agent: Agent) -> int:
-    """Run interactive chat session reading from stdin."""
+def run_interactive_chat(
+    agent: Agent,
+    session_store: SessionStore | None = None,
+    new_session: bool = False,
+) -> int:
+    """Run interactive chat session reading from stdin with session persistence."""
+    store = session_store or SessionStore(workspace=agent.workspace_root)
+    session_id: str
+    session_status: str
+
+    if new_session:
+        session_id = store.create_session_id()
+        agent.messages = []
+        session_status = f"Started new session {session_id}."
+    else:
+        recent_id = store.get_most_recent_session_id()
+        if recent_id:
+            try:
+                loaded_messages, was_truncated = store.load_with_budget(recent_id)
+                agent.messages = loaded_messages
+                session_id = recent_id
+                trunc_note = (
+                    " (earlier history truncated to context budget)"
+                    if was_truncated
+                    else ""
+                )
+                session_status = (
+                    f"Resumed session {session_id} ({len(loaded_messages)} messages){trunc_note}."
+                )
+            except SessionCorruptionError as err:
+                session_id = store.create_session_id()
+                agent.messages = []
+                session_status = (
+                    f"Warning: could not load previous session ({err}). "
+                    f"Started new session {session_id}."
+                )
+        else:
+            session_id = store.create_session_id()
+            agent.messages = []
+            session_status = f"Started new session {session_id}."
+
     print(
         f"Butter v{__version__} | model: {agent.provider.name} | "
         f"workspace: {agent.workspace_root.as_posix()}"
     )
+    print(f"[session] {session_status}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
     while True:
@@ -136,10 +182,18 @@ def run_interactive_chat(agent: Agent) -> int:
             break
 
         try:
+            # Ensure system prompt is present when resuming
+            if agent.messages and agent.messages[0].role != "system":
+                agent.messages.insert(
+                    0, Message(role="system", content=agent.build_system_prompt())
+                )
+
             result = agent.run(
                 user_input, reset=False, on_tool_activity=print_tool_activity
             )
             print(f"\n{result.text}\n")
+            # Save session crash-safely after every turn
+            store.save(session_id, agent.messages)
         except (OllamaConnectionError, OllamaModelNotFoundError) as exc:
             print(f"\n{exc}\n", file=sys.stderr)
         except Exception as exc:
@@ -159,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.task and args.task.strip().lower() != "chat":
         return run_single_task(agent, args.task)
 
-    return run_interactive_chat(agent)
+    return run_interactive_chat(agent, new_session=args.new)
 
 
 if __name__ == "__main__":

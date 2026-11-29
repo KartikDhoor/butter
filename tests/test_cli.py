@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -171,3 +172,74 @@ def test_cli_ollama_model_not_found_error_handling(
     captured = capsys.readouterr()
     assert "Model 'qwen2.5-coder:3b' is not installed" in captured.err
     assert "ollama pull qwen2.5-coder:3b" in captured.err
+
+
+def test_cli_interactive_chat_saves_and_resumes_session(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test interactive chat persists session to disk and resumes it on next run."""
+    # First run: start session, ask question, exit
+    fake_provider1 = FakeProvider(responses=["First response"])
+    inputs1 = iter(["First prompt", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs1))
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider1):
+        exit_code1 = main(["--workspace", str(tmp_path)])
+
+    assert exit_code1 == 0
+    captured1 = capsys.readouterr()
+    assert "[session] Started new session" in captured1.out
+    assert "First response" in captured1.out
+
+    # Verify session file was saved
+    sessions_dir = tmp_path / ".butter" / "sessions"
+    session_files = list(sessions_dir.glob("*.json"))
+    assert len(session_files) == 1
+
+    # Second run: default butter chat resumes previous session
+    fake_provider2 = FakeProvider(responses=["Second response"])
+    inputs2 = iter(["Second prompt", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs2))
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider2):
+        exit_code2 = main(["--workspace", str(tmp_path)])
+
+    assert exit_code2 == 0
+    captured2 = capsys.readouterr()
+    assert "[session] Resumed session" in captured2.out
+    assert "Second response" in captured2.out
+
+    # Third run: --new flag starts fresh instead of resuming
+    fake_provider3 = FakeProvider(responses=["Third response"])
+    inputs3 = iter(["Third prompt", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs3))
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider3):
+        exit_code3 = main(["--workspace", str(tmp_path), "--new"])
+
+    assert exit_code3 == 0
+    captured3 = capsys.readouterr()
+    assert "[session] Started new session" in captured3.out
+
+
+def test_cli_interactive_chat_corrupted_session_recovery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test corrupted previous session file is handled gracefully without crashing."""
+    sessions_dir = tmp_path / ".butter" / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    bad_session = sessions_dir / "20261129_000000_bad.json"
+    bad_session.write_text("{corrupt: json", encoding="utf-8")
+
+    fake_provider = FakeProvider(responses=["Recovered answer"])
+    inputs = iter(["Test prompt", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        exit_code = main(["--workspace", str(tmp_path)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Warning: could not load previous session" in captured.out
+    assert "Started new session" in captured.out
+
