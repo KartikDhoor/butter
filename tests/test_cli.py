@@ -1,9 +1,21 @@
-"""Baseline tests for Butter CLI and version."""
+"""Unit tests for Butter CLI, argument parser, and interactive/task modes."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from butter import __version__
-from butter.cli import create_parser, main
+from butter.cli import (
+    create_parser,
+    format_tool_activity,
+    main,
+)
+from butter.core import Message, ToolCall, ToolResult
+from butter.providers.fake import FakeProvider
+from butter.providers.ollama import OllamaConnectionError, OllamaModelNotFoundError
 
 
 def test_version_string() -> None:
@@ -12,15 +24,12 @@ def test_version_string() -> None:
 
 
 def test_parser_creation() -> None:
-    """Test that parser is constructed with expected program name."""
+    """Test that parser is constructed with expected flags and arguments."""
     parser = create_parser()
     assert parser.prog == "butter"
-
-
-def test_main_default_exit_code() -> None:
-    """Test that main with empty argv exits with 0."""
-    result = main([])
-    assert result == 0
+    args = parser.parse_args(["--model", "custom-model", "my task"])
+    assert args.model == "custom-model"
+    assert args.task == "my task"
 
 
 def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -30,3 +39,135 @@ def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert "butter 0.1.0" in (captured.out + captured.err)
+
+
+def test_format_tool_activity_formatting() -> None:
+    """Test transparent tool execution formatting for terminal display."""
+    call = ToolCall(id="c1", name="read_file", arguments={"path": "src/cli.py"})
+
+    # Successful call without truncation
+    ok_res = ToolResult(ok=True, output="line1\nline2\nline3")
+    formatted_ok = format_tool_activity(call, ok_res)
+    assert "[tool] read_file(path='src/cli.py')" in formatted_ok
+    assert "-> ok (3 lines, 17 chars)" in formatted_ok
+
+    # Successful call with truncation
+    trunc_res = ToolResult(ok=True, output="short", truncated_from=5000)
+    formatted_trunc = format_tool_activity(call, trunc_res)
+    assert "truncated from 5000" in formatted_trunc
+
+    # Erroneous call
+    err_res = ToolResult(ok=False, output="File not found: 'src/cli.py'\nSecond line ignored")
+    formatted_err = format_tool_activity(call, err_res)
+    assert "-> [error] File not found: 'src/cli.py'" in formatted_err
+
+
+def test_cli_single_task_mode_happy_path(capsys: pytest.CaptureFixture[str]) -> None:
+    """Test single task non-interactive execution with FakeProvider."""
+    fake_provider = FakeProvider(responses=["This is a Butter task result."])
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        exit_code = main(["Explain project purpose"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "This is a Butter task result." in captured.out
+
+
+def test_cli_single_task_stuck_exit_code(capsys: pytest.CaptureFixture[str]) -> None:
+    """Test single task mode returns exit code 1 when agent gets stuck."""
+    # FakeProvider returning repeated bad tool calls causing stuck state
+    fake_calls = [
+        Message(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id=f"f_{i}", name="unknown_t", arguments={})],
+        )
+        for i in range(5)
+    ]
+    fake_provider = FakeProvider(responses=fake_calls)
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        exit_code = main(["Will fail repeatedly"])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "Stopped after 3 failed tool calls" in captured.out
+
+
+def test_cli_interactive_chat_mode(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test interactive chat session loop, welcome message, and exit handling."""
+    fake_provider = FakeProvider(responses=["Hello from Butter!"])
+    inputs = iter(["What can you do?", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        exit_code = main([])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Butter v" in captured.out
+    assert "Type a prompt to begin" in captured.out
+    assert "Hello from Butter!" in captured.out
+    assert "Goodbye!" in captured.out
+
+
+def test_cli_interactive_chat_keyboard_interrupt(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test interactive chat session gracefully handles Ctrl+C / EOF."""
+    def raise_interrupt(_: str) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", raise_interrupt)
+
+    with patch("butter.cli.OllamaProvider", return_value=FakeProvider()):
+        exit_code = main(["chat"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Exiting Butter." in captured.out
+
+
+def test_cli_ollama_connection_error_handling(capsys: pytest.CaptureFixture[str]) -> None:
+    """Test friendly error output when Ollama daemon is unreachable."""
+    class FailingProvider:
+        name = "ollama"
+
+        def chat(self, *args: Any, **kwargs: Any) -> Any:
+            raise OllamaConnectionError(
+                "Cannot reach Ollama at http://localhost:11434. "
+                "Start it with 'ollama serve' or open the Ollama app."
+            )
+
+    with patch("butter.cli.OllamaProvider", return_value=FailingProvider()):
+        exit_code = main(["list files"])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "Cannot reach Ollama at http://localhost:11434" in captured.err
+    assert "Start it with 'ollama serve'" in captured.err
+
+
+def test_cli_ollama_model_not_found_error_handling(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Test friendly error output when model is missing."""
+    class MissingModelProvider:
+        name = "ollama"
+
+        def chat(self, *args: Any, **kwargs: Any) -> Any:
+            raise OllamaModelNotFoundError(
+                "Model 'qwen2.5-coder:3b' is not installed in Ollama. "
+                "Run: ollama pull qwen2.5-coder:3b"
+            )
+
+    with patch("butter.cli.OllamaProvider", return_value=MissingModelProvider()):
+        exit_code = main(["list files"])
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert "Model 'qwen2.5-coder:3b' is not installed" in captured.err
+    assert "ollama pull qwen2.5-coder:3b" in captured.err

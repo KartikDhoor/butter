@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from butter.core import Message
+from butter.core import Message, ToolCall, ToolResult
 from butter.providers.base import Provider
 from butter.tools.executor import ToolExecutor
 
@@ -93,6 +94,7 @@ class Agent:
         user_prompt: str,
         reset: bool = True,
         cancel_event: threading.Event | None = None,
+        on_tool_activity: Callable[[ToolCall, ToolResult], None] | None = None,
     ) -> AgentResult:
         """Execute the reason-act loop for a user task.
 
@@ -153,6 +155,9 @@ class Agent:
             for call in calls_to_execute:
                 total_tool_calls += 1
                 result = self.executor.run(call)
+
+                if on_tool_activity is not None:
+                    on_tool_activity(call, result)
 
                 # Append tool result message
                 tool_msg = Message(

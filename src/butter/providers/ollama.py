@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -68,21 +69,24 @@ class OllamaProvider:
             formatted.append(msg_dict)
         return formatted
 
-    def _format_tools_for_ollama(self, tools: list[ToolSpec]) -> list[dict[str, Any]]:
+    def _format_tools_for_ollama(self, tools: list[Any]) -> list[dict[str, Any]]:
         """Wrap Butter tools into Ollama function definitions."""
         formatted: list[dict[str, Any]] = []
         for t in tools:
-            if "type" in t and "function" in t:
-                formatted.append(t)
-            else:
-                formatted.append({
-                    "type": "function",
-                    "function": {
-                        "name": t.get("name", ""),
-                        "description": t.get("description", ""),
-                        "parameters": t.get("parameters", {}),
-                    },
-                })
+            if hasattr(t, "to_ollama_tool"):
+                formatted.append(t.to_ollama_tool(compact=True))
+            elif isinstance(t, dict):
+                if "type" in t and "function" in t:
+                    formatted.append(t)
+                else:
+                    formatted.append({
+                        "type": "function",
+                        "function": {
+                            "name": t.get("name", ""),
+                            "description": t.get("description", ""),
+                            "parameters": t.get("parameters", {}),
+                        },
+                    })
         return formatted
 
     def chat(
@@ -190,6 +194,13 @@ class OllamaProvider:
             raise ProviderError(f"Unexpected error communicating with Ollama: {e}") from e
 
         full_content = "".join(full_content_parts)
+
+        # Fallback text tool-call parser for small models (Part 3 Section 9.3)
+        if not accumulated_tool_calls and full_content:
+            fallback_calls = self._extract_fallback_tool_calls(full_content)
+            if fallback_calls:
+                accumulated_tool_calls.extend(fallback_calls)
+
         return ChatResponse(
             message=Message(
                 role="assistant",
@@ -199,6 +210,46 @@ class OllamaProvider:
             usage=usage,
             finish_reason=finish_reason,
         )
+
+    def _extract_fallback_tool_calls(self, text: str) -> list[ToolCall]:
+        """Extract tool calls embedded in text (Part 3 Section 9.3)."""
+        calls: list[ToolCall] = []
+        snippets = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+        if not snippets:
+            # Try finding top-level JSON-like object with name and arguments
+            raw_match = re.search(r"(\{[^{}]*[\"']?name[\"']?[^{}]*\})", text, re.DOTALL)
+            if raw_match:
+                snippets.append(raw_match.group(1))
+
+        for idx, s in enumerate(snippets):
+            clean = s.strip()
+            # Repair unquoted name values (e.g. "name": list_files)
+            clean = re.sub(
+                r'([\"\'\b]name[\"\'\b]?\s*:\s*)([\'\"]?)([a-zA-Z_][a-zA-Z0-9_]*)([\'\"]?)',
+                r'"name": "\3"',
+                clean,
+            )
+            # Repair single quotes to double quotes if needed
+            clean = re.sub(r"'([^']*)'", r'"\1"', clean)
+            try:
+                data = json.loads(clean)
+                if isinstance(data, dict) and "name" in data:
+                    args = data.get("arguments", {})
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except json.JSONDecodeError:
+                            args = {}
+                    calls.append(
+                        ToolCall(
+                            id=f"text_call_{idx}",
+                            name=str(data["name"]),
+                            arguments=args if isinstance(args, dict) else {},
+                        )
+                    )
+            except json.JSONDecodeError:
+                continue
+        return calls
 
     def list_models(self) -> list[str]:
         """Query Ollama /api/tags and return available model names."""

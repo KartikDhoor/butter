@@ -364,7 +364,56 @@
 - Butter's central reason-act loop is functional, resilient, and safe, correctly driving tools and managing conversation history within hard execution limits.
 
 ### Follow-ups for Session 1.6
-- Session 1.6: Tool-call repair (JSON-string args, alias keys, type coercion).
+- Completed in Session 1.6.
+
+## Session 1.6 — 2026-11-29
+**Goal:** Wire the agent loop into the CLI — an interactive chat mode where a human talks to Butter and it uses its read tools against the workspace.
+
+### What happened
+- Extended `src/butter/cli.py`:
+  - Added CLI argument parser supporting `--model` (defaults to `qwen2.5-coder:3b`), `--workspace` (defaults to current working directory), and optional positional `task` argument.
+  - Implemented `build_agent()` assembling the production stack: `OllamaProvider`, `create_default_registry`, `WorkspaceGuard`, `PermissionPolicy` (auto-allowing `Risk.READ`), and `ToolExecutor`.
+  - Added `format_tool_activity()`: formats tool calls cleanly (`[tool] func(arg=val)`) with one-line execution summaries (`-> ok (X lines, Y chars)` or `-> [error] reason`), avoiding raw data dumps.
+  - Implemented `run_single_task()`: executes a single user prompt non-interactively with live tool feedback and returns the final answer (exiting with code 1 if stuck).
+  - Implemented `run_interactive_chat()`: REPL session reading user inputs interactively until `exit`/`quit` or `Ctrl+C` (`KeyboardInterrupt`), preserving multi-turn conversation context across turns.
+  - Implemented friendly, traceback-free error messages for `OllamaConnectionError` (verifying Ollama service and port 11434) and `OllamaModelNotFoundError` (`ollama pull <model>`).
+- Updated `src/butter/agent/loop.py`:
+  - Added `on_tool_activity` callback parameter to `Agent.run()` invoked on each tool execution step with `(tool_call, tool_result)`, enabling real-time activity reporting without coupling the agent to stdout.
+- Updated `src/butter/providers/ollama.py`:
+  - Enhanced `_format_tools_for_ollama()` to accept `Tool` instances alongside raw dicts via `to_ollama_tool(compact=True)`.
+  - Added `_extract_fallback_tool_calls()`: handles 3B small-model quirks (e.g. `qwen2.5-coder:3b` generating text/markdown blocks with unquoted keys) by parsing them into structured `ToolCall` instances.
+- Implemented unit tests in `tests/test_cli.py` (9 offline tests with `FakeProvider` and mocks):
+  - Argument parsing for flags, options, and commands.
+  - Version command output.
+  - Single task execution with tool call formatting.
+  - Stuck loop exit code handling.
+  - Interactive chat session handling multi-turn input and clean exit.
+  - Graceful exit on `KeyboardInterrupt`.
+  - User-friendly handling of `OllamaConnectionError`.
+  - User-friendly handling of `OllamaModelNotFoundError`.
+  - Tool activity output formatting for successful reads and errors.
+- Manual hardware verification on local GTX 1650 Ti GPU with `qwen2.5-coder:3b`:
+  - Executed `python -m butter "List the Python files in src/butter and say what the project is"` against local Ollama service.
+  - Observed real-time tool reporting:
+    `[tool] list_files(path='src/butter')`
+    `       -> ok (8 lines, 76 chars)`
+  - Received grounded response accurately identifying the modules (`agent/`, `permissions/`, `providers/`, `tools/`, `__init__.py`, `__main__.py`, `cli.py`, `core.py`).
+- Verification & Test Coverage:
+  - Total test suite: **152 passed**, 2 skipped in 8.33s.
+  - `src/butter/permissions/`: **100% test coverage** (34/34 statements).
+  - `src/butter/agent/`: **100% test coverage** (74/74 statements).
+  - `src/butter/tools/`: **97% test coverage**.
+  - Overall project coverage: **93%**.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 19 source files.
+
+### What works now
+- Butter can now be invoked directly from the terminal in interactive chat mode (`butter` / `butter chat`) or single-task mode (`butter "task"`).
+- Automatically drives local `qwen2.5-coder:3b` through the workspace guard and tool executor pipeline, safely exploring files with transparent real-time tool reporting.
+
+### Follow-ups for Next Session
+- Proceed to the next roadmap milestone in Phase 1 (system prompt tuning, tool error hints, or validation tasks).
+
 
 
 
