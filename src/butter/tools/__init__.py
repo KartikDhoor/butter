@@ -9,6 +9,7 @@ from butter.tools.read_tools import (
     create_default_registry,
 )
 from butter.tools.registry import DuplicateToolError, ToolNotFoundError, ToolRegistry
+from butter.tools.repair import DEFAULT_ALIAS_MAP, repair_tool_arguments
 from butter.tools.validator import (
     SchemaValidationError,
     validate_arguments,
@@ -17,6 +18,7 @@ from butter.tools.validator import (
 
 __all__ = [
     "AuditEntry",
+    "DEFAULT_ALIAS_MAP",
     "DuplicateToolError",
     "ListFilesTool",
     "ReadFileTool",
@@ -27,6 +29,7 @@ __all__ = [
     "ToolNotFoundError",
     "ToolRegistry",
     "create_default_registry",
+    "repair_tool_arguments",
     "validate_arguments",
     "validate_schema",
 ]

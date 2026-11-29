@@ -200,6 +200,11 @@ class OllamaProvider:
             fallback_calls = self._extract_fallback_tool_calls(full_content)
             if fallback_calls:
                 accumulated_tool_calls.extend(fallback_calls)
+                # Strip markdown JSON fences from content so small models don't echo
+                cleaned_text = re.sub(
+                    r"```(?:json)?\s*\{.*?\}\s*```", "", full_content, flags=re.DOTALL
+                ).strip()
+                full_content = cleaned_text
 
         return ChatResponse(
             message=Message(

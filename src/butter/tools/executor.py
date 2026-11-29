@@ -11,6 +11,7 @@ from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
 from butter.tools.base import Tool
 from butter.tools.registry import ToolRegistry
+from butter.tools.repair import repair_tool_arguments
 from butter.tools.validator import SchemaValidationError
 
 DEFAULT_PATH_KEYS = {
@@ -170,14 +171,15 @@ class ToolExecutor:
         """
         if isinstance(call, ToolCall):
             tool_name = call.name
-            call_args = dict(call.arguments)
+            raw_arguments: Any = call.arguments
         else:
             tool_name = call
-            call_args = dict(args or {})
+            raw_arguments = args if args is not None else {}
 
         # Step 0: Tool lookup
         tool = self.registry.get(tool_name)
         if tool is None:
+            call_args = dict(raw_arguments) if isinstance(raw_arguments, dict) else {}
             result = ToolResult(
                 ok=False,
                 output=(
@@ -194,7 +196,9 @@ class ToolExecutor:
             )
             return result
 
-        # Step 1: VALIDATE
+        # Step 1: REPAIR & VALIDATE
+        repaired_args, _ = repair_tool_arguments(tool, raw_arguments)
+        call_args = repaired_args
         try:
             self.validate_step(tool, call_args)
         except SchemaValidationError as exc:

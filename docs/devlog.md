@@ -501,7 +501,52 @@
 - Ctrl+C during generation aborts the stream, persists the session, and returns to the prompt without crashing or exiting.
 
 ### Follow-ups for Next Session
-- Proceed to Session 1.9 (tool-call repair: JSON-string args, alias keys, type coercion).
+- Completed in Session 1.9.
+
+## Session 1.9 — 2026-11-29
+**Goal:** Tool-call repair: JSON-string args, alias keys, type coercion (Part 3, Section 9.2).
+
+### What happened
+- Implemented `src/butter/tools/repair.py` matching Part 3 Section 9.2:
+  - `repair_tool_arguments()`: automatic mechanical repair pipeline executing before schema validation without extra model roundtrips.
+  - Parses JSON string arguments, handling code fences (````json ... ````) and unquoted identifiers from small models.
+  - Unwraps stray container envelopes (`{"parameters": {...}}`, `{"arguments": {...}}`, `{"input": {...}}`).
+  - Maps known parameter aliases (`DEFAULT_ALIAS_MAP`) to canonical schema property names (e.g. `filepath`/`file` -> `path`, `query` -> `pattern`, `start` -> `start_line`, `end` -> `end_line`, `filter` -> `glob`).
+  - Normalizes string and path arguments: strips outer quotes and surrounding whitespace (`" 'path' " -> "path"`).
+  - Enforces type coercion: coerces stringified numbers into integer/float, converts boolean strings (`"true"`, `"false"`, `"yes"`, `"no"`, `"1"`, `"0"`), and wraps raw strings into single-element arrays where array expected.
+  - Applies declared schema defaults when optional properties are omitted.
+  - Drops extra unrecognized arguments not declared in the tool's parameter schema.
+- Created `src/butter/agent/repair.py` re-exporting `repair_tool_arguments` per Part 3 Section 2.1 architecture mapping.
+- Integrated argument repair into `ToolExecutor.run()` (`src/butter/tools/executor.py`): incoming calls are repaired before schema validation, confinement, and permission evaluation.
+- Updated `src/butter/providers/ollama.py`: stripped markdown tool blocks from assistant text content when fallback tool calls are extracted to prevent small models from echoing their own previous JSON blocks.
+- Implemented unit tests in `tests/test_repair.py` (12 test cases):
+  - JSON string parsing, code fence removal, and unquoted identifier regex fixing.
+  - Envelope unwrapping for nested and stringified payloads.
+  - Parameter alias mapping for common keys and tool-specific alias overrides.
+  - Path and string quote stripping.
+  - Numerical, boolean, and array type coercion.
+  - Schema default application.
+  - Extra argument filtering.
+  - End-to-end `ToolExecutor` repair integration for `read_file` and `search_files`.
+  - Graceful validation failure on irreparable calls lacking required arguments.
+- Live hardware check on local GTX 1650 Ti GPU with `qwen2.5-coder:3b`:
+  - Verified `read_file` execution through `ToolExecutor` with argument repair.
+- Verification & Test Coverage:
+  - Total test suite: **193 passed**, 2 skipped in 9.85s.
+  - `src/butter/permissions/`: **100% test coverage** (34/34 statements).
+  - `src/butter/agent/`: **100% test coverage** (75/75 statements).
+  - `src/butter/tools/`: **97% test coverage** (`repair.py`: 95%, `executor.py`: 98%, `read_tools.py`: 95%).
+  - `src/butter/session/`: **94% test coverage** (164/173 statements).
+  - Overall project coverage: **94%**.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 23 source files.
+
+### What works now
+- Malformed tool calls from small models (JSON string arguments, stray envelopes, alias keys, stringified numbers/booleans, surrounding quotes) are repaired mechanically before execution.
+
+### Follow-ups for Next Session
+- Proceed to Session 1.10 (system prompt v1 + error-hint table per Part 3 Section 7.7).
+
 
 
 
