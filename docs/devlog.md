@@ -27,3 +27,31 @@
 ### Follow-ups for Session 0.2
 - (a) Remove duplicate `BUTTER_Development_Rules.md` at repo root (canonical file is `.butter/rules/development.md`), and (b) add `butter doctor` placeholder note in architecture/backlog (recorded only, not to build yet).
 
+## Session 0.2 — 2026-11-29
+**Goal:** Finish tooling setup — ruff, mypy, and pytest fully configured with clean baseline.
+
+### What happened
+- Resolved follow-ups from Session 0.1:
+  - Removed duplicate `BUTTER_Development_Rules.md` at repository root (canonical copy confirmed at `.butter/rules/development.md`).
+  - Added `docs/backlog.md` with a placeholder note for `butter doctor` (deferred to v1.1, recorded only).
+- Configured tooling in `pyproject.toml`:
+  - `ruff`: line-length 100, target-version py311, lint selection `["E", "F", "I", "W"]`.
+  - `mypy`: strict configuration targeting `src/butter` (type annotations, disallow untyped defs, warn unused ignores).
+  - `pytest` & `pytest-cov`: test discovery in `tests/`, pythonpath `src`, and automatic coverage reporting with `--cov=butter --cov-report=term-missing`.
+- Installed `mypy` and `pytest-cov` into local development environment.
+- Expanded `tests/test_cli.py` to 4 baseline tests covering version definition, parser instantiation, default invocation exit code, and `--version` output.
+- Verified all tools pass cleanly:
+  - `pytest`: 4 passed with coverage reporting.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all source files.
+- Documented CI-ready commands in `README.md` for testing, linting, type-checking, and CLI invocation.
+
+### What works now
+- Complete development toolchain (`pytest`, `ruff`, `mypy`) is strictly configured and all green.
+- `README.md` contains clear CI/developer instructions.
+- Backlog is established in `docs/backlog.md`.
+
+### Follow-ups for Session 0.3
+- Antigravity IDE workflow: project rules for Butter itself, run/debug configuration.
+
+

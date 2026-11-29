@@ -2,7 +2,7 @@
 
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
-- [ ] **Session 0.2:** Set up ruff, mypy, pytest; first passing test; CI-ready commands in README
+- [x] **Session 0.2 (2026-11-29):** Set up ruff, mypy, pytest; first passing test; CI-ready commands in README
 - [ ] **Session 0.3:** Antigravity IDE workflow: project rules for Butter itself, run/debug config
 - [ ] **Session 0.4:** Core dataclasses: Message, ToolCall, ToolResult, Decision, Risk
 - [ ] **Session 0.5:** Fake provider + scripted-response helper
