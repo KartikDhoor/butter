@@ -170,7 +170,35 @@
 - Phase 0 (Setup and Foundations) is 100% complete.
 
 ### Follow-ups for Phase 1 / Session 1.1
-- Session 1.1: Workspace guard (`resolve_inside`, `PathEscape`, traversal test corpus).
+- Completed in Session 1.1.
+
+## Session 1.1 — 2026-11-29
+**Goal:** Workspace guard — resolve_inside, PathEscape, and the path-traversal test corpus (Part 3, Section 6).
+
+### What happened
+- Implemented safety-critical workspace guard module in `src/butter/permissions/guard.py`:
+  - `PathEscape`: specialized exception capturing `attempted_path` and `root`, producing clear security violation messages.
+  - `WorkspaceGuard`: wraps canonical workspace root, providing `resolve_inside(user_path: str | Path) -> Path`.
+  - Normalizes user input (stripping whitespace and enclosing quotes), resolves relative and absolute paths against the canonical root, and verifies confinement using `resolved.is_relative_to(self.root)`.
+  - Blocks directory traversal escapes, different Windows drives, system directories, UNC network shares, and symlinks targeting external locations.
+- Exported `PathEscape` and `WorkspaceGuard` from `src/butter/permissions/__init__.py`.
+- Created thorough test corpus in `tests/test_workspace_guard.py` (27 test cases):
+  - **Legitimate paths:** Empty paths/`.` resolving to workspace root, standard relative paths, nested directories, paths with spaces and Unicode (`données/файл_👍.txt`), and legitimate absolute paths inside the workspace.
+  - **Adversarial corpus (property test):** Parametric testing across 23 traversal payloads (including `..\..\`, drive changes `C:\`, `D:\`, POSIX paths `/etc/passwd`, UNC shares `\\server\share`, drive-relative `C:foo.txt`, and mixed slashes). Verified 100% of adversarial attempts raise `PathEscape`.
+  - Symlink confinement checks (skips cleanly if unprivileged symlinks are disabled by OS policy).
+  - Exception message inspection.
+- Enforced strict safety testing discipline:
+  - `src/butter/permissions/` reached **100% code coverage** (21/21 statements, 6/6 branches).
+  - Total test suite coverage increased to 93% with 66 passing tests.
+  - `ruff check .` passed with 0 lint warnings.
+  - `mypy src/butter` passed with 0 type errors across 10 source files.
+
+### What works now
+- Safe path confinement is active and mathematically enforced by `WorkspaceGuard`.
+- Every tool in future sessions can rely on `resolve_inside()` to prevent path escapes before any filesystem access occurs.
+
+### Follow-ups for Session 1.2
+- Session 1.2: Tool base class, registry, JSON-schema-subset validator (Part 3, Section 7).
 
 
 

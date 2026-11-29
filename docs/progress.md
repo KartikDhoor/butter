@@ -16,7 +16,7 @@
 
 
 ## Phase 1: MVP — The Agent Loop with Read Tools (12 sessions)
-- [ ] **Session 1.1:** Workspace guard: resolve_inside, PathEscape, traversal test corpus
+- [x] **Session 1.1 (2026-11-29):** Workspace guard: resolve_inside, PathEscape, traversal test corpus
 - [ ] **Session 1.2:** Tool base class, registry, JSON-schema-subset validator
 - [ ] **Session 1.3:** list_files tool: ignore rules, caps, truncation notice
 - [ ] **Session 1.4:** read_file tool: line numbers, ranges, binary detection
