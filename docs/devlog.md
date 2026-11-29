@@ -86,5 +86,33 @@
 ### Follow-ups for Session 0.4
 - Core dataclasses: `Message`, `ToolCall`, `ToolResult`, `Decision`, `Risk` (Part 3, Section 5).
 
+## Session 0.4 — 2026-11-29 (Bonus Session)
+**Goal:** Core dataclasses — Message, ToolCall, ToolResult, Decision, Risk — exactly as specified in Part 3, Section 5, with unit tests.
+
+### What happened
+- Implemented `src/butter/core.py` matching Part 3 Section 5:
+  - `Risk` (str, Enum): `READ`, `WRITE`, `EXEC`, `NETWORK`, `MCP`.
+  - `ToolCall` (`@dataclass(frozen=True)`): `id`, `name`, `arguments`, with `to_dict()` and `from_dict()` serialization helpers.
+  - `Message` (`@dataclass`): `role` (`"system" | "user" | "assistant" | "tool"`), `content`, `tool_calls` (`list[ToolCall]`), `tool_call_id`, `tool_name`, `meta` (`dict`), with `to_dict()` and `from_dict()`.
+  - `ToolResult` (`@dataclass`): `ok`, `output`, `truncated_from`, `changed_files`, with `to_dict()` and `from_dict()`.
+  - `Decision` (`@dataclass(frozen=True)`): `allowed`, `reason`, `remember`, with `to_dict()` and `from_dict()`.
+- Exported all core models in `src/butter/__init__.py`.
+- Created comprehensive unit tests in `tests/test_core.py` (16 test cases):
+  - Model construction with both default and explicit values.
+  - Immutability guarantees on `ToolCall` and `Decision`.
+  - JSON round-trip equality for `Message` (including nested `ToolCall` instances) and `ToolCall`.
+  - `Risk` enum string values and string subclass behaviors.
+- Verified test suite and static analysis:
+  - `pytest`: 20 passed in 0.59s (91% overall coverage, 100% on `core.py`).
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 4 source files.
+
+### What works now
+- Core agent data structures are fully defined, strictly typed, frozen where specified, and verified with serialization round-trip tests.
+
+### Follow-ups for Session 0.5
+- Fake provider + scripted-response helper (Part 3, Section 11.6).
+
+
 
 
