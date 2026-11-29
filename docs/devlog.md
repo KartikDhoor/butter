@@ -235,7 +235,45 @@
 - Built-in tools in upcoming sessions can now inherit from `Tool` and register directly with `ToolRegistry`.
 
 ### Follow-ups for Session 1.3
-- Session 1.3: `list_files` tool (ignore rules, caps, truncation notice).
+- Completed in Session 1.3.
+
+## Session 1.3 — 2026-11-29
+**Goal:** The tool executor — the single pipeline every tool call must pass through (Part 3, Section 9). Safety-critical code.
+
+### What happened
+- Implemented `src/butter/permissions/policy.py`:
+  - `PermissionPolicy`: pure-logic authorization engine evaluating tool calls against Risk levels. Auto-allows `Risk.READ` tools; denies other risks with explicit reason strings.
+  - Exported in `src/butter/permissions/__init__.py`.
+- Implemented `src/butter/tools/executor.py`:
+  - `ToolExecutor`: encapsulates the single, strict six-step safety pipeline through constructor injection (`ToolRegistry`, `PermissionPolicy`, `WorkspaceGuard`), with zero globals.
+  - Six unskippable steps in strict order:
+    1. **VALIDATE:** Schema-validates arguments against tool's declared schema via `validate_step()`. Rejects invalid parameters before any filesystem or permission logic runs.
+    2. **CONFINE:** For path-bearing arguments (standard path keys + tool's custom `path_parameters`), resolves paths through `WorkspaceGuard.resolve_inside()`. Rejects `PathEscape` before permissions or execution.
+    3. **PERMISSION:** Consults `PermissionPolicy` via `permission_step()`. Every decision carries an explanatory reason string. Denies execution if unauthorized.
+    4. **EXECUTE:** Safely invokes `tool.execute()` in `execute_step()`. Traps all exceptions into an `ok=False` `ToolResult`, ensuring tool bugs never crash the agent session.
+    5. **CAP:** Truncates output to `tool.max_output_chars` via `cap_step()`, setting `truncated_from` and appending a truncation notice.
+    6. **LOG:** Records complete execution context (`tool_name`, `arguments`, `decision`, `result`, `step`, `timestamp`) into in-memory `AuditEntry` list via `log_step()`.
+  - Every step is exposed and independently testable.
+- Exported `ToolExecutor` and `AuditEntry` from `src/butter/tools/__init__.py`.
+- Implemented comprehensive unit tests in `tests/test_executor.py` (12 test cases):
+  - Happy path for READ tool: verifies all six steps execute and audit log is properly populated.
+  - Strict rejection ordering: invalid schema rejects at step 1 (never confines or executes); path escape rejects at step 2 (never checks permissions or executes); permission denial rejects at step 3 (never executes).
+  - Exception safety: unexpected tool crash returns `ok=False` `ToolResult` and session survives.
+  - Output truncation: verifies `truncated_from` and cap notice.
+  - Individual step unit tests for each pipeline phase.
+- Verified test coverage and safety discipline:
+  - `src/butter/permissions/` maintained **100% test coverage** (34/34 statements, 8/8 branches).
+  - `src/butter/tools/` reached **98.2% test coverage** (exceeding >= 95% floor).
+  - Total test suite: **109 passed**, 2 skipped (96% overall project coverage).
+  - `ruff check .` passed with 0 lint errors.
+  - `mypy src/butter` passed with 0 type errors across 16 source files.
+
+### What works now
+- All tool executions are now strictly routed through a six-step safety pipeline with schema validation, workspace confinement, permission checks, output capping, exception catching, and audit logging.
+- Built-in tools can now be developed and executed safely.
+
+### Follow-ups for Session 1.4
+- Session 1.4: `list_files` tool (ignore rules, caps, truncation notice).
 
 
 

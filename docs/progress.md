@@ -18,10 +18,10 @@
 ## Phase 1: MVP — The Agent Loop with Read Tools (12 sessions)
 - [x] **Session 1.1 (2026-11-29):** Workspace guard: resolve_inside, PathEscape, traversal test corpus
 - [x] **Session 1.2 (2026-11-29):** Tool base class, registry, JSON-schema-subset validator
-- [ ] **Session 1.3:** list_files tool: ignore rules, caps, truncation notice
-- [ ] **Session 1.4:** read_file tool: line numbers, ranges, binary detection
-- [ ] **Session 1.5:** search_files tool: text/regex/glob, 40-match cap
-- [ ] **Session 1.6:** Executor pipeline: validate, guard, run, cap, catch-all
+- [x] **Session 1.3 (2026-11-29):** Tool executor: six-step safety pipeline (validate, confine, permission, execute, cap, log)
+- [ ] **Session 1.4:** list_files tool: ignore rules, caps, truncation notice
+- [ ] **Session 1.5:** read_file tool: line numbers, ranges, binary detection
+- [ ] **Session 1.6:** search_files tool: text/regex/glob, 40-match cap
 - [ ] **Session 1.7:** Agent loop v1 against the fake provider: limits, failure counter
 - [ ] **Session 1.8 [HW]:** Real Ollama adapter wired to the loop (streaming, tool calls)
 - [ ] **Session 1.9:** Tool-call repair: JSON-string args, alias keys, type coercion

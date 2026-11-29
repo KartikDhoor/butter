@@ -1,0 +1,252 @@
+"""Tool execution pipeline enforcing safety, confinement, permissions, and auditing."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from butter.core import Decision, ToolCall, ToolResult
+from butter.permissions.guard import PathEscape, WorkspaceGuard
+from butter.permissions.policy import PermissionPolicy
+from butter.tools.base import Tool
+from butter.tools.registry import ToolRegistry
+from butter.tools.validator import SchemaValidationError
+
+DEFAULT_PATH_KEYS = {
+    "path",
+    "filepath",
+    "file",
+    "dir",
+    "directory",
+    "target",
+    "source",
+    "dest",
+    "destination",
+}
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """An entry in the tool execution audit log."""
+
+    tool_name: str
+    arguments: dict[str, Any]
+    decision: Decision | None
+    result: ToolResult
+    step: str
+    timestamp: float
+
+
+class ToolExecutor:
+    """Single execution pipeline for all Butter tool calls.
+
+    Enforces the six-step safety pipeline in strict order:
+    1. VALIDATE - schema-validate arguments against tool's declared schema.
+    2. CONFINE - for path-bearing arguments, resolve inside workspace root.
+    3. PERMISSION - check PermissionPolicy for tool's Risk classification.
+    4. EXECUTE - invoke tool execute() safely with exception handling.
+    5. CAP - truncate output to tool's max_output_chars if exceeded.
+    6. LOG - record complete execution context to in-memory audit log.
+    """
+
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        policy: PermissionPolicy,
+        guard: WorkspaceGuard | None = None,
+    ) -> None:
+        self.registry = registry
+        self.policy = policy
+        self.guard = guard
+        self.audit_log: list[AuditEntry] = []
+
+    def validate_step(self, tool: Tool, args: dict[str, Any]) -> None:
+        """Step 1: Validate arguments against tool's parameter schema.
+
+        Raises:
+            SchemaValidationError: If arguments do not conform to schema.
+        """
+        tool.validate_args(args)
+
+    def confine_step(self, tool: Tool, args: dict[str, Any]) -> None:
+        """Step 2: Enforce workspace path confinement on all path-bearing arguments.
+
+        Raises:
+            PathEscape: If any path argument escapes the workspace boundary.
+        """
+        if self.guard is None:
+            return
+
+        declared_path_keys = set(getattr(tool, "path_parameters", ()))
+        candidate_keys = DEFAULT_PATH_KEYS | declared_path_keys
+
+        for key, val in args.items():
+            if key in candidate_keys:
+                if isinstance(val, str):
+                    self.guard.resolve_inside(val)
+                elif isinstance(val, list):
+                    for item in val:
+                        if isinstance(item, str):
+                            self.guard.resolve_inside(item)
+
+    def permission_step(self, tool: Tool, args: dict[str, Any]) -> Decision:
+        """Step 3: Consult PermissionPolicy for authorization.
+
+        Returns:
+            Decision object containing allowed flag and reason string.
+        """
+        return self.policy.decide(tool, args)
+
+    def execute_step(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
+        """Step 4: Execute the tool with exception safety.
+
+        Returns:
+            ToolResult from tool, or ok=False ToolResult if an exception occurred.
+        """
+        try:
+            return tool.execute(args)
+        except Exception as exc:
+            return ToolResult(
+                ok=False,
+                output=f"Tool execution failed for '{tool.name}': {type(exc).__name__}: {exc}",
+            )
+
+    def cap_step(self, tool: Tool, result: ToolResult) -> ToolResult:
+        """Step 5: Enforce hard output length caps with truncation notice.
+
+        Returns:
+            ToolResult with output capped to tool.max_output_chars and truncated_from set.
+        """
+        if len(result.output) > tool.max_output_chars:
+            original_len = len(result.output)
+            truncated_text = (
+                result.output[: tool.max_output_chars]
+                + f"\n... [Output truncated from {original_len} to {tool.max_output_chars} chars]"
+            )
+            result.output = truncated_text
+            result.truncated_from = original_len
+        return result
+
+    def log_step(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        decision: Decision | None,
+        result: ToolResult,
+        step: str,
+    ) -> AuditEntry:
+        """Step 6: Record call to the in-memory audit log."""
+        entry = AuditEntry(
+            tool_name=tool_name,
+            arguments=dict(args),
+            decision=decision,
+            result=result,
+            step=step,
+            timestamp=time.time(),
+        )
+        self.audit_log.append(entry)
+        return entry
+
+    def run(self, call: ToolCall | str, args: dict[str, Any] | None = None) -> ToolResult:
+        """Run a tool call through the complete six-step safety pipeline.
+
+        Args:
+            call: ToolCall instance or tool name string.
+            args: Optional arguments dictionary (if call is a string).
+
+        Returns:
+            ToolResult representing the final outcome.
+        """
+        if isinstance(call, ToolCall):
+            tool_name = call.name
+            call_args = dict(call.arguments)
+        else:
+            tool_name = call
+            call_args = dict(args or {})
+
+        # Step 0: Tool lookup
+        tool = self.registry.get(tool_name)
+        if tool is None:
+            result = ToolResult(
+                ok=False,
+                output=(
+                    f"Unknown tool '{tool_name}'. "
+                    f"Available tools: {self.registry.list_names()}"
+                ),
+            )
+            self.log_step(
+                tool_name=tool_name,
+                args=call_args,
+                decision=None,
+                result=result,
+                step="lookup_failed",
+            )
+            return result
+
+        # Step 1: VALIDATE
+        try:
+            self.validate_step(tool, call_args)
+        except SchemaValidationError as exc:
+            result = ToolResult(
+                ok=False,
+                output=f"Schema validation error for tool '{tool.name}': {exc.message}",
+            )
+            self.log_step(
+                tool_name=tool.name,
+                args=call_args,
+                decision=None,
+                result=result,
+                step="validate_failed",
+            )
+            return result
+
+        # Step 2: CONFINE
+        try:
+            self.confine_step(tool, call_args)
+        except PathEscape as exc:
+            result = ToolResult(
+                ok=False,
+                output=f"Path confinement escape blocked: {exc}",
+            )
+            self.log_step(
+                tool_name=tool.name,
+                args=call_args,
+                decision=None,
+                result=result,
+                step="confine_failed",
+            )
+            return result
+
+        # Step 3: PERMISSION
+        decision = self.permission_step(tool, call_args)
+        if not decision.allowed:
+            result = ToolResult(
+                ok=False,
+                output=f"Permission denied for tool '{tool.name}': {decision.reason}",
+            )
+            self.log_step(
+                tool_name=tool.name,
+                args=call_args,
+                decision=decision,
+                result=result,
+                step="permission_denied",
+            )
+            return result
+
+        # Step 4: EXECUTE
+        raw_result = self.execute_step(tool, call_args)
+
+        # Step 5: CAP
+        final_result = self.cap_step(tool, raw_result)
+
+        # Step 6: LOG
+        self.log_step(
+            tool_name=tool.name,
+            args=call_args,
+            decision=decision,
+            result=final_result,
+            step="executed",
+        )
+
+        return final_result
