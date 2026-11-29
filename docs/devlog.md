@@ -321,7 +321,50 @@
 - Butter now has a full suite of read-only exploration tools (`list_files`, `read_file`, `search_files`) operating safely through the six-step executor pipeline.
 
 ### Follow-ups for Session 1.5
-- Session 1.5: Agent loop v1 against the fake provider (limits, failure counter).
+- Completed in Session 1.5.
+
+## Session 1.5 — 2026-11-29
+**Goal:** The agent loop core — the reason-act cycle that connects the provider (Part 3, Section 11) to the tool executor (Part 3, Section 12), tested entirely against the FakeProvider from Session 0.5.
+
+### What happened
+- Implemented `src/butter/agent/loop.py`:
+  - `AgentConfig`: configurable runtime limits (`max_turns=12`, `max_calls_per_turn=4`, `max_failures=3`, `system_prompt_override`).
+  - `AgentResult`: structured return object (`text`, `finish_reason`, `turns`, `messages`, `tool_calls_count`) with intuitive string representation.
+  - `Agent`: core orchestrator injected with `Provider`, `ToolExecutor`, and optional config/workspace root with zero globals.
+  - Assembles system prompt containing Butter's identity, the canonical workspace root, short descriptions of registered tools, and concise behavior rules.
+  - Implements the complete reason-act cycle:
+    - Sends conversation history to `provider.chat()`.
+    - Handles text responses directly (`finish_reason="done"`).
+    - Dispatches tool calls through `ToolExecutor.run()`, capping calls per turn to `max_calls_per_turn`.
+    - Feeds results back into conversation history as `role="tool"` messages preserving `tool_call_id` and `tool_name`.
+    - Enforces hard `max_turns` cap (stopping gracefully without raising exceptions).
+    - Enforces consecutive failure tracking (`max_failures`) preventing infinite error loops (`finish_reason="stuck"`).
+    - Supports cooperative cancellation checks via `threading.Event`.
+- Exported `Agent`, `AgentConfig`, and `AgentResult` in `src/butter/agent/__init__.py`.
+- Implemented comprehensive offline unit tests in `tests/test_agent_loop.py` (11 test cases):
+  - Single-turn text response without tools.
+  - Single tool call feedback followed by final answer.
+  - Multiple sequential tool calls across multiple turns.
+  - Unknown tool calls handled cleanly without crashes.
+  - `max_turns` iteration limit stopping runaway loops.
+  - Consecutive failures limit halting stuck tool calls.
+  - Cancellation event handling.
+  - System prompt generation with tools and workspace path.
+  - Multi-turn conversation continuation with `reset=False`.
+  - Automatic workspace root inference from executor guard or current directory.
+- Verification and coverage:
+  - `src/butter/agent/`: reached **100% test coverage** (72/72 statements, 22/22 branches).
+  - `src/butter/permissions/`: maintained **100% test coverage** (34/34 statements, 8/8 branches).
+  - `src/butter/tools/`: maintained **97% test coverage**.
+  - Total test suite: **146 passed**, 2 skipped (96% overall project coverage).
+  - `ruff check .` passed with 0 lint errors.
+  - `mypy src/butter` passed with 0 type errors across 19 source files.
+
+### What works now
+- Butter's central reason-act loop is functional, resilient, and safe, correctly driving tools and managing conversation history within hard execution limits.
+
+### Follow-ups for Session 1.6
+- Session 1.6: Tool-call repair (JSON-string args, alias keys, type coercion).
 
 
 

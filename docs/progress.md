@@ -20,7 +20,7 @@
 - [x] **Session 1.2 (2026-11-29):** Tool base class, registry, JSON-schema-subset validator
 - [x] **Session 1.3 (2026-11-29):** Tool executor: six-step safety pipeline (validate, confine, permission, execute, cap, log)
 - [x] **Session 1.4 (2026-11-29):** Read tools: list_files, read_file, search_files through the executor pipeline
-- [ ] **Session 1.5:** Agent loop v1 against the fake provider: limits, failure counter
+- [x] **Session 1.5 (2026-11-29):** Agent loop core: reason-act cycle, limits, and fake provider tests
 - [ ] **Session 1.6:** Tool-call repair: JSON-string args, alias keys, type coercion
 - [ ] **Session 1.7:** System prompt v1 + error-hint table
 - [ ] **Session 1.8 [HW]:** Real Ollama adapter wired to the loop (streaming, tool calls)
