@@ -32,7 +32,9 @@ htmlcov/
 !.butter/rules/
 
 # IDE / Editor files
-.vscode/
+.vscode/*
+!.vscode/launch.json
+!.vscode/settings.json
 .idea/
 *.swp
 *.swo

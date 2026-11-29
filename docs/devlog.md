@@ -54,4 +54,37 @@
 ### Follow-ups for Session 0.3
 - Antigravity IDE workflow: project rules for Butter itself, run/debug configuration.
 
+## Session 0.3 — 2026-11-29
+**Goal:** Antigravity IDE workflow — run/debug configuration and developer workflow inside the IDE.
+
+### What happened
+- Created `.vscode/launch.json` providing four debug configurations:
+  - `Butter: CLI (--version)`: runs `butter --version` via `python -m butter` with debugging.
+  - `Butter: Interactive CLI`: launches interactive session in integrated terminal.
+  - `Butter: Run Custom Task`: prompts for a task string and runs Butter with the argument.
+  - `Butter: Run Pytest`: runs pytest under the debugger with breakpoint support.
+- Created `.vscode/settings.json` tying IDE settings directly to `pyproject.toml`:
+  - Configured `python.testing.pytestEnabled: true` for one-click testing in the IDE Test Explorer.
+  - Configured Ruff as the default Python formatter with format-on-save and auto-import organization.
+  - Configured Ruff and Mypy to use `pyproject.toml` as their configuration file (eliminating duplicate configs).
+- Updated `.gitignore` to allow checking in `.vscode/launch.json` and `.vscode/settings.json` while keeping local IDE cache files ignored.
+- Verified test suite and lint/type checks remain clean:
+  - `pytest`: 4 passed in 0.34s.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found.
+
+### "How I Work" Guide (IDE Developer Workflow)
+- **Debugging Butter:** Press `Ctrl+Shift+D` to open Run and Debug, select `Butter: CLI (--version)` or `Butter: Interactive CLI`, set a breakpoint anywhere in `src/butter/` (e.g. inside `cli.py`), and press `F5`. The debugger launches the module in the integrated terminal and halts on breakpoints.
+- **Testing from IDE:** Open the Test Explorer in the sidebar to run or debug individual tests. Alternatively, select `Butter: Run Pytest` from the debug dropdown to run tests with full debugger attachment.
+- **Formatting & Types on Save:** Saving any Python file automatically triggers Ruff to format lines (100 char limit) and sort imports. Mypy checks types in the background against `src/butter`.
+
+### What works now
+- Antigravity / VS Code can launch and debug Butter with breakpoints.
+- IDE formatting, linting, and type checking are synchronized with `pyproject.toml`.
+- Developer workflow guide documented for human reference.
+
+### Follow-ups for Session 0.4
+- Core dataclasses: `Message`, `ToolCall`, `ToolResult`, `Decision`, `Risk` (Part 3, Section 5).
+
+
 

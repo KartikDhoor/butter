@@ -1,0 +1,49 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Butter: CLI (--version)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "butter",
+            "args": ["--version"],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Butter: Interactive CLI",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "butter",
+            "args": [],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Butter: Run Custom Task",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "butter",
+            "args": ["${input:taskPrompt}"],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Butter: Run Pytest",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "pytest",
+            "args": ["tests"],
+            "console": "integratedTerminal",
+            "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "taskPrompt",
+            "type": "promptString",
+            "description": "Enter the task prompt to pass to butter",
+            "default": "what does this project do?"
+        }
+    ]
+}
