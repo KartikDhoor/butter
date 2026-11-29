@@ -19,15 +19,13 @@
 - [x] **Session 1.1 (2026-11-29):** Workspace guard: resolve_inside, PathEscape, traversal test corpus
 - [x] **Session 1.2 (2026-11-29):** Tool base class, registry, JSON-schema-subset validator
 - [x] **Session 1.3 (2026-11-29):** Tool executor: six-step safety pipeline (validate, confine, permission, execute, cap, log)
-- [ ] **Session 1.4:** list_files tool: ignore rules, caps, truncation notice
-- [ ] **Session 1.5:** read_file tool: line numbers, ranges, binary detection
-- [ ] **Session 1.6:** search_files tool: text/regex/glob, 40-match cap
-- [ ] **Session 1.7:** Agent loop v1 against the fake provider: limits, failure counter
+- [x] **Session 1.4 (2026-11-29):** Read tools: list_files, read_file, search_files through the executor pipeline
+- [ ] **Session 1.5:** Agent loop v1 against the fake provider: limits, failure counter
+- [ ] **Session 1.6:** Tool-call repair: JSON-string args, alias keys, type coercion
+- [ ] **Session 1.7:** System prompt v1 + error-hint table
 - [ ] **Session 1.8 [HW]:** Real Ollama adapter wired to the loop (streaming, tool calls)
-- [ ] **Session 1.9:** Tool-call repair: JSON-string args, alias keys, type coercion
-- [ ] **Session 1.10:** Minimal CLI: interactive prompt, one-shot mode, Ctrl+C handling
-- [ ] **Session 1.11:** System prompt v1 + error-hint table
-- [ ] **Session 1.12 [HW]:** Run validation tasks 1-4; record timings; fix top failure
+- [ ] **Session 1.9:** Minimal CLI: interactive prompt, one-shot mode, Ctrl+C handling
+- [ ] **Session 1.10 [HW]:** Run validation tasks 1-4; record timings; fix top failure
 
 ## Phase 2: Permissions, Editing, and Shell (14 sessions)
 - [ ] Sessions 2.1 to 2.14

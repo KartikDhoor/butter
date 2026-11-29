@@ -273,7 +273,55 @@
 - Built-in tools can now be developed and executed safely.
 
 ### Follow-ups for Session 1.4
-- Session 1.4: `list_files` tool (ignore rules, caps, truncation notice).
+- Completed in Session 1.4.
+
+## Session 1.4 — 2026-11-29
+**Goal:** The read tools — list_files, read_file, and search_files (Part 3, Section 10 / Part 2 Section 6) — implemented as real Tool subclasses running through the Session 1.3 executor.
+
+### What happened
+- Implemented `src/butter/tools/read_tools.py`:
+  - `ListFilesTool` (`Risk.READ`, `path_parameters=("path",)`):
+    - Lists files and directories with relative paths.
+    - Supports non-recursive and recursive exploration with `max_depth` (1-4, default 2).
+    - Automatically skips ignored directories (`.git`, `node_modules`, `venv`, `__pycache__`, `dist`, `build`, `.butter`, caches).
+    - Trailing slash formatting for directories; handles empty folders cleanly (`(Directory is empty)`).
+    - Hard cap of 200 entries with informative overflow notice.
+  - `ReadFileTool` (`Risk.READ`, `path_parameters=("path",)`):
+    - Reads text files with line numbering (`   1| code`) enabling precise model citations.
+    - Supports line ranges (`start_line`, `end_line`), capped at 200 lines or 8,000 characters per call.
+    - Appends continuation notice when file exceeds 200 lines (`Showing lines 1-200 of N. Call again with start_line=201 to continue.`).
+    - Detects binary files via null-byte inspection and refuses execution gracefully without exceptions.
+    - Handles empty files (`(File is empty)`).
+  - `SearchFilesTool` (`Risk.READ`, `path_parameters=("path",)`):
+    - Searches file contents by literal text or regular expression.
+    - Supports `glob` pattern filtering (e.g. `*.py`), `regex`, and `case_sensitive` flags.
+    - Formats matches as `path:line: line_content` (trimmed to 160 characters).
+    - Hard cap of 40 matches with overflow notice; automatically skips binary files.
+    - Gracefully reports invalid regular expressions without crashing.
+  - `create_default_registry(guard, root)`:
+    - Factory function instantiating and registering the three built-in read tools.
+- Updated `src/butter/tools/executor.py`:
+  - Enhanced `execute_step()` to supply execution context (`guard`, `root`) so tools resolve workspace paths consistently.
+- Exported all new tools and factory in `src/butter/tools/__init__.py`.
+- Implemented comprehensive unit tests in `tests/test_read_tools.py` (26 test cases):
+  - Happy paths for `list_files`, `read_file`, and `search_files`.
+  - Missing file/directory handling yielding `ok=False` `ToolResult`s (never exceptions).
+  - Binary file refusal on read, binary file skipping during search.
+  - Truncation on large directories (> 200 files), large files (> 200 lines), and large searches (> 40 matches).
+  - Empty directories, empty files, and international Unicode filenames (`données_👍.txt`).
+  - End-to-end execution through `ToolExecutor` and `PermissionPolicy` (confirming all six safety pipeline steps fire, audit logs record calls, and path escape attempts are blocked at step 2).
+- Verification and coverage:
+  - `src/butter/permissions/` maintained **100% test coverage** (34/34 statements, 8/8 branches).
+  - `src/butter/tools/` reached **97% test coverage** (exceeding >= 95% floor).
+  - Total test suite: **135 passed**, 2 skipped (96% overall project coverage).
+  - `ruff check .` passed with 0 lint errors.
+  - `mypy src/butter` passed with 0 type errors across 17 source files.
+
+### What works now
+- Butter now has a full suite of read-only exploration tools (`list_files`, `read_file`, `search_files`) operating safely through the six-step executor pipeline.
+
+### Follow-ups for Session 1.5
+- Session 1.5: Agent loop v1 against the fake provider (limits, failure counter).
 
 
 

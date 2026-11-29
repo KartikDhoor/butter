@@ -98,14 +98,24 @@ class ToolExecutor:
         """
         return self.policy.decide(tool, args)
 
-    def execute_step(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
+    def execute_step(
+        self, tool: Tool, args: dict[str, Any], context: Any = None
+    ) -> ToolResult:
         """Step 4: Execute the tool with exception safety.
 
         Returns:
             ToolResult from tool, or ok=False ToolResult if an exception occurred.
         """
         try:
-            return tool.execute(args)
+            ctx = (
+                context
+                if context is not None
+                else {
+                    "guard": self.guard,
+                    "root": self.guard.root if self.guard else None,
+                }
+            )
+            return tool.execute(args, context=ctx)
         except Exception as exc:
             return ToolResult(
                 ok=False,
