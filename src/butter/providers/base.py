@@ -1,0 +1,74 @@
+"""Base provider protocol and normalized types for model backends."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol, runtime_checkable
+
+from butter.core import Message
+
+
+@dataclass
+class Usage:
+    """Token usage reported by model provider."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+@dataclass
+class ChatResponse:
+    """Normalized response returned by a provider."""
+
+    message: Message
+    usage: Usage | None = None
+    finish_reason: str = "stop"
+
+
+@dataclass
+class Capabilities:
+    """Capabilities and constraints of a model provider."""
+
+    tool_calling: Literal["native", "unreliable", "none"]
+    streaming: bool
+    max_context: int
+    supports_system_role: bool = True
+
+
+ToolSpec = dict[str, Any]
+
+
+class ProviderError(Exception):
+    """Base exception for provider failures."""
+
+
+class ResponsesExhaustedError(ProviderError):
+    """Raised when a fake/scripted provider runs out of scripted responses."""
+
+
+@runtime_checkable
+class Provider(Protocol):
+    """Protocol defining the interface for all model provider adapters."""
+
+    name: str
+
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+        cancel: threading.Event | None = None,
+    ) -> ChatResponse:
+        """Send messages and optional tools to provider and return normalized response."""
+        ...
+
+    def list_models(self) -> list[str]:
+        """List model identifiers available on this provider."""
+        ...
+
+    def capabilities(self) -> Capabilities:
+        """Return provider capabilities (tool-calling, streaming, max context)."""
+        ...

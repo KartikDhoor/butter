@@ -5,7 +5,7 @@
 - [x] **Session 0.2 (2026-11-29):** Set up ruff, mypy, pytest; first passing test; CI-ready commands in README
 - [x] **Session 0.3 (2026-11-29):** Antigravity IDE workflow: project rules for Butter itself, run/debug config
 - [x] **Session 0.4 (2026-11-29):** Core dataclasses: Message, ToolCall, ToolResult, Decision, Risk
-- [ ] **Session 0.5:** Fake provider + scripted-response helper
+- [x] **Session 0.5 (2026-11-29):** Fake provider + scripted-response helper
 - [ ] **Session 0.6 [HW]:** Hello-world Ollama call via the native adapter
 
 ## Phase 1: MVP — The Agent Loop with Read Tools (12 sessions)

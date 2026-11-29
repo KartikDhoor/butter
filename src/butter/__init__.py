@@ -1,4 +1,4 @@
-﻿"""Butter: terminal-based AI coding agent designed for ordinary hardware."""
+"""Butter: terminal-based AI coding agent designed for ordinary hardware."""
 
 from butter.core import Decision, Message, Risk, ToolCall, ToolResult
 

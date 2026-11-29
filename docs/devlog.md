@@ -113,6 +113,33 @@
 ### Follow-ups for Session 0.5
 - Fake provider + scripted-response helper (Part 3, Section 11.6).
 
+## Session 0.5 — 2026-11-29
+**Goal:** Fake provider + scripted-response helper (Part 3, Section 11.6).
+
+### What happened
+- Created `src/butter/providers/` package:
+  - `src/butter/providers/base.py`: Defined `Provider` protocol (`@runtime_checkable`), `ChatResponse`, `Usage`, `Capabilities`, `ToolSpec`, and `ResponsesExhaustedError` strictly adhering to Part 3 Section 11.
+  - `src/butter/providers/fake.py`: Implemented `FakeProvider` supporting pre-scripted responses (accepting `ChatResponse`, `Message`, or `str`), sequenced consumption, call recording via `RecordedCall`, `on_delta` streaming callbacks, and cancellation awareness.
+  - `src/butter/providers/__init__.py`: Exported public provider types.
+- Created `tests/test_fake_provider.py` with 10 unit tests:
+  - Validated that `FakeProvider` satisfies the `Provider` protocol at runtime and type-check time.
+  - Validated that responses return in exact scripted order.
+  - Validated call recording defensively captures all incoming messages and tools.
+  - Validated that `ResponsesExhaustedError` is raised with a clear diagnostic message when responses run out.
+  - Validated `complete()` convenience method, streaming token callbacks, cancellation handling, and custom capabilities.
+- Verified all quality gates:
+  - `pytest`: 30 passed in 0.72s (96% overall coverage, 100% on providers package).
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 7 source files.
+
+### What works now
+- Fake provider is complete, verified, and ready to serve as the test fixture for all upcoming agent loop, limits, and tool-execution unit tests.
+- Offline, deterministic testing harness established with zero external dependencies.
+
+### Follow-ups for Session 0.6 [HW]
+- Hello-world Ollama call via the native adapter (first hardware benchmark on 1650 Ti).
+
+
 
 
 
