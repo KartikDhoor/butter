@@ -25,7 +25,7 @@
 - [x] **Session 1.7 (2026-11-29):** Session persistence — SessionStore, crash-safe JSON save/resume, context discipline truncation, and CLI integration (--new)
 - [x] **Session 1.8 [HW] (2026-11-29):** Real Ollama adapter wired to the loop (token streaming, interleaved tool display, clean Ctrl+C cancellation)
 - [x] **Session 1.9 (2026-11-29):** Tool-call repair: JSON-string args, alias keys, type coercion, and stray envelopes (Part 3 Section 9.2)
-- [ ] **Session 1.10:** System prompt v1 + error-hint table (Part 3 Section 7.7)
+- [x] **Session 1.10 (2026-11-29):** System prompt v1 + error-hint table (Part 3 Section 7.7)
 - [ ] **Session 1.11 [HW]:** Run validation tasks 1-4; record timings; fix top failure
 
 ## Phase 2: Permissions, Editing, and Shell (14 sessions)

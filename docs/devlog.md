@@ -547,6 +547,45 @@
 ### Follow-ups for Next Session
 - Proceed to Session 1.10 (system prompt v1 + error-hint table per Part 3 Section 7.7).
 
+## Session 1.10 — 2026-11-29
+**Goal:** System prompt v1 + error-hint table (Part 3, Section 7.1, 7.6, 7.7).
+
+### What happened
+- Implemented `src/butter/agent/prompts.py` per Part 3 Section 7.1 and 7.6:
+  - `build_system_prompt()`: constructs a structured system prompt establishing Butter's identity, canonical workspace root, compact single-line tool summaries (`description_short`), behavioral guidelines, strict workspace confinement, and untrusted-content delimiters (`<UNTRUSTED_CONTENT>`).
+  - `estimate_tokens()`: token estimator using `ceil(len(text) / 3.5)` per Section 7.2.
+  - Verified prompt is strictly within budget: total prompt costs ~180-220 tokens, safely below the 600-token ceiling (< 10% of 8k context window).
+- Implemented `src/butter/tools/hints.py` per Part 3 Section 7.7 (Small-model guardrail injections):
+  - `DEFAULT_ERROR_HINTS`: table of `ErrorHintRule` regex/literal patterns mapping specific error signatures to concise, actionable recovery hints (~15-25 tokens).
+  - Matches path confinement/traversal errors, unknown tool lookups, missing files, missing directories, directory/file type mismatches, binary file refusals, missing/empty search patterns, invalid regular expressions, schema validation errors, permission denials, and internal crashes.
+  - `inject_error_hint()`: appends `\nHint: <guidance>` to `ToolResult.output` on failure without altering successful results or double-hinting.
+- Integrated error hints into `ToolExecutor.run()` (`src/butter/tools/executor.py`):
+  - Every failure path (unknown tool, schema validation error, path confinement escape, permission denial, execution error/exception) automatically appends the recovery hint to `ToolResult.output` before logging and returning.
+  - Capping runs before hint injection so hints are never truncated away.
+- Integrated `build_system_prompt()` into `Agent.build_system_prompt()` (`src/butter/agent/loop.py`).
+- Added comprehensive unit tests in `tests/test_prompts_and_hints.py` (14 new tests):
+  - Token estimation formula and boundary conditions.
+  - System prompt budget (< 600 tokens), structure, empty tool list, and custom guidelines.
+  - Agent loop prompt building and override behavior.
+  - Error hint pattern matching across all error classes and literal rules.
+  - `inject_error_hint` idempotency and fallback behavior.
+  - Full `ToolExecutor` pipeline integration verifying hints on unknown tools, schema errors, path escapes, missing files, permission denials, and exceptions.
+- Verification & Test Coverage:
+  - Total test suite: **209 passed**, 2 skipped in 10.86s.
+  - `src/butter/permissions/`: **100% test coverage** (34/34 statements).
+  - `src/butter/agent/`: **100% test coverage** (103/103 statements).
+  - `src/butter/tools/`: **97% test coverage** (`executor.py`: 98%, `hints.py`: 100%, `repair.py`: 95%, `read_tools.py`: 95%, `validator.py`: 97%).
+  - Overall project coverage: **94%**.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 25 source files.
+
+### What works now
+- Butter's system prompt v1 is clean, concise (< 250 tokens), and strictly bounded under the 600-token cap.
+- Any failed tool call passing through `ToolExecutor` automatically receives a table-driven recovery hint in `ToolResult.output` to guide small models toward immediate recovery.
+
+### Follow-ups for Next Session
+- Proceed to Session 1.11 [HW]: Run validation tasks 1-4; record timings in `docs/benchmarks.md`; fix top failure to close Phase 1.
+
 
 
 

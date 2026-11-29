@@ -10,6 +10,7 @@ from butter.core import Decision, ToolCall, ToolResult
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
 from butter.tools.base import Tool
+from butter.tools.hints import inject_error_hint
 from butter.tools.registry import ToolRegistry
 from butter.tools.repair import repair_tool_arguments
 from butter.tools.validator import SchemaValidationError
@@ -187,6 +188,7 @@ class ToolExecutor:
                     f"Available tools: {self.registry.list_names()}"
                 ),
             )
+            result = inject_error_hint(result, tool_name=tool_name)
             self.log_step(
                 tool_name=tool_name,
                 args=call_args,
@@ -206,6 +208,7 @@ class ToolExecutor:
                 ok=False,
                 output=f"Schema validation error for tool '{tool.name}': {exc.message}",
             )
+            result = inject_error_hint(result, tool_name=tool.name)
             self.log_step(
                 tool_name=tool.name,
                 args=call_args,
@@ -223,6 +226,7 @@ class ToolExecutor:
                 ok=False,
                 output=f"Path confinement escape blocked: {exc}",
             )
+            result = inject_error_hint(result, tool_name=tool.name)
             self.log_step(
                 tool_name=tool.name,
                 args=call_args,
@@ -239,6 +243,7 @@ class ToolExecutor:
                 ok=False,
                 output=f"Permission denied for tool '{tool.name}': {decision.reason}",
             )
+            result = inject_error_hint(result, tool_name=tool.name)
             self.log_step(
                 tool_name=tool.name,
                 args=call_args,
@@ -253,6 +258,10 @@ class ToolExecutor:
 
         # Step 5: CAP
         final_result = self.cap_step(tool, raw_result)
+
+        # Step 5.5: INJECT ERROR HINT IF FAILED
+        if not final_result.ok:
+            final_result = inject_error_hint(final_result, tool_name=tool.name)
 
         # Step 6: LOG
         self.log_step(

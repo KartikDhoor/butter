@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from butter.agent.prompts import build_system_prompt
 from butter.core import Message, ToolCall, ToolResult
 from butter.providers.base import Provider
 from butter.tools.executor import ToolExecutor
@@ -69,25 +70,10 @@ class Agent:
         if self.config.system_prompt_override:
             return self.config.system_prompt_override
 
-        lines = [
-            "You are Butter, an AI coding agent designed for local, focused development.",
-            f"Workspace root: {self.workspace_root.as_posix()}",
-            "",
-            "Available tools:",
-        ]
-        tools = self.executor.registry.list_tools()
-        for tool in tools:
-            lines.append(f"- {tool.name}: {tool.description_short}")
-        lines.extend(
-            [
-                "",
-                "Guidelines:",
-                "1. Explore the project using tools before proposing changes.",
-                "2. Read file contents and cite line numbers when referencing code.",
-                "3. Answer directly and concisely.",
-            ]
+        return build_system_prompt(
+            workspace_root=self.workspace_root,
+            tools=self.executor.registry.list_tools(),
         )
-        return "\n".join(lines)
 
     def run(
         self,

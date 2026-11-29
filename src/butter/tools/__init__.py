@@ -2,6 +2,12 @@
 
 from butter.tools.base import Tool
 from butter.tools.executor import AuditEntry, ToolExecutor
+from butter.tools.hints import (
+    DEFAULT_ERROR_HINTS,
+    ErrorHintRule,
+    find_error_hint,
+    inject_error_hint,
+)
 from butter.tools.read_tools import (
     ListFilesTool,
     ReadFileTool,
@@ -19,7 +25,9 @@ from butter.tools.validator import (
 __all__ = [
     "AuditEntry",
     "DEFAULT_ALIAS_MAP",
+    "DEFAULT_ERROR_HINTS",
     "DuplicateToolError",
+    "ErrorHintRule",
     "ListFilesTool",
     "ReadFileTool",
     "SchemaValidationError",
@@ -29,6 +37,8 @@ __all__ = [
     "ToolNotFoundError",
     "ToolRegistry",
     "create_default_registry",
+    "find_error_hint",
+    "inject_error_hint",
     "repair_tool_arguments",
     "validate_arguments",
     "validate_schema",
