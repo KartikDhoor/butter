@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from butter.agent import Agent, AgentConfig
-from butter.core import Message, ToolCall
+from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import PermissionPolicy, WorkspaceGuard
 from butter.providers import FakeProvider
 from butter.tools import ToolExecutor, create_default_registry
@@ -290,3 +290,90 @@ class TestAgentLoopCore:
         executor_no_guard = ToolExecutor(registry=registry, policy=PermissionPolicy(), guard=None)
         agent2 = Agent(provider=FakeProvider(), executor=executor_no_guard)
         assert agent2.workspace_root == Path.cwd().resolve()
+
+    def test_streaming_on_delta_callback(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Agent.run delivers tokens progressively via on_delta callback."""
+        guard, _ = workspace_fixture
+        provider = FakeProvider(
+            responses=["Hello streamed world"],
+            chunk_streaming=True,
+        )
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        deltas: list[str] = []
+        result = agent.run("Hi", on_delta=lambda d: deltas.append(d))
+
+        assert result.finish_reason == "done"
+        assert len(deltas) > 1
+        assert "".join(deltas).strip() == "Hello streamed world"
+
+    def test_streaming_cancellation_mid_stream(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Cancellation event triggered mid-stream cleanly aborts the loop."""
+        guard, _ = workspace_fixture
+        provider = FakeProvider(
+            responses=["One two three four five six seven eight nine ten"],
+            chunk_streaming=True,
+        )
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        cancel_event = threading.Event()
+        deltas: list[str] = []
+
+        def on_delta(delta: str) -> None:
+            deltas.append(delta)
+            if len(deltas) >= 3:
+                cancel_event.set()
+
+        result = agent.run("Stream", cancel_event=cancel_event, on_delta=on_delta)
+
+        assert result.finish_reason == "cancelled"
+        assert len(deltas) >= 3
+        assert len(deltas) < 10
+
+    def test_interleaved_streaming_and_tool_activity(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Interleaved tool calls and streaming deliver in exact sequential order."""
+        guard, root = workspace_fixture
+        (root / "sample.txt").write_text("sample content", encoding="utf-8")
+
+        # Turn 1: tool call
+        resp1 = Message(
+            role="assistant",
+            content="",
+            tool_calls=[
+                ToolCall(id="c1", name="read_file", arguments={"path": "sample.txt"})
+            ],
+        )
+        # Turn 2: streamed answer
+        resp2 = Message(
+            role="assistant",
+            content="Read sample content successfully",
+        )
+
+        provider = FakeProvider(responses=[resp1, resp2], chunk_streaming=True)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        events: list[str] = []
+
+        def on_tool(call: ToolCall, res: ToolResult) -> None:
+            events.append(f"tool:{call.name}:{res.ok}")
+
+        def on_delta(delta: str) -> None:
+            events.append(f"delta:{delta}")
+
+        result = agent.run(
+            "Read it",
+            on_tool_activity=on_tool,
+            on_delta=on_delta,
+        )
+
+        assert result.finish_reason == "done"
+        # Tool event must occur before the delta events of turn 2
+        assert events[0] == "tool:read_file:True"
+        assert all(e.startswith("delta:") for e in events[1:])
+

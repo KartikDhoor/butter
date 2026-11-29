@@ -243,3 +243,84 @@ def test_cli_interactive_chat_corrupted_session_recovery(
     assert "Warning: could not load previous session" in captured.out
     assert "Started new session" in captured.out
 
+
+def test_terminal_stream_renderer_delta_and_interleaving() -> None:
+    """TerminalStreamRenderer streams tokens and cleanly interleaves tool lines."""
+    import io
+
+    from butter.cli import TerminalStreamRenderer
+
+    buf = io.StringIO()
+    renderer = TerminalStreamRenderer(stdout=buf)
+
+    # 1. Stream partial text (no newline)
+    renderer.on_delta("Starting query...")
+    assert buf.getvalue() == "Starting query..."
+
+    # 2. Interleave tool activity: should prepend newline to avoid colliding with prior text
+    call = ToolCall(id="1", name="list_files", arguments={"path": "."})
+    res = ToolResult(ok=True, output="a.py\nb.py")
+    renderer.on_tool_activity(call, res)
+
+    output = buf.getvalue()
+    # Ensure there is a newline between streamed text and the [tool] header
+    assert "Starting query...\n\n[tool] list_files(path='.')" in output
+    assert "-> ok (2 lines, 9 chars)" in output
+
+    # 3. Stream following text
+    renderer.on_delta("Found two files.")
+    renderer.end_turn()
+
+    final = buf.getvalue()
+    assert final.endswith("\n")
+
+
+def test_terminal_stream_renderer_cancel() -> None:
+    """TerminalStreamRenderer on_cancel prints clean cancellation message."""
+    import io
+
+    from butter.cli import TerminalStreamRenderer
+
+    buf = io.StringIO()
+    renderer = TerminalStreamRenderer(stdout=buf)
+    renderer.on_delta("Partial text")
+    renderer.on_cancel()
+
+    assert "Partial text\n\n[Generation cancelled by user]\n" == buf.getvalue()
+
+
+def test_cli_interactive_chat_ctrl_c_during_generation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+C during generation cancels the turn, saves session, and stays in chat loop."""
+    call_count = 0
+
+    class InterruptingProvider:
+        name = "interrupting-fake"
+
+        def chat(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                # First turn: simulate user pressing Ctrl+C mid-generation
+                raise KeyboardInterrupt
+            # Second turn: successful response
+            return FakeProvider(responses=["Second turn success"]).chat(*args, **kwargs)
+
+    inputs = iter(["first query (will interrupt)", "second query", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+
+    with patch("butter.cli.OllamaProvider", return_value=InterruptingProvider()):
+        exit_code = main(["--workspace", str(tmp_path)])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "[Generation cancelled by user]" in captured.out
+    assert "Second turn success" in captured.out
+    assert "Goodbye!" in captured.out
+
+    # Verify session was still saved despite the interruption
+    sessions_dir = tmp_path / ".butter" / "sessions"
+    assert len(list(sessions_dir.glob("*.json"))) == 1
+
+

@@ -458,7 +458,51 @@
 - Long session histories are kept within small-model context budgets with graceful turn truncation.
 
 ### Follow-ups for Next Session
-- Proceed to the next roadmap milestone in Phase 1 (system prompt tuning, tool error hints, or validation tasks).
+- Completed in Session 1.8.
+
+## Session 1.8 [HW] — 2026-11-29
+**Goal:** Real Ollama adapter wired to the loop (streaming, tool calls) — token-by-token streaming, clean tool activity interleaving, and Ctrl+C cancellation.
+
+### What happened
+- Updated `src/butter/agent/loop.py`:
+  - Added `on_delta: Callable[[str], None] | None = None` parameter to `Agent.run()`.
+  - Passed `on_delta` into `self.provider.chat(...)` so streamed token chunks flow directly from the model provider.
+  - Handled `finish_reason == "cancelled"`, returning a graceful `AgentResult(text="Cancelled.", finish_reason="cancelled")`.
+- Updated `src/butter/providers/fake.py`:
+  - Added `chunk_streaming: bool = False` to `FakeProvider` supporting word-by-word streaming simulation and cancellation checks between chunks for offline testing.
+- Extended `src/butter/cli.py`:
+  - Implemented `TerminalStreamRenderer`: coordinates live token streaming to stdout, ensuring tool activity lines interleave cleanly with streamed text without text collision, garbling, or duplicate output.
+  - Handled Ctrl+C during generation: if generation is interrupted by `KeyboardInterrupt`, calls `renderer.on_cancel()`, outputs `[Generation cancelled by user]`, saves the session state to disk, and resumes the interactive chat prompt without exiting the process.
+- Implemented unit tests in `tests/test_agent_loop.py` and `tests/test_cli.py`:
+  - `test_streaming_on_delta_callback`: verifies progressive token delivery order.
+  - `test_streaming_cancellation_mid_stream`: verifies that triggering `cancel_event` mid-stream stops generation cleanly.
+  - `test_interleaved_streaming_and_tool_activity`: asserts exact sequence of tool execution and subsequent streamed text.
+  - `test_terminal_stream_renderer_delta_and_interleaving`: tests clean newline insertion before tool lines when preceding text lacked a newline.
+  - `test_terminal_stream_renderer_cancel`: tests cancellation formatting.
+  - `test_cli_interactive_chat_ctrl_c_during_generation`: tests that Ctrl+C mid-generation cancels cleanly, saves the session, and stays in the REPL loop.
+- Manual hardware verification on local GTX 1650 Ti GPU with `qwen2.5-coder:3b`:
+  - Verified live token-by-token streaming (54 tokens delivered progressively).
+  - Verified tool execution interleaved with streamed answer.
+  - Verified live mid-stream cancellation halting immediately after token #4.
+- Verification & Test Coverage:
+  - Total test suite: **181 passed**, 2 skipped in 10.58s.
+  - `src/butter/permissions/`: **100% test coverage** (34/34 statements).
+  - `src/butter/agent/`: **100% test coverage** (75/75 statements).
+  - `src/butter/session/`: **94% test coverage** (164/173 statements).
+  - `src/butter/tools/`: **97% test coverage**.
+  - `src/butter/cli.py`: **90% test coverage**.
+  - Overall project coverage: **93%**.
+  - `ruff check .`: 0 errors.
+  - `mypy src/butter`: 0 issues found across all 21 source files.
+
+### What works now
+- Butter streams model output token-by-token in real time.
+- Tool activity summaries interleave cleanly without text collision.
+- Ctrl+C during generation aborts the stream, persists the session, and returns to the prompt without crashing or exiting.
+
+### Follow-ups for Next Session
+- Proceed to Session 1.9 (tool-call repair: JSON-string args, alias keys, type coercion).
+
 
 
 

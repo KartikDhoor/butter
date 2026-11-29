@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 from butter import __version__
 from butter.agent import Agent, AgentConfig
@@ -80,6 +82,57 @@ def format_tool_activity(call: ToolCall, result: ToolResult) -> str:
     return f"\n{header}\n{summary}"
 
 
+class TerminalStreamRenderer:
+    """Coordinates token-by-token streaming and clean tool activity interleaving."""
+
+    def __init__(self, stdout: Any = None) -> None:
+        self.stdout = stdout if stdout is not None else sys.stdout
+        self.streamed_any_text = False
+        self.cursor_at_start_of_line = True
+
+    def on_delta(self, delta: str) -> None:
+        """Stream a token delta to stdout."""
+        if delta:
+            self.stdout.write(delta)
+            self.stdout.flush()
+            self.streamed_any_text = True
+            self.cursor_at_start_of_line = delta.endswith("\n")
+
+    def on_tool_activity(self, call: ToolCall, result: ToolResult) -> None:
+        """Display tool activity cleanly without colliding with streamed tokens."""
+        if not self.cursor_at_start_of_line:
+            self.stdout.write("\n")
+            self.stdout.flush()
+            self.cursor_at_start_of_line = True
+
+        formatted = format_tool_activity(call, result)
+        self.stdout.write(f"{formatted}\n")
+        self.stdout.flush()
+        self.cursor_at_start_of_line = True
+
+    def end_turn(self, result_text: str = "") -> None:
+        """Ensure clean spacing at the conclusion of the response."""
+        if self.streamed_any_text:
+            if not self.cursor_at_start_of_line:
+                self.stdout.write("\n")
+                self.stdout.flush()
+                self.cursor_at_start_of_line = True
+        elif result_text:
+            self.stdout.write(f"\n{result_text}\n")
+            self.stdout.flush()
+            self.cursor_at_start_of_line = True
+
+    def on_cancel(self) -> None:
+        """Handle cancellation mid-generation cleanly."""
+        if not self.cursor_at_start_of_line:
+            self.stdout.write("\n")
+            self.stdout.flush()
+            self.cursor_at_start_of_line = True
+        self.stdout.write("\n[Generation cancelled by user]\n")
+        self.stdout.flush()
+        self.cursor_at_start_of_line = True
+
+
 def print_tool_activity(call: ToolCall, result: ToolResult) -> None:
     """Print tool activity callback during agent execution."""
     print(format_tool_activity(call, result))
@@ -106,11 +159,23 @@ def build_agent(
 
 
 def run_single_task(agent: Agent, task: str) -> int:
-    """Run a single task non-interactively and print the result."""
+    """Run a single task non-interactively with streaming output."""
+    renderer = TerminalStreamRenderer()
+    cancel_event = threading.Event()
     try:
-        result = agent.run(task, reset=True, on_tool_activity=print_tool_activity)
-        print(f"\n{result.text}")
+        result = agent.run(
+            task,
+            reset=True,
+            cancel_event=cancel_event,
+            on_tool_activity=renderer.on_tool_activity,
+            on_delta=renderer.on_delta,
+        )
+        renderer.end_turn(result.text)
         return 0 if result.finish_reason != "stuck" else 1
+    except KeyboardInterrupt:
+        cancel_event.set()
+        renderer.on_cancel()
+        return 130
     except (OllamaConnectionError, OllamaModelNotFoundError) as exc:
         print(f"\n{exc}", file=sys.stderr)
         return 1
@@ -182,6 +247,8 @@ def run_interactive_chat(
             break
 
         try:
+            renderer = TerminalStreamRenderer()
+            cancel_event = threading.Event()
             # Ensure system prompt is present when resuming
             if agent.messages and agent.messages[0].role != "system":
                 agent.messages.insert(
@@ -189,11 +256,21 @@ def run_interactive_chat(
                 )
 
             result = agent.run(
-                user_input, reset=False, on_tool_activity=print_tool_activity
+                user_input,
+                reset=False,
+                cancel_event=cancel_event,
+                on_tool_activity=renderer.on_tool_activity,
+                on_delta=renderer.on_delta,
             )
-            print(f"\n{result.text}\n")
+            renderer.end_turn(result.text)
             # Save session crash-safely after every turn
             store.save(session_id, agent.messages)
+        except KeyboardInterrupt:
+            # Ctrl+C during generation cancels cleanly and returns to prompt
+            cancel_event.set()
+            renderer.on_cancel()
+            store.save(session_id, agent.messages)
+            continue
         except (OllamaConnectionError, OllamaModelNotFoundError) as exc:
             print(f"\n{exc}\n", file=sys.stderr)
         except Exception as exc:

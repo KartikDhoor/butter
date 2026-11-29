@@ -33,9 +33,11 @@ class FakeProvider:
         name: str = "fake",
         model_name: str = "fake-model",
         capabilities: Capabilities | None = None,
+        chunk_streaming: bool = False,
     ) -> None:
         self.name = name
         self.model_name = model_name
+        self.chunk_streaming = chunk_streaming
         self._responses: list[ChatResponse] = []
         if responses:
             for r in responses:
@@ -103,7 +105,20 @@ class FakeProvider:
 
         # Simulate streaming callback if requested
         if on_delta is not None and response.message.content:
-            on_delta(response.message.content)
+            if self.chunk_streaming:
+                words = response.message.content.split(" ")
+                for i, word in enumerate(words):
+                    if cancel is not None and cancel.is_set():
+                        return ChatResponse(
+                            message=Message(
+                                role="assistant", content=" ".join(words[:i])
+                            ),
+                            finish_reason="cancelled",
+                        )
+                    suffix = " " if i < len(words) - 1 else ""
+                    on_delta(word + suffix)
+            else:
+                on_delta(response.message.content)
 
         return response
 

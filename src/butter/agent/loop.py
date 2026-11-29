@@ -95,6 +95,7 @@ class Agent:
         reset: bool = True,
         cancel_event: threading.Event | None = None,
         on_tool_activity: Callable[[ToolCall, ToolResult], None] | None = None,
+        on_delta: Callable[[str], None] | None = None,
     ) -> AgentResult:
         """Execute the reason-act loop for a user task.
 
@@ -132,10 +133,22 @@ class Agent:
             chat_response = self.provider.chat(
                 messages=self.messages,
                 tools=tools,
+                on_delta=on_delta,
                 cancel=cancel_event,
             )
             assistant_msg = chat_response.message
             self.messages.append(assistant_msg)
+
+            if chat_response.finish_reason == "cancelled" or (
+                cancel_event and cancel_event.is_set()
+            ):
+                return AgentResult(
+                    text="Cancelled.",
+                    finish_reason="cancelled",
+                    turns=turn,
+                    messages=list(self.messages),
+                    tool_calls_count=total_tool_calls,
+                )
 
             # 2. Check if model completed without tool calls
             if not assistant_msg.tool_calls:
