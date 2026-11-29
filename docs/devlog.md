@@ -198,7 +198,44 @@
 - Every tool in future sessions can rely on `resolve_inside()` to prevent path escapes before any filesystem access occurs.
 
 ### Follow-ups for Session 1.2
-- Session 1.2: Tool base class, registry, JSON-schema-subset validator (Part 3, Section 7).
+- Completed in Session 1.2.
+
+## Session 1.2 — 2026-11-29
+**Goal:** Tool base class, tool registry, and JSON-schema-subset validator (Part 3, Section 7 / 8-9).
+
+### What happened
+- Implemented `src/butter/tools/validator.py`:
+  - Hand-rolled JSON Schema subset validator (`validate_arguments`, `validate_schema`, `SchemaValidationError`) with zero new external dependencies.
+  - Supports types: `object`, `string`, `number`, `integer`, `boolean`, `array`, `null`, and union types.
+  - Handles `required` fields for objects, `items` schemas for arrays, `enum` constraint verification, and `minimum`/`maximum` numeric bounds.
+  - Strictly distinguishes booleans from numbers (avoiding Python's `isinstance(True, int)` pitfall).
+- Implemented `src/butter/tools/base.py`:
+  - `Tool(ABC)`: abstract base class for all Butter tools.
+  - Enforces mandatory `name`, full `description`, and `description_short` (per Part 1 P2 "small-model honesty").
+  - Enforces mandatory `risk` (`Risk` enum), `parameters` (JSON schema subset dict), and `max_output_chars` positive hard output cap (aliased as `hard_output_cap`).
+  - Implements `validate_args(args)` calling the schema validator, and abstract `execute(args, context) -> ToolResult`.
+  - Implements `to_ollama_tool(compact)` helper formatting the tool definition for LLM tool calling.
+- Implemented `src/butter/tools/registry.py`:
+  - `ToolRegistry`: manages available tools for agent sessions.
+  - Rejects duplicate tool registrations with `DuplicateToolError`.
+  - Supports retrieval via `get(name)`, `get_tool(name)` / `registry[name]` (raising `ToolNotFoundError` when missing), and `unregister(name)`.
+  - Implements `for_model(mode, offline)` filtering per Part 3 Section 8.2 (only `READ` tools in `plan` mode; filters out `NETWORK` tools in `offline` mode).
+- Implemented unit tests in `tests/test_tools.py` (31 new test cases):
+  - Tool base class metadata validation, missing attribute errors, constructor instantiation, and `execute()` execution.
+  - Registry registration, duplicate rejection, non-Tool rejection, unregister, dictionary protocols, and mode/offline filtering.
+  - Comprehensive schema validation: valid passes, type mismatches, missing required fields, enum violations, numeric bounds, nested objects, and arrays.
+- Verification and coverage:
+  - `src/butter/tools/` reached **98.6% test coverage** (exceeding the >= 95% requirement).
+  - Total test suite coverage increased to **95%** with 97 passing tests.
+  - `ruff check .` passed with 0 lint errors.
+  - `mypy src/butter` passed with 0 type errors across 14 source files.
+
+### What works now
+- A complete, strongly-typed tool framework with automatic schema validation, registry management, and mode-based filtering is established.
+- Built-in tools in upcoming sessions can now inherit from `Tool` and register directly with `ToolRegistry`.
+
+### Follow-ups for Session 1.3
+- Session 1.3: `list_files` tool (ignore rules, caps, truncation notice).
 
 
 
