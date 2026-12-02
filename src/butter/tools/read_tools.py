@@ -341,7 +341,11 @@ class SearchFilesTool(Tool):
                     output=f"Invalid regular expression '{pattern}': {exc}",
                 )
         else:
-            compiled_pattern = re.compile(re.escape(pattern), flags=flags)
+            if "*" in pattern or "?" in pattern:
+                wildcard_re = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+                compiled_pattern = re.compile(wildcard_re, flags=flags)
+            else:
+                compiled_pattern = re.compile(re.escape(pattern), flags=flags)
 
         matches: list[str] = []
         files_to_search: list[Path] = []

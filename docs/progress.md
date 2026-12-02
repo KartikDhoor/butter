@@ -26,7 +26,7 @@
 - [x] **Session 1.8 [HW] (2026-11-29):** Real Ollama adapter wired to the loop (token streaming, interleaved tool display, clean Ctrl+C cancellation)
 - [x] **Session 1.9 (2026-11-29):** Tool-call repair: JSON-string args, alias keys, type coercion, and stray envelopes (Part 3 Section 9.2)
 - [x] **Session 1.10 (2026-11-29):** System prompt v1 + error-hint table (Part 3 Section 7.7)
-- [ ] **Session 1.11 [HW]:** Run validation tasks 1-4; record timings; fix top failure
+- [x] **Session 1.11 [HW] (2026-12-02):** Run validation tasks 1-4; record timings; fix top failure (`docs/benchmarks.md`)
 
 ## Phase 2: Permissions, Editing, and Shell (14 sessions)
 - [ ] Sessions 2.1 to 2.14

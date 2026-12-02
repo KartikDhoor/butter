@@ -70,7 +70,7 @@ def build_system_prompt(
         [
             "",
             "Guidelines:",
-            "1. Ground answers in code: explore files with tools before answering.",
+            "1. Ground answers in code: always inspect files using tools before answering.",
             "2. Read before referencing: cite file paths and line numbers when referencing code.",
             "3. Conciseness: answer directly and concisely without conversational filler.",
             "4. Workspace confinement: all tool file paths are confined to workspace root.",

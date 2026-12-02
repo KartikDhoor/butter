@@ -197,13 +197,9 @@ class OllamaProvider:
 
         # Fallback text tool-call parser for small models (Part 3 Section 9.3)
         if not accumulated_tool_calls and full_content:
-            fallback_calls = self._extract_fallback_tool_calls(full_content)
+            fallback_calls, cleaned_text = self._extract_fallback_tool_calls(full_content)
             if fallback_calls:
                 accumulated_tool_calls.extend(fallback_calls)
-                # Strip markdown JSON fences from content so small models don't echo
-                cleaned_text = re.sub(
-                    r"```(?:json)?\s*\{.*?\}\s*```", "", full_content, flags=re.DOTALL
-                ).strip()
                 full_content = cleaned_text
 
         return ChatResponse(
@@ -216,15 +212,89 @@ class OllamaProvider:
             finish_reason=finish_reason,
         )
 
-    def _extract_fallback_tool_calls(self, text: str) -> list[ToolCall]:
-        """Extract tool calls embedded in text (Part 3 Section 9.3)."""
+    def _extract_fallback_tool_calls(self, text: str) -> tuple[list[ToolCall], str]:
+        """Extract tool calls embedded in text (Part 3 Section 9.3).
+
+        Supports both markdown code blocks (```json ... ```) and bare JSON
+        objects containing a 'name' key, including nested argument dictionaries.
+        Returns a tuple of (extracted_tool_calls, cleaned_text_with_json_removed).
+        """
         calls: list[ToolCall] = []
-        snippets = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        if not snippets:
-            # Try finding top-level JSON-like object with name and arguments
-            raw_match = re.search(r"(\{[^{}]*[\"']?name[\"']?[^{}]*\})", text, re.DOTALL)
-            if raw_match:
-                snippets.append(raw_match.group(1))
+        cleaned_text = text
+
+        # 1. Search for <function_name>: name \n <arguments>: { ... }
+        fn_tag_matches = list(
+            re.finditer(
+                r"<function_name>:\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*<arguments>:\s*(\{.*?\})",
+                text,
+                re.DOTALL,
+            )
+        )
+        if fn_tag_matches:
+            for m in fn_tag_matches:
+                fn_name = m.group(1).strip()
+                raw_args = m.group(2).strip()
+                try:
+                    args = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    args = {}
+                calls.append(
+                    ToolCall(
+                        id=f"text_call_{len(calls)}",
+                        name=fn_name,
+                        arguments=args if isinstance(args, dict) else {},
+                    )
+                )
+            cleaned_text = re.sub(
+                r"<function_name>:.*?(?=\n\n|\Z)", "", cleaned_text, flags=re.DOTALL
+            ).strip()
+
+        # 2. Search for markdown code fences
+        snippets: list[str] = []
+        fence_matches = list(re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL))
+        if fence_matches:
+            for m in fence_matches:
+                snippets.append(m.group(1))
+            cleaned_text = re.sub(
+                r"```(?:json)?\s*\{.*?\}\s*```", "", cleaned_text, flags=re.DOTALL
+            ).strip()
+        else:
+            # 2. Search for balanced bare JSON objects with nested braces
+            start = text.find("{")
+            while start != -1:
+                depth = 0
+                in_string = False
+                escape = False
+                end = -1
+                for i in range(start, len(text)):
+                    c = text[i]
+                    if escape:
+                        escape = False
+                        continue
+                    if c == "\\":
+                        escape = True
+                        continue
+                    if c == '"':
+                        in_string = not in_string
+                        continue
+                    if not in_string:
+                        if c == "{":
+                            depth += 1
+                        elif c == "}":
+                            depth -= 1
+                            if depth == 0:
+                                end = i
+                                break
+                if end != -1:
+                    candidate = text[start : end + 1]
+                    if '"name"' in candidate or "'name'" in candidate:
+                        snippets.append(candidate)
+                        cleaned_text = (
+                            cleaned_text[:start] + cleaned_text[end + 1 :]
+                        ).strip()
+                    start = text.find("{", end + 1)
+                else:
+                    break
 
         for idx, s in enumerate(snippets):
             clean = s.strip()
@@ -254,7 +324,8 @@ class OllamaProvider:
                     )
             except json.JSONDecodeError:
                 continue
-        return calls
+
+        return calls, cleaned_text
 
     def list_models(self) -> list[str]:
         """Query Ollama /api/tags and return available model names."""

@@ -61,6 +61,7 @@ warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+norecursedirs = ["fixtures", "sample_repo"]
 pythonpath = ["src"]
 addopts = "--cov=butter --cov-report=term-missing"
 

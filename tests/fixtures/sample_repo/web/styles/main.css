@@ -1,0 +1,9 @@
+body {
+  font-family: sans-serif;
+  margin: 20px;
+  background-color: #f7f7f7;
+}
+.card {
+  border: 1px solid #ccc;
+  padding: 10px;
+}
