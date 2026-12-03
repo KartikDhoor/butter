@@ -11,6 +11,11 @@ from butter.permissions.engine import (
 )
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
+from butter.permissions.prompt_ui import (
+    format_plain_panel,
+    prompt_user_permission,
+    render_permission_panel,
+)
 
 __all__ = [
     "DEFAULT_SENSITIVE_PATTERNS",
@@ -23,4 +28,7 @@ __all__ = [
     "PermissionPolicy",
     "PromptChoice",
     "WorkspaceGuard",
+    "format_plain_panel",
+    "prompt_user_permission",
+    "render_permission_panel",
 ]

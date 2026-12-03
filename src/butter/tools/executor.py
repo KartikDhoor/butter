@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from butter.core import Decision, ToolCall, ToolResult
+from butter.permissions.engine import NeedsAsk, PermissionEngine, PromptChoice
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
 from butter.tools.base import Tool
@@ -55,12 +57,14 @@ class ToolExecutor:
     def __init__(
         self,
         registry: ToolRegistry,
-        policy: PermissionPolicy,
+        policy: PermissionPolicy | PermissionEngine,
         guard: WorkspaceGuard,
+        prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
         self.guard = guard
+        self.prompt_fn = prompt_fn
         self.audit_log: list[AuditEntry] = []
 
     def validate_step(self, tool: Tool, args: dict[str, Any]) -> None:
@@ -90,12 +94,31 @@ class ToolExecutor:
                             self.guard.resolve_inside(item)
 
     def permission_step(self, tool: Tool, args: dict[str, Any]) -> Decision:
-        """Step 3: Consult PermissionPolicy for authorization.
+        """Step 3: Consult PermissionPolicy or PermissionEngine for authorization.
+
+        If NeedsAsk is returned and prompt_fn is configured, prompt the user
+        and record their decision.
 
         Returns:
             Decision object containing allowed flag and reason string.
         """
-        return self.policy.decide(tool, args)
+        outcome = self.policy.decide(tool, args)
+        if isinstance(outcome, Decision):
+            return outcome
+
+        if self.prompt_fn is None:
+            return Decision(
+                allowed=False,
+                reason=(
+                    f"Permission required for '{tool.name}' ({tool.risk.value}), "
+                    "but no interactive prompt handler is configured"
+                ),
+            )
+
+        choice = self.prompt_fn(outcome)
+        if isinstance(self.policy, PermissionEngine):
+            return self.policy.record(choice, tool, domain=outcome.domain)
+        return Decision(allowed=choice in ("y", "a"), reason=f"user-choice: {choice}")
 
     def execute_step(
         self, tool: Tool, args: dict[str, Any], context: Any = None

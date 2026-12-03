@@ -1,0 +1,118 @@
+"""Interactive terminal permission prompt UI (Part 2 Section 7.2 & Session 2.2).
+
+Renders a Rich panel (with a clean plain-box fallback if Rich is unavailable)
+showing the tool name, risk class, action preview, reason/warning, and allowed
+choices ([y] allow once, [n] deny, [a] always allow if permitted, [x] deny & stop).
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from typing import TextIO
+
+from butter.core import Risk
+from butter.permissions.engine import NeedsAsk, PromptChoice
+
+RISK_COLORS: dict[Risk, str] = {
+    Risk.READ: "green",
+    Risk.WRITE: "yellow",
+    Risk.EXEC: "red",
+    Risk.NETWORK: "blue",
+    Risk.MCP: "magenta",
+}
+
+
+def format_choices_line(options: tuple[str, ...]) -> str:
+    """Format the interactive choices prompt line based on allowed options."""
+    parts = ["[y] allow once", "[n] deny"]
+    if "a" in options:
+        parts.append("[a] always allow")
+    parts.append("[x] deny and stop")
+    return "  ".join(parts)
+
+
+def format_plain_panel(ask: NeedsAsk, reason: str = "") -> str:
+    """Render a plain-text bordered permission prompt panel."""
+    reason_line = ask.warning or reason or f"Confirmation required for {ask.risk.value} tool."
+    lines = [
+        f"+--- Permission Required ({ask.risk.value.upper()}) ---+",
+        f"| Tool:    {ask.tool_name}",
+        f"| Risk:    {ask.risk.value}",
+        f"| Preview: {ask.preview}",
+        f"| Reason:  {reason_line}",
+        f"| Choices: {format_choices_line(ask.options)}",
+        "+------------------------------------------+",
+    ]
+    return "\n".join(lines)
+
+
+def render_permission_panel(
+    ask: NeedsAsk,
+    output: TextIO | None = None,
+    reason: str = "",
+) -> None:
+    """Render the permission prompt panel to output using Rich if available."""
+    out = output if output is not None else sys.stdout
+    reason_text = ask.warning or reason or f"Confirmation required for {ask.risk.value} tool."
+    choices_text = format_choices_line(ask.options)
+
+    try:
+        from rich.console import Console  # type: ignore[import-not-found]
+        from rich.panel import Panel  # type: ignore[import-not-found]
+
+        color = RISK_COLORS.get(ask.risk, "yellow")
+        body = (
+            f"[bold]Tool:[/bold] {ask.tool_name}\n"
+            f"[bold]Risk:[/bold] [{color}]{ask.risk.value}[/{color}]\n"
+            f"[bold]Preview:[/bold] {ask.preview}\n"
+            f"[bold]Reason:[/bold] {reason_text}\n\n"
+            f"{choices_text}"
+        )
+        console = Console(file=out, highlight=False)
+        console.print(
+            Panel(
+                body,
+                title=f"Permission Required ({ask.risk.value.upper()})",
+                border_style=color,
+            )
+        )
+    except ImportError:
+        out.write("\n" + format_plain_panel(ask, reason=reason_text) + "\n")
+        out.flush()
+
+
+def prompt_user_permission(
+    ask: NeedsAsk,
+    input_fn: Callable[[str], str] = input,
+    output: TextIO | None = None,
+    reason: str = "",
+) -> PromptChoice:
+    """Display permission prompt and read a validated user choice."""
+    out = output if output is not None else sys.stdout
+    render_permission_panel(ask, output=out, reason=reason)
+
+    allowed_choices: set[str] = {"y", "n", "x"}
+    if "a" in ask.options:
+        allowed_choices.add("a")
+
+    prompt_label = "Allow? [y/n/a/x]: " if "a" in allowed_choices else "Allow? [y/n/x]: "
+
+    while True:
+        try:
+            raw = input_fn(prompt_label)
+        except KeyboardInterrupt:
+            return "x"
+        except EOFError:
+            return "n"
+
+        choice = raw.strip().lower()
+        if choice in allowed_choices:
+            return choice  # type: ignore[return-value]
+
+        if choice == "a" and "a" not in allowed_choices:
+            out.write("'[a] always allow' is disabled for this sensitive action.\n")
+        else:
+            valid_list = "/".join(sorted(allowed_choices))
+            out.write(f"Invalid choice '{choice}'. Enter one of [{valid_list}].\n")
+        out.flush()

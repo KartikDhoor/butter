@@ -5,13 +5,21 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from butter import __version__
 from butter.agent import Agent, AgentConfig
 from butter.core import Message, ToolCall, ToolResult
-from butter.permissions import PermissionPolicy, WorkspaceGuard
+from butter.permissions import (
+    NeedsAsk,
+    PermissionEngine,
+    PermissionPolicy,
+    PromptChoice,
+    WorkspaceGuard,
+    prompt_user_permission,
+)
 from butter.providers.base import Provider
 from butter.providers.ollama import (
     OllamaConnectionError,
@@ -142,13 +150,22 @@ def build_agent(
     model: str = DEFAULT_MODEL,
     workspace_path: Path | None = None,
     provider: Provider | None = None,
+    policy: PermissionPolicy | PermissionEngine | None = None,
+    prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = prompt_user_permission,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
     guard = WorkspaceGuard(root=ws)
     registry = create_default_registry(guard=guard)
-    policy = PermissionPolicy()
-    executor = ToolExecutor(registry=registry, policy=policy, guard=guard)
+    active_policy: PermissionPolicy | PermissionEngine = (
+        policy if policy is not None else PermissionEngine(mode="ask")
+    )
+    executor = ToolExecutor(
+        registry=registry,
+        policy=active_policy,
+        guard=guard,
+        prompt_fn=prompt_fn,
+    )
     active_provider = provider if provider is not None else OllamaProvider(model=model)
     return Agent(
         provider=active_provider,

@@ -242,6 +242,29 @@ class Agent:
                 if on_tool_activity is not None:
                     on_tool_activity(call, result)
 
+                if (
+                    not result.ok
+                    and self.executor.audit_log
+                    and self.executor.audit_log[-1].decision is not None
+                    and "stop task" in self.executor.audit_log[-1].decision.reason
+                ):
+                    self.messages.append(
+                        Message(
+                            role="tool",
+                            content=result.output,
+                            tool_call_id=call.id,
+                            tool_name=call.name,
+                            meta={"ok": False},
+                        )
+                    )
+                    return AgentResult(
+                        text="Stopped by user at permission prompt.",
+                        finish_reason="cancelled",
+                        turns=turn,
+                        messages=list(self.messages),
+                        tool_calls_count=total_tool_calls,
+                    )
+
                 tool_content = result.output
                 if consecutive_identical >= self.config.max_repeated_calls:
                     repeat_hint = (

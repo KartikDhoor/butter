@@ -31,7 +31,8 @@
 
 ## Phase 2: Permissions, Editing, and Shell (14 sessions)
 - [x] **Session 2.1 (2026-12-03):** Permission engine (pure logic: decision order, grants, modes) + required `ToolExecutor.guard`
-- [ ] Sessions 2.2 to 2.14
+- [x] **Session 2.2 (2026-12-03):** Permission prompt UI (Rich/fallback panels) + `ToolExecutor`/CLI integration (`y`/`n`/`a`/`x`, sensitive-file `[a]` omission)
+- [ ] Sessions 2.3 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

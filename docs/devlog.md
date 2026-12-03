@@ -717,6 +717,39 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.2: Permission prompt UI (rich panels) + executor integration.
 
+> **Commit-discipline note (2026-12-03):** Sessions 1.12, the M1 gate review, the gate conditions, and Session 2.1 were committed together as one catch-up commit (`585128a`) due to a session-commit discipline lapse. Corrected rule: the previous session must be committed and the working tree clean before any new session begins.
+
+## Session 2.2 — 2026-12-03
+**Goal:** Permission prompt UI (rich panels) + executor integration — prompt appears for a dummy write tool; `[n]` denies cleanly (Part 4 Section 3, Session 2.2; Part 2 Section 7.2; Part 3 Section 10.1).
+
+### What happened
+- Implemented interactive permission prompt UI in `src/butter/permissions/prompt_ui.py` (exported in `src/butter/permissions/__init__.py`):
+  - `render_permission_panel()` renders a Rich `Panel` (with risk color coding: green read, yellow write, red exec, blue network, magenta mcp) and falls back cleanly to a bordered ASCII box (`format_plain_panel()`) when `rich` is not installed.
+  - `prompt_user_permission()` displays tool name, risk class, preview, reason/warning, and interactive choices (`[y] allow once`, `[n] deny`, `[a] always allow`, `[x] deny and stop`).
+  - Sensitive-file guard: when `a` is absent from `NeedsAsk.options` (e.g., `.env`), `[a]` is omitted from the panel and rejected if typed.
+  - Handles `KeyboardInterrupt` (`x`) and `EOFError` (`n`) cleanly.
+- Integrated `PermissionEngine` + `prompt_fn` into `ToolExecutor` (`src/butter/tools/executor.py`):
+  - `ToolExecutor.__init__` accepts `PermissionPolicy | PermissionEngine` and optional `prompt_fn`.
+  - `permission_step()` handles `NeedsAsk` by calling `prompt_fn(outcome)` and recording the choice via `PermissionEngine.record()`, returning `ok=False` cleanly on denial or when no `prompt_fn` is configured.
+- Wired `Agent.run()` (`src/butter/agent/loop.py`) and `cli.build_agent()` (`src/butter/cli.py`):
+  - Choosing `[x]` (`"stop task"`) stops `Agent.run()` immediately with `finish_reason="cancelled"`.
+  - `build_agent()` now defaults to `PermissionEngine(mode="ask")` + `prompt_user_permission`.
+- Added unit tests in `tests/test_permission_ui.py` covering plain and Rich panels, sensitive-file `[a]` omission/rejection, `KeyboardInterrupt`/`EOFError`, `ToolExecutor` `y`/`n`/`a`/`None` flows, `[x]` agent cancellation, and `cli.build_agent` wiring.
+- Live `[HW]` check with `qwen2.5-coder:3b`:
+  - Dummy `Risk.WRITE` tool (`write_note`): prompted with `y/n/a/x`, `[n]` denied cleanly (`ok=False`), model acknowledged denial in 2 turns / 1 call without crashing.
+  - Sensitive `.env` read (`read_file`): prompted with `Sensitive file access requires explicit approval: .env` and **only `[y]/[n]/[x]`** (no `[a]`), `[n]` denied cleanly in 2 turns / 1 call.
+- Verification & Test Coverage:
+  - `pytest`: **268 passed, 2 skipped** in 12.26s (overall **92%**; `permissions/` **100%** across all 5 files, `tools/` **96.4%**, `agent/` **99.1%** with `loop.py` at **100%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 27 source files.
+
+### What works now
+- Interactive Rich/fallback permission prompts surface cleanly in the CLI for any `NeedsAsk` decision (`y`/`n`/`a`/`x`), sensitive files omit and block `[a]`, and `[n]`/`[x]` denials return structured `ok=False` results without crashing.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.3: Audit logger (session JSONL + readable log; key-masking test).
+- Replace the agent loop's substring check for 'stop task' in the audit-log decision reason with a structured signal (e.g., a stop_task field on Decision or a dedicated PermissionStop exception) - candidate for Session 2.3.
+
 
 
 
