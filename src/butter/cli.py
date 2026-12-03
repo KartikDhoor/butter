@@ -295,6 +295,38 @@ def handle_mode_command(
     return True
 
 
+def handle_grants_command(
+    agent: Agent,
+    arg_str: str,
+    output: TextIO | None = None,
+) -> bool:
+    """List or clear active in-memory session permission grants."""
+    out = output if output is not None else sys.stdout
+    policy = agent.executor.policy
+    if not isinstance(policy, PermissionEngine):
+        out.write("[grants] Current policy does not support session grants.\n")
+        out.flush()
+        return False
+
+    subcmd = arg_str.strip().lower()
+    if subcmd == "clear":
+        policy.clear_grants()
+        out.write("[grants] Cleared all session grants.\n")
+        out.flush()
+        return True
+
+    tool_grants = sorted(policy.grants.keys())
+    domain_grants = sorted(policy.domain_grants)
+    if not tool_grants and not domain_grants:
+        out.write("[grants] No active session grants.\n")
+    else:
+        out.write(
+            f"[grants] Active tool grants: {tool_grants}; domain grants: {domain_grants}\n"
+        )
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -367,6 +399,10 @@ def run_interactive_chat(
 
         if user_input.lower() == "/mode" or user_input.lower().startswith("/mode "):
             handle_mode_command(agent, user_input[5:])
+            continue
+
+        if user_input.lower() == "/grants" or user_input.lower().startswith("/grants "):
+            handle_grants_command(agent, user_input[7:])
             continue
 
         try:

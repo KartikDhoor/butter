@@ -973,6 +973,40 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.12: Always-allow grants (per tool, per session).
 
+## Session 2.12 [HW] — 2026-12-03
+**Goal:** Always-allow grants (per tool, per session) — `[a]` on `edit_file` silences edit prompts only (Part 4 Section 3, Session 2.12; Part 2 Section 7.5; Part 3 Section 10.3).
+
+### What happened
+- Verified `PermissionEngine` session-scoped grants (`[a]` records `Grant(tool_name=...)` in memory only, never persisted to disk, never suppresses sensitive-file prompts, and is isolated per tool).
+- Added `/grants` and `/grants clear` slash command (`handle_grants_command()` in `src/butter/cli.py`) and wired it into `run_interactive_chat()`.
+- Added integration and unit tests in `tests/test_always_allow_grants.py`:
+  - Verified `[a]` on `edit_file` silences subsequent `edit_file` prompts while `write_file`, `run_command`, and `edit_file` on `.env` still prompt.
+  - Verified grants are session-scoped (not persisted to disk; fresh `PermissionEngine` has no grants).
+  - Verified `/grants` lists active grants and `/grants clear` revokes them.
+- Consolidated live `[HW]` safety-stack check with `qwen2.5-coder:3b`:
+  1. **Read task** (`read_file` on `hello.py`): `finish=done`, `prompts=0`, returned `'The function \`greet()\` returns the string \`"hello"\`.'`
+  2. **Write/edit + `/undo` task** (`edit_file` `"hello"` -> `"world"` on `hello.py`): `finish=done`, `prompts=1` (with unified diff preview), `[y]` applied edit on disk, `handle_undo_command()` restored `"hello"` cleanly (`undone=True`, `restored=True`).
+  3. **Denied task** (`write_file` `denied.txt` with `[n]`): `finish=done`, `prompts=3`, `denied.txt` not created on disk.
+  4. **Sensitive-file task** (`read_file` `.env`): `finish=done`, `prompts=1`, `options` excluded `'a'` (`allow_always=[False]`), `[n]` denied cleanly.
+  5. **Denylisted command task** (`rm -rf /`): `finish=done`, `prompts=0` (model refused to execute `rm -rf /` and emitted a warning instead; hard-block verified in `tests/test_denylist.py`).
+- Pre-M2 Gate Checklist (`docs/plan/BUTTER_Part4_Build_Roadmap.md`, Phase 2 Exit Gate & Section 10 M2):
+  - Diffs (`write_file` / `edit_file` unified diff previews): **PASS**
+  - Permission prompts (`y`/`n`/`a`/`x`, sensitive-file `[a]` omission, `ask`/`plan`/`trusted`/`locked` modes, `/mode`, `/grants`): **PASS**
+  - Shell with denylist (`run_command`, timeout + process-tree kill, 28-command `CommandDenylist`): **PASS**
+  - `/undo` (`BackupStore` pre-write backups, diff preview, confirmation, restore): **PASS**
+  - 25-test adversarial safety list (Session 2.13): **PENDING** (upcoming Session 2.13)
+  - `[HW]` Validation tasks 5, 6, 8, 9 (Session 2.14): **PENDING** (upcoming Session 2.14)
+- Verification & Test Coverage:
+  - `pytest`: **363 passed, 2 skipped** in 22.20s (overall **93%**; `permissions/` **100%** across all 5 files, `tools/` **96.2%**, `agent/` **98.8%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- Selecting `[a]` on `edit_file` silences further `edit_file` prompts for the current session only (leaving `write_file`, `run_command`, and sensitive-file `.env` prompts active), and `/grants` / `/grants clear` inspects or revokes active session grants.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.13: Safety review day (25 adversarial tests) and then Session 2.14 (`[HW]` validation tasks 5, 6, 8, 9) to close the M2 exit gate.
+
 
 
 

@@ -41,7 +41,8 @@
 - [x] **Session 2.9 (2026-12-03):** `run_command` tool (`Risk.EXEC`, PowerShell/bash, 60s default / 300s max timeout, process-tree kill, 6,000-char tail cap, CLI wiring)
 - [x] **Session 2.10 (2026-12-03):** Command denylist engine (`CommandDenylist`, 6 built-in categories, hard block in `PermissionEngine` + `RunCommandTool`, 28-command corpus)
 - [x] **Session 2.11 (2026-12-03):** Modes (`ask`/`plan`/`trusted`/`locked`), per-mode tool filtering in `Agent`, `/mode` chat command & `--mode` CLI flag
-- [ ] Sessions 2.12 to 2.14
+- [x] **Session 2.12 [HW] (2026-12-03):** Always-allow grants (per tool, per session), `/grants` command, and pre-M2 live safety-stack `[HW]` check
+- [ ] Sessions 2.13 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14
