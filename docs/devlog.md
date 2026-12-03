@@ -776,6 +776,28 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.4: Backup store and index (pre-write copies).
 
+## Session 2.4 — 2026-12-03
+**Goal:** Backup store and index (pre-write copies) — every write creates a restorable backup (Part 4 Section 3, Session 2.4; Part 3 Section 8.5 & Section 13).
+
+### What happened
+- Implemented `BackupStore` and `BackupEntry` in `src/butter/tools/backups.py` (exported in `src/butter/tools/__init__.py`):
+  - Auto-creates `<workspace>/.butter/backups/` and `<workspace>/.butter/.gitignore` (`*`).
+  - `create_backup(target_file, tool_name)` enforces `WorkspaceGuard.resolve_inside()`, copies existing target files to `<workspace>/.butter/backups/<session>/<n>-<relpath>`, records `existed=False` for new files, and atomically updates `<workspace>/.butter/backups/index.json` via temp-file + `os.replace`.
+  - `restore_latest()` and `peek_latest()` pop/inspect the undo stack, restoring overwritten files or unlinking newly created files.
+  - `prune_old_backups(max_age_days=14)` removes unreferenced backup files older than 14 days while preserving entries still in `index.json`.
+- Added unit tests in `tests/test_backups.py` (5 tests covering `.gitignore`, pre-write copies, `index.json` round-trip, restore of overwritten and newly created files, `PathEscape` rejection, missing backup error, and 14-day pruning).
+- Verification & Test Coverage:
+  - `pytest`: **279 passed, 2 skipped** in 13.20s (overall **92%**; `permissions/` **100%**, `tools/` **96.6%** with `backups.py` at **98%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 29 source files.
+
+### What works now
+- `BackupStore` safely creates pre-write copies, maintains an atomic `index.json` undo stack, restores previous file states, and prunes stale unreferenced backups.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.5: `write_file` tool with diff preview and `BackupStore` integration.
+- Pipeline-level backup test required in the next write-tool session: verify writes/edits through `ToolExecutor` create a restorable backup in `BackupStore`.
+
 
 
 

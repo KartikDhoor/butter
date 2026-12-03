@@ -33,7 +33,8 @@
 - [x] **Session 2.1 (2026-12-03):** Permission engine (pure logic: decision order, grants, modes) + required `ToolExecutor.guard`
 - [x] **Session 2.2 (2026-12-03):** Permission prompt UI (Rich/fallback panels) + `ToolExecutor`/CLI integration (`y`/`n`/`a`/`x`, sensitive-file `[a]` omission)
 - [x] **Session 2.3 (2026-12-03):** Audit logger (session JSONL + readable log, `.butter/.gitignore`, key masking) + `Decision.stop_task` structured signal
-- [ ] Sessions 2.4 to 2.14
+- [x] **Session 2.4 (2026-12-03):** Backup store and index (`BackupStore`, `.butter/backups/<session>/<n>-<relpath>`, `index.json`, restore & 14-day pruning)
+- [ ] Sessions 2.5 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

@@ -1,5 +1,6 @@
 """Butter tool framework, registry, schema validation, and execution pipeline."""
 
+from butter.tools.backups import BackupEntry, BackupStore
 from butter.tools.base import Tool
 from butter.tools.executor import AuditEntry, ToolExecutor
 from butter.tools.hints import (
@@ -24,6 +25,8 @@ from butter.tools.validator import (
 
 __all__ = [
     "AuditEntry",
+    "BackupEntry",
+    "BackupStore",
     "DEFAULT_ALIAS_MAP",
     "DEFAULT_ERROR_HINTS",
     "DuplicateToolError",
