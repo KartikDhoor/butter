@@ -926,6 +926,29 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.10: Command denylist engine + dangerous-command corpus tests.
 
+## Session 2.10 — 2026-12-03
+**Goal:** Command denylist engine + dangerous-command corpus tests — every corpus entry is blocked regardless of grants (Part 4 Section 3, Session 2.10; Part 2 Section 6.2 T6; Part 3 Section 10.2 & 10.5).
+
+### What happened
+- Implemented `CommandDenylist`, `DenylistRule`, `BUILTIN_DENYLIST_RULES`, and `normalize_command()` in `src/butter/tools/shell.py` (exported in `src/butter/tools/__init__.py`):
+  - Covers all 6 Part 3 Section 10.5 categories: destructive deletes of roots/home/system paths (with lookahead handling flags before or after the path), disk/partition/formatting tools, Windows registry bulk edits, shutdown/restart commands, pipe-to-shell downloads (`curl|sh`, `iwr|iex`, etc.), and credential exfiltration patterns.
+  - Built-in rules cannot be removed; optional user `extra_patterns` can be appended.
+- Wired `CommandDenylist` into both `PermissionEngine.decide()` (`src/butter/permissions/engine.py`, Step 1 Hard blocks before mode filter, standing rules, or session grants) and `RunCommandTool.execute()` (defense in depth).
+- Added denylist recovery hint in `src/butter/tools/hints.py` (placed ahead of the generic `Permission denied` rule so models receive the specific denylist explanation).
+- Added dangerous-command corpus tests in `tests/test_denylist.py` (37 test cases):
+  - Verified all 28 dangerous commands across all 6 categories are blocked with zero prompts even in `trusted` mode with an active `[a]` session grant and matching `allowed_command_prefixes`.
+  - Verified 6 safe commands (`pytest`, `git status`, local `Remove-Item`, etc.) are not blocked, plus custom `extra_patterns` and defense-in-depth `RunCommandTool.execute()` blocking.
+- Verification & Test Coverage:
+  - `pytest`: **355 passed, 2 skipped** in 21.70s (overall **93%**; `permissions/` **100%** across all 5 files, `tools/` **96.2%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- Dangerous shell commands across all 6 Part 3 categories are hard-blocked before any prompt regardless of mode, standing rules, or session grants.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.11: Modes (`plan` / `trusted` / `locked`) and per-mode tool filtering.
+
 
 
 

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 from butter.core import Decision, Risk
+from butter.tools.shell import CommandDenylist
 
 if TYPE_CHECKING:
     from butter.tools.base import Tool
@@ -144,6 +145,7 @@ class PermissionEngine:
         allowed_command_prefixes: Sequence[str] = (),
         sensitive_patterns: Sequence[str] = DEFAULT_SENSITIVE_PATTERNS,
         block_sensitive_files: bool = True,
+        command_denylist: CommandDenylist | None = None,
     ) -> None:
         self.set_mode(mode)
         self.allowed_command_prefixes: tuple[str, ...] = tuple(
@@ -151,6 +153,7 @@ class PermissionEngine:
         )
         self.sensitive_patterns: tuple[str, ...] = tuple(sensitive_patterns)
         self.block_sensitive_files: bool = block_sensitive_files
+        self.command_denylist: CommandDenylist = command_denylist or CommandDenylist()
         self.grants: dict[str, Grant] = {}
         self.domain_grants: set[str] = set()
 
@@ -193,6 +196,13 @@ class PermissionEngine:
                 allowed=False,
                 reason=f"Blocked by denylist: {context.denylist_reason}",
             )
+        if tool.risk == Risk.EXEC:
+            deny_hit = self.command_denylist.check(str(args.get("command", "")))
+            if deny_hit is not None:
+                return Decision(
+                    allowed=False,
+                    reason=f"Blocked by denylist: {deny_hit}",
+                )
         if context.blocked_address:
             return Decision(
                 allowed=False,

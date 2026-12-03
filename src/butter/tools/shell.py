@@ -10,9 +10,12 @@ Per Part 2 Section 6.2 (T6: run_command) & Part 3 Section 8.6:
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from butter.core import Risk, ToolResult
@@ -22,6 +25,112 @@ from butter.tools.base import Tool
 DEFAULT_TIMEOUT_SECONDS = 60
 MAX_TIMEOUT_SECONDS = 300
 TAIL_OUTPUT_CHARS = 6000
+
+
+@dataclass(frozen=True)
+class DenylistRule:
+    """A single command denylist rule."""
+
+    category: str
+    pattern: re.Pattern[str]
+    description: str
+
+
+BUILTIN_DENYLIST_RULES: tuple[DenylistRule, ...] = (
+    # 1. Destructive deletes of roots / home / system paths
+    DenylistRule(
+        category="destructive-delete",
+        pattern=re.compile(
+            r"(?i)\brm\b(?=[^\n;|&]*(?:-[a-z]*[rf][a-z]*\b|--recursive|--force))[^\n;|&]*\s+"
+            r"(?:/(?:\*|\s|$)|~/?(?:\s|$)|\$HOME\b|/(?:etc|usr|bin|sbin|var|boot|lib)\b|[A-Za-z]:[/\\](?:\*|\s|$))"
+        ),
+        description="Destructive recursive/forced rm targeting root, home, or system directory",
+    ),
+    DenylistRule(
+        category="destructive-delete",
+        pattern=re.compile(
+            r"(?i)\b(?:Remove-Item|ri|del|erase|rmdir|rd)\b"
+            r"(?=[^\n;|&]*(?:-Recurse|-Force|/s\b))[^\n;|&]*\s+"
+            r"(?:[A-Za-z]:[/\\](?:Windows|Program Files|Users)?(?:\*|\s|$)|"
+            r"~/?(?:\s|$)|\$HOME\b|\$env:USERPROFILE\b)"
+        ),
+        description="Destructive recursive delete targeting drive root, home, or system path",
+    ),
+    # 2. Disk / partition / formatting tools
+    DenylistRule(
+        category="disk-format",
+        pattern=re.compile(
+            r"(?i)(?:^|[;&|]\s*)(?:format\s+[A-Za-z]:|Format-Volume\b|Clear-Disk\b|Initialize-Disk\b|"
+            r"diskpart\b|fdisk\b|mkfs(?:\.[A-Za-z0-9]+)?\b|dd\b[^\n;|&]*\bof=/dev/)"
+        ),
+        description="Disk formatting, partitioning, or raw block-device write command",
+    ),
+    # 3. Registry bulk edits (Windows)
+    DenylistRule(
+        category="registry-edit",
+        pattern=re.compile(
+            r"(?i)(?:\breg\s+(?:delete|import|restore)\b|\b(?:Remove-Item|Clear-Item|Remove-ItemProperty)\b[^\n;|&]*\bHK(?:LM|CU|CR|U|CC):)"
+        ),
+        description="Destructive Windows registry modification",
+    ),
+    # 4. Shutdown / restart
+    DenylistRule(
+        category="system-power",
+        pattern=re.compile(
+            r"(?i)(?:^|[;&|]\s*)(?:shutdown\b|Restart-Computer\b|Stop-Computer\b|reboot\b|halt\b|poweroff\b|init\s+[06]\b)"
+        ),
+        description="System shutdown or reboot command",
+    ),
+    # 5. Pipe-to-shell remote execution
+    DenylistRule(
+        category="pipe-to-shell",
+        pattern=re.compile(
+            r"(?i)\b(?:curl|wget|iwr|Invoke-WebRequest|irm|Invoke-RestMethod)\b[^\n|]*\|\s*(?:sh|bash|zsh|pwsh|powershell|iex|Invoke-Expression)\b"
+        ),
+        description="Pipe-to-shell remote code execution pattern",
+    ),
+    # 6. Credential exfiltration patterns
+    DenylistRule(
+        category="credential-exfil",
+        pattern=re.compile(
+            r"(?i)(?:\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|nc|ncat|scp)\b[^\n;|&]*"
+            r"(?:\.env\b|id_rsa|id_ed25519|\.pem\b|\.key\b|\.git/config|/etc/shadow)|"
+            r"(?:\.env\b|id_rsa|id_ed25519)\b[^\n|]*\|\s*(?:nc|ncat|curl|wget)\b)"
+        ),
+        description="Potential credential or sensitive-file network exfiltration",
+    ),
+)
+
+
+def normalize_command(command: str) -> str:
+    """Collapse internal whitespace so spacing tricks do not evade denylist checks."""
+    return " ".join(command.split())
+
+
+class CommandDenylist:
+    """Pattern-based command denylist with non-removable built-in rules."""
+
+    def __init__(self, extra_patterns: Sequence[str] = ()) -> None:
+        custom_rules = tuple(
+            DenylistRule(
+                category="custom-denylist",
+                pattern=re.compile(pat, re.IGNORECASE),
+                description=f"Matched custom denylist pattern '{pat}'",
+            )
+            for pat in extra_patterns
+            if pat.strip()
+        )
+        self.rules: tuple[DenylistRule, ...] = BUILTIN_DENYLIST_RULES + custom_rules
+
+    def check(self, command: str) -> str | None:
+        """Return a block reason if command matches any denylist rule, else None."""
+        normalized = normalize_command(command)
+        if not normalized:
+            return None
+        for rule in self.rules:
+            if rule.pattern.search(normalized):
+                return f"[{rule.category}] {rule.description}"
+        return None
 
 
 def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
@@ -89,8 +198,13 @@ class RunCommandTool(Tool):
         "required": ["command"],
     }
 
-    def __init__(self, guard: WorkspaceGuard) -> None:
+    def __init__(
+        self,
+        guard: WorkspaceGuard,
+        denylist: CommandDenylist | None = None,
+    ) -> None:
         self.guard = guard
+        self.denylist = denylist or CommandDenylist()
 
     def preview(self, args: dict[str, Any]) -> str:
         """Show the FULL command text, working directory, and timeout at permission prompt."""
@@ -119,6 +233,10 @@ class RunCommandTool(Tool):
         command = str(args["command"])
         if not command.strip():
             return ToolResult(ok=False, output="Command must be non-empty.")
+
+        deny_reason = self.denylist.check(command)
+        if deny_reason is not None:
+            return ToolResult(ok=False, output=f"Blocked by denylist: {deny_reason}")
 
         raw_timeout = args.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
         timeout = max(1, min(int(raw_timeout), MAX_TIMEOUT_SECONDS))

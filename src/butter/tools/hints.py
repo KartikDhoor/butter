@@ -81,6 +81,14 @@ DEFAULT_ERROR_HINTS: tuple[ErrorHintRule, ...] = (
         pattern=r"Schema validation error|Invalid type for",
         hint="Verify parameter names and types against the tool schema.",
     ),
+    # Command denylist (must precede generic permission-denied hint)
+    ErrorHintRule(
+        pattern=r"Blocked by denylist",
+        hint=(
+            "This command matched a built-in safety denylist rule and cannot be executed. "
+            "Use a safer, workspace-scoped alternative."
+        ),
+    ),
     # Permission denied
     ErrorHintRule(
         pattern=r"Permission denied for tool",
