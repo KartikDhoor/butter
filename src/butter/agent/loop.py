@@ -170,6 +170,7 @@ class Agent:
 
         tools: list[Any] = self._visible_tools()
         consecutive_failures = 0
+        consecutive_denials_by_tool: dict[str, int] = {}
         consecutive_identical = 0
         last_call_signature: tuple[str, str] | None = None
         total_tool_calls = 0
@@ -276,6 +277,27 @@ class Agent:
                     )
 
                 tool_content = result.output
+                was_denied = bool(
+                    not result.ok
+                    and self.executor.audit_log
+                    and self.executor.audit_log[-1].decision is not None
+                    and not self.executor.audit_log[-1].decision.allowed
+                )
+                if was_denied:
+                    denial_count = consecutive_denials_by_tool.get(call.name, 0) + 1
+                    consecutive_denials_by_tool[call.name] = denial_count
+                    if denial_count >= 2:
+                        escalation = (
+                            f"ESCALATED DENIAL (attempt {denial_count}): "
+                            f"'{call.name}' was denied again. Do NOT retry with slight "
+                            "argument changes; stop or choose a different approach."
+                        )
+                        tool_content = (
+                            f"{tool_content}\n\n{escalation}" if tool_content else escalation
+                        )
+                elif result.ok:
+                    consecutive_denials_by_tool.pop(call.name, None)
+
                 if consecutive_identical >= self.config.max_repeated_calls:
                     repeat_hint = (
                         f"You have already called {call.name} with these exact arguments "
@@ -302,7 +324,10 @@ class Agent:
                 else:
                     consecutive_failures = 0
 
-                if consecutive_failures >= self.config.max_failures:
+                if (
+                    consecutive_failures >= self.config.max_failures
+                    or consecutive_denials_by_tool.get(call.name, 0) >= self.config.max_failures
+                ):
                     return AgentResult(
                         text=(
                             f"Stopped after {self.config.max_failures} failed tool calls. "

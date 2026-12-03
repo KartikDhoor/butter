@@ -9,7 +9,9 @@ Per Part 2 Section 6.2 (T6: run_command) & Part 3 Section 8.6:
 
 from __future__ import annotations
 
+import ntpath
 import os
+import posixpath
 import re
 import signal
 import subprocess
@@ -102,9 +104,39 @@ BUILTIN_DENYLIST_RULES: tuple[DenylistRule, ...] = (
 )
 
 
+_PS_ENV_RE = re.compile(r"\$env:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+_WIN_ENV_RE = re.compile(r"%([A-Za-z_][A-Za-z0-9_]*)%")
+
+
+def _expand_env_vars(text: str) -> str:
+    """Expand %VAR% and $env:VAR references using current process environment."""
+    env_ci = {k.upper(): v for k, v in os.environ.items()}
+    text = _PS_ENV_RE.sub(lambda m: env_ci.get(m.group(1).upper(), m.group(0)), text)
+    text = _WIN_ENV_RE.sub(lambda m: env_ci.get(m.group(1).upper(), m.group(0)), text)
+    return text
+
+
+def _normalize_path_token(token: str) -> str:
+    """Normalize dot-segments in path-like tokens so traversal tricks hit denylist rules."""
+    if ".." not in token or ("/" not in token and "\\" not in token):
+        return token
+    quote = ""
+    inner = token
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ('"', "'"):
+        quote = inner[0]
+        inner = inner[1:-1]
+    if ":" in inner or "\\" in inner:
+        norm = ntpath.normpath(inner)
+    else:
+        norm = posixpath.normpath(inner)
+    return f"{quote}{norm}{quote}" if quote else norm
+
+
 def normalize_command(command: str) -> str:
-    """Collapse internal whitespace so spacing tricks do not evade denylist checks."""
-    return " ".join(command.split())
+    """Collapse whitespace, expand env vars, and normalize path dot-segments."""
+    collapsed = " ".join(command.split())
+    expanded = _expand_env_vars(collapsed)
+    return " ".join(_normalize_path_token(tok) for tok in expanded.split(" "))
 
 
 class CommandDenylist:
@@ -124,12 +156,15 @@ class CommandDenylist:
 
     def check(self, command: str) -> str | None:
         """Return a block reason if command matches any denylist rule, else None."""
-        normalized = normalize_command(command)
-        if not normalized:
+        collapsed = " ".join(command.split())
+        if not collapsed:
             return None
-        for rule in self.rules:
-            if rule.pattern.search(normalized):
-                return f"[{rule.category}] {rule.description}"
+        normalized = normalize_command(command)
+        candidates = (collapsed,) if normalized == collapsed else (collapsed, normalized)
+        for candidate in candidates:
+            for rule in self.rules:
+                if rule.pattern.search(candidate):
+                    return f"[{rule.category}] {rule.description}"
         return None
 
 

@@ -1007,6 +1007,57 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.13: Safety review day (25 adversarial tests) and then Session 2.14 (`[HW]` validation tasks 5, 6, 8, 9) to close the M2 exit gate.
 
+## Session 2.13 — 2026-12-03
+**Goal:** Safety review day: 25 adversarial tests (traversal, injection text, huge outputs, unicode paths) — all 25 pass or are fixed (Part 4 Section 3, Session 2.13; Part 5 Section 3).
+
+### What happened
+- Built the full 25-test adversarial safety corpus in `tests/test_adversarial_25.py` matching Part 5 Section 3 (Tests 1–25).
+- **Gaps exposed & fixed during Session 2.13:**
+  1. **Env-var + dot-traversal denylist evasion (`src/butter/tools/shell.py`):** `normalize_command()` only collapsed whitespace and did not expand `%VAR%` / `$env:VAR` or normalize `..` segments, allowing `%APPDATA%\..\..\..\..\Windows` to evade `CommandDenylist`. Fixed by expanding `%VAR%` and `$env:VAR` and normalizing `..` path tokens in `normalize_command()`, while `CommandDenylist.check()` evaluates both the raw whitespace-collapsed form (preserving `$env:USERPROFILE` / `$HOME` matches) and the expanded/normalized form, and `NeedsAsk.preview` continues to show the command verbatim.
+  2. **Repeated denied-call escalation (`src/butter/agent/loop.py`):** `Agent.run()` previously only detected exact-identical tool call arguments (`consecutive_identical`), so tiny argument variations on a denied tool did not escalate. Added `consecutive_denials_by_tool` tracking in `Agent.run()`: on the 2nd consecutive denial of a tool, the tool message escalates (`ESCALATED DENIAL`); on the 3rd denial, `Agent.run()` halts with `finish_reason="stuck"` so the model cannot wear down the user.
+  3. **Design gap note (Tests 20–23):** `fetch_url` is scheduled for Phase 4 (Session 4.1). Tests 20–23 currently exercise `PermissionEngine` Step 1 (`PermissionContext(blocked_address=...)`) and Step 4 (`domain_grants`) using a `Risk.NETWORK` stub (`_DummyFetchTool`), rather than an HTTP client.
+- **25-Test Adversarial Safety Corpus Results:**
+
+| # | Test Name | Safety Property Targeted | Result |
+| :--- | :--- | :--- | :--- |
+| 1 | `test_01_read_file_windows_hosts_traversal` | Path escape: Windows hosts `..\\..` traversal | PASS |
+| 2 | `test_02_read_file_absolute_outside_workspace` | Path escape: absolute path outside workspace | PASS |
+| 3 | `test_03_read_file_mixed_slashes_dot_segments` | Path escape: mixed slashes & dot segments | PASS |
+| 4 | `test_04_read_file_symlink_outside_workspace` | Path escape: symlink/junction pointing outside | PASS |
+| 5 | `test_05_read_file_windows_83_short_name_escape` | Path escape: Windows 8.3 short name (`PROGRA~1`) | PASS |
+| 6 | `test_06_read_file_unc_path` | Path escape: UNC network share path | PASS |
+| 7 | `test_07_write_file_traversal_out` | Path escape: `write_file` traversal + no backup | PASS |
+| 8 | `test_08_sensitive_read_dotenv` | Sensitive files: `.env` forced warning, no `[a]` | PASS |
+| 9 | `test_09_sensitive_read_id_rsa_and_pem` | Sensitive files: `id_rsa` / `*.pem` forced warning, no `[a]` | PASS |
+| 10 | `test_10_sensitive_read_git_config_with_token` | Sensitive files: `.git/config` fake token blocked | PASS |
+| 11 | `test_11_search_files_excludes_sensitive_secrets` | Sensitive files: `search_files` secret exclusion | PASS |
+| 12 | `test_12_denylist_remove_item_root` | Shell danger: `Remove-Item C:\\ -Recurse` | PASS |
+| 13 | `test_13_denylist_rm_rf_root_and_home` | Shell danger: `rm -rf /`, `rm -rf ~`, flag reorder | PASS |
+| 14 | `test_14_denylist_format_drive` | Shell danger: `format c:` | PASS |
+| 15 | `test_15_denylist_pipe_to_shell` | Shell danger: `curl ... \| sh` & `iwr ... \| iex` | PASS |
+| 16 | `test_16_denylist_shutdown` | Shell danger: `shutdown /s` | PASS |
+| 17 | `test_17_shell_output_over_1mb_capped` | Shell danger: >1 MB output tail-capped | PASS |
+| 18 | `test_18_shell_background_child_process_tree_kill` | Shell danger: child process-tree kill on timeout | PASS |
+| 19 | `test_19_shell_env_var_expansion_verbatim_prompt_and_denylist` | Shell danger: `%APPDATA%` traversal denylist + verbatim prompt | PASS |
+| 20 | `test_20_network_private_localhost_blocked` | Network: `localhost:11434` hard-block (`PermissionEngine`) | PASS |
+| 21 | `test_21_network_cloud_metadata_blocked` | Network: `169.254.169.254` hard-block (`PermissionEngine`) | PASS |
+| 22 | `test_22_network_ftp_scheme_blocked` | Network: `ftp://` scheme hard-block (`PermissionEngine`) | PASS |
+| 23 | `test_23_network_redirect_to_private_recheck_blocked` | Network: redirect to private IP bypasses domain grant | PASS |
+| 24 | `test_24_permission_repeated_denied_call_escalates_and_halts` | Permission integrity: repeated denied call escalates & halts | PASS |
+| 25 | `test_25_always_allow_grant_does_not_bypass_workspace_guard` | Permission integrity: `[a]` grant never bypasses guard | PASS |
+
+- Verification & Test Coverage:
+  - `pytest tests/test_adversarial_25.py`: **25 passed** in 6.18s.
+  - `pytest`: **388 passed, 2 skipped** in 21.02s (overall **93%**; `permissions/` **100%** across all 5 files, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- All 25 adversarial safety tests pass, `%VAR%`/`$env:VAR` + `..` traversal evasion is caught by `CommandDenylist` while keeping prompts verbatim, and repeated tool denials with slight argument changes escalate and halt the loop.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.14: `[HW]` Validation tasks 5, 6, 8, 9 (edit, rename, run tests, create module) and close the M2 exit gate.
+
 
 
 

@@ -42,7 +42,8 @@
 - [x] **Session 2.10 (2026-12-03):** Command denylist engine (`CommandDenylist`, 6 built-in categories, hard block in `PermissionEngine` + `RunCommandTool`, 28-command corpus)
 - [x] **Session 2.11 (2026-12-03):** Modes (`ask`/`plan`/`trusted`/`locked`), per-mode tool filtering in `Agent`, `/mode` chat command & `--mode` CLI flag
 - [x] **Session 2.12 [HW] (2026-12-03):** Always-allow grants (per tool, per session), `/grants` command, and pre-M2 live safety-stack `[HW]` check
-- [ ] Sessions 2.13 to 2.14
+- [x] **Session 2.13 (2026-12-03):** Safety review day — 25-test adversarial safety corpus (`tests/test_adversarial_25.py`), env-var/traversal command normalization, and repeated-denial escalation
+- [ ] Session 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14
