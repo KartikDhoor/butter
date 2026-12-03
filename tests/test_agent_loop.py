@@ -286,10 +286,15 @@ class TestAgentLoopCore:
         agent1 = Agent(provider=FakeProvider(), executor=executor_with_guard)
         assert agent1.workspace_root == root
 
-        # Inferred from Path.cwd() when no guard and no explicit workspace_root
-        executor_no_guard = ToolExecutor(registry=registry, policy=PermissionPolicy(), guard=None)
-        agent2 = Agent(provider=FakeProvider(), executor=executor_no_guard)
-        assert agent2.workspace_root == Path.cwd().resolve()
+        # Explicit workspace_root overrides executor.guard.root
+        other_root = root.parent / "explicit_ws"
+        other_root.mkdir()
+        agent2 = Agent(
+            provider=FakeProvider(),
+            executor=executor_with_guard,
+            workspace_root=other_root,
+        )
+        assert agent2.workspace_root == other_root.resolve()
 
     def test_streaming_on_delta_callback(
         self, workspace_fixture: tuple[WorkspaceGuard, Path]
@@ -376,4 +381,153 @@ class TestAgentLoopCore:
         # Tool event must occur before the delta events of turn 2
         assert events[0] == "tool:read_file:True"
         assert all(e.startswith("delta:") for e in events[1:])
+
+    def test_repeated_identical_calls_inject_hint_and_allow_recovery(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """After 3 identical consecutive calls, inject a repeat hint into the tool message."""
+        guard, _ = workspace_fixture
+        dup_call = ToolCall(id="c_dup", name="list_files", arguments={"path": "."})
+        responses = [
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="Concluding after seeing the hint."),
+        ]
+        provider = FakeProvider(responses=responses)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        result = agent.run("List files")
+
+        assert result.finish_reason == "done"
+        assert result.turns == 4
+        assert result.tool_calls_count == 3
+        assert "Concluding after seeing the hint." in result.text
+
+        tool_messages = [m for m in result.messages if m.role == "tool"]
+        assert len(tool_messages) == 3
+        assert "already called list_files" not in tool_messages[0].content
+        assert "already called list_files" not in tool_messages[1].content
+        assert "You have already called list_files with these exact arguments 3 times" in (
+            tool_messages[2].content
+        )
+
+    def test_repeated_identical_calls_halt_as_stuck(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """If the model repeats the same call a 4th time past the hint, halt with stuck."""
+        guard, _ = workspace_fixture
+        dup_call = ToolCall(id="c_loop", name="search_files", arguments={"pattern": "butter"})
+        responses = [
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="", tool_calls=[dup_call]),
+            Message(role="assistant", content="Should never reach this turn."),
+        ]
+        provider = FakeProvider(responses=responses)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        result = agent.run("Search forever")
+
+        assert result.finish_reason == "stuck"
+        assert result.turns == 4
+        assert result.tool_calls_count == 3
+        assert "4 identical consecutive calls" in result.text
+        assert "search_files" in result.text
+
+    def test_different_args_reset_repeat_counter(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Calls with different arguments reset the consecutive identical counter."""
+        guard, _ = workspace_fixture
+        c_main = ToolCall(id="c1", name="read_file", arguments={"path": "main.py"})
+        c_notes = ToolCall(id="c2", name="read_file", arguments={"path": "notes.txt"})
+        responses = [
+            Message(role="assistant", content="", tool_calls=[c_main]),
+            Message(role="assistant", content="", tool_calls=[c_main]),
+            Message(role="assistant", content="", tool_calls=[c_notes]),
+            Message(role="assistant", content="", tool_calls=[c_main]),
+            Message(role="assistant", content="Done with varied calls."),
+        ]
+        provider = FakeProvider(responses=responses)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        result = agent.run("Read files")
+
+        assert result.finish_reason == "done"
+        assert result.tool_calls_count == 4
+        tool_messages = [m for m in result.messages if m.role == "tool"]
+        assert all("already called" not in m.content for m in tool_messages)
+
+    def test_streaming_suppresses_raw_tool_call_json_and_tags(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Streamed raw JSON or <function_name> blocks are suppressed when tool_calls exist."""
+        guard, _ = workspace_fixture
+        resp1 = Message(
+            role="assistant",
+            content='{"name": "list_files", "arguments": {"path": "."}}',
+            tool_calls=[ToolCall(id="c1", name="list_files", arguments={"path": "."})],
+        )
+        resp2 = Message(
+            role="assistant",
+            content='<function_name>: search_files\n<arguments>: {"pattern": "TODO"}',
+            tool_calls=[ToolCall(id="c2", name="search_files", arguments={"pattern": "TODO"})],
+        )
+        resp3 = Message(
+            role="assistant",
+            content="Found main.py and notes.txt.",
+        )
+
+        provider = FakeProvider(responses=[resp1, resp2, resp3], chunk_streaming=True)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        deltas: list[str] = []
+        result = agent.run("Explore", on_delta=deltas.append)
+
+        assert result.finish_reason == "done"
+        streamed = "".join(deltas)
+        assert '{"name"' not in streamed
+        assert "<function_name>" not in streamed
+        assert streamed == "Found main.py and notes.txt."
+
+    def test_streaming_flushes_buffered_text_when_no_tool_calls(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Buffered text starting with '{' or code fence flushes if the turn is plain text."""
+        guard, _ = workspace_fixture
+        resp = Message(
+            role="assistant",
+            content='{"example": "plain json answer"}',
+            tool_calls=[],
+        )
+        provider = FakeProvider(responses=[resp], chunk_streaming=True)
+        agent = create_test_agent(provider=provider, guard=guard)
+
+        deltas: list[str] = []
+        result = agent.run("Show example JSON", on_delta=deltas.append)
+
+        assert result.finish_reason == "done"
+        assert "".join(deltas) == '{"example": "plain json answer"}'
+
+    def test_streaming_handles_leading_whitespace_and_midstream_tool_block(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path]
+    ) -> None:
+        """Leading whitespace flushes with prose; mid-stream tool blocks are buffered."""
+        guard, _ = workspace_fixture
+        from butter.agent.loop import _ToolCallStreamBuffer
+
+        emitted: list[str] = []
+        buf = _ToolCallStreamBuffer(emitted.append)
+        buf.on_delta("")
+        buf.on_delta("   ")
+        buf.on_delta("Checking:\n")
+        buf.on_delta('<function_name>: list_files\n<arguments>: {"path": "."}')
+        buf.finalize(has_tool_calls=True)
+
+        assert "".join(emitted) == "   Checking:\n"
+
+
+
 

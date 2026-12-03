@@ -93,4 +93,43 @@ Re-ran Tasks 1–4 on `qwen2.5-coder:3b` and Task 1 on `qwen2.5-coder:7b-instruc
 
 **2026-12-02 3B total:** 1.0/4 (99.63s wall time). **Key finding:** Both 3B and 7B skip tool calls on open-ended project summary prompts when the workspace path (`sample_repo`) hints at a test fixture, and 3B exhibits stochastic turn-looping on multi-file search synthesis.
 
+---
+
+## Session 1.12 [HW] — Repeated-Call Loop-Break Verification (2026-12-02)
+
+Re-ran Task 4 (`find_fetch_user_usages`) on `qwen2.5-coder:3b` after adding repeated identical tool-call detection (hint at 3, `stuck` halt at 4) in `Agent.run()`:
+
+| # | Task | Model | Status | Score | Turns | Calls | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 4 | find_fetch_user_usages | `qwen2.5-coder:3b` | FAIL | 0.0 | 4 | 3 | 27.77s | Repeat hint on call #3 broke the 8-repeat loop (down from 8 calls / 42.80s); model concluded on turn 4 without summarizing results. |
+
+---
+
+## M1 Gate Review [HW] — Live CLI Check (2026-12-03)
+
+Ran 3 representative tasks via `python -m butter --model qwen2.5-coder:3b --workspace D:\butter`:
+
+| # | Category | Prompt | Status | Turns | Calls | Wall (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | Exploration | "What does this project do? Answer in 3 sentences." | FAIL | 1 | 0 | 29.49s | Paraphrased system prompt without calling `list_files` or `read_file` |
+| 2 | Search | "Find where WorkspaceGuard is defined and used." | FAIL | 4 | 3 | 15.19s | Called `list_files('./')` twice and `read_file('./src/WorkspaceGuard.py')`; never used `search_files` |
+| 3 | Read-and-explain | "Read pyproject.toml and explain its build and test settings." | PASS | 2 | 1 | 34.66s | Called `read_file('pyproject.toml')` (74 lines) and explained all sections accurately |
+
+**Session persistence live check (`butter chat`):** PASS — `--new` created `20261203_144206_95471f.json` (1,568 bytes); restart resumed 3 messages and recalled `BUTTER-M1-7492`.
+
+---
+
+## M1 Gate Conditions [HW] — 7B Validation Suite (2026-12-03)
+
+**Model:** `qwen2.5-coder:7b-instruct-q4_K_M` | **Hardware:** GTX 1650 Ti (4 GB VRAM, partial CPU offload) | **Ollama:** 0.20.7
+
+| # | Task | Status | Score | Turns | Calls | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | project_exploration | FAIL | 0.0 | 2 | 1 | 80.09s | Nudge worked: called `list_files('.')`, but did not `read_file('README.md')` |
+| 2 | find_handle_functions | FAIL | 0.0 | 2 | 1 | 41.60s | Nudge worked: called `search_files({'pattern': 'handle_.*'})`, but `is_regex=False` escaped `.` |
+| 3 | explain_config | PASS | 1.0 | 2 | 1 | 56.51s | Identified 7 of 7 config settings via `read_file('config.py')` |
+| 4 | find_fetch_user_usages | PASS | 1.0 | 2 | 1 | 64.06s | Found call sites in all 5 target files via `search_files('fetch_user')` |
+
+**7B Total Score:** **2.0/4** (242.26s wall time). Both prompt nudges succeeded in triggering immediate tool calls on Turn 1 (`list_files` on Task 1, `search_files` on Task 2).
+
 

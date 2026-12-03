@@ -234,6 +234,7 @@ class OllamaProvider:
             for m in fn_tag_matches:
                 fn_name = m.group(1).strip()
                 raw_args = m.group(2).strip()
+                args: Any
                 try:
                     args = json.loads(raw_args)
                 except json.JSONDecodeError:

@@ -56,7 +56,7 @@ class ToolExecutor:
         self,
         registry: ToolRegistry,
         policy: PermissionPolicy,
-        guard: WorkspaceGuard | None = None,
+        guard: WorkspaceGuard,
     ) -> None:
         self.registry = registry
         self.policy = policy
@@ -77,9 +77,6 @@ class ToolExecutor:
         Raises:
             PathEscape: If any path argument escapes the workspace boundary.
         """
-        if self.guard is None:
-            return
-
         declared_path_keys = set(getattr(tool, "path_parameters", ()))
         candidate_keys = DEFAULT_PATH_KEYS | declared_path_keys
 

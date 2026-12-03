@@ -619,6 +619,104 @@
 - Phase 1 complete; proceed to Phase 2 (Permissions, Editing, and Shell) in Session 2.1, and address tool-call discipline on open-ended prompts (`project_exploration`) and subdirectory search guidance (`find_handle_functions`).
 - Loop improvement: detect repeated identical tool calls (Task 4 failure mode) - candidate for Session 1.12 or M1 gate.
 
+## Session 1.12 [HW] — 2026-12-02
+**Goal:** [HW] Run validation tasks 1-4; record timings; fix the top failure — Results table in `docs/benchmarks.md` (Part 4 Section 3, Session 1.12; Part 3 Section 11).
+
+### What happened
+- Implemented repeated identical tool-call detection in `src/butter/agent/loop.py`:
+  - Added `max_repeated_calls: int = 3` and `max_repeated_halt: int = 4` to `AgentConfig`.
+  - Tracked canonical `(call.name, json.dumps(call.arguments, sort_keys=True, default=str))` across consecutive calls in `Agent.run()`.
+  - On the 3rd consecutive identical call, appended a recovery hint (`"You have already called <tool> with these exact arguments 3 times with the same result. Try a different approach or conclude."`) to the tool message.
+  - On a 4th consecutive identical call (if the model ignores the hint), halted immediately with `finish_reason="stuck"`.
+- Fixed type inference in `src/butter/providers/ollama.py`:
+  - Declared `args: Any` before the `json.loads` fallback block in `_extract_fallback_tool_calls()` so Pylance and mypy infer `args` cleanly without `[no-redef]`.
+- Added 3 unit tests in `tests/test_agent_loop.py`:
+  - `test_repeated_identical_calls_inject_hint_and_allow_recovery`
+  - `test_repeated_identical_calls_halt_as_stuck`
+  - `test_different_args_reset_repeat_counter`
+- Live `[HW]` verification on `qwen2.5-coder:3b` (Task 4 `find_fetch_user_usages`, recorded in `docs/benchmarks.md`):
+  - Loop broke after 3 calls / 4 turns in **27.77s** (down from 8 repeated calls / 8 turns / 42.80s before the fix).
+  - The 3B model concluded on turn 4 rather than looping, though it apologized instead of summarizing the search output (score `0.0`).
+- Verification & Test Coverage:
+  - `pytest`: **215 passed**, 2 skipped in 16.89s (overall 91%; `permissions/` **100%**, `agent/` **~98%** with `loop.py` at **100%**, `tools/` **~97%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 25 source files.
+
+### What works now
+- Repeated identical tool-call loops are detected mechanically: a corrective hint is injected at 3 consecutive identical calls, and the loop halts cleanly with `finish_reason="stuck"` on a 4th repeat.
+
+### Follow-ups for Next Session
+- Proceed to the M1 gate review (Part 4 Section 3 / Phase 1 Exit Gate).
+
+## M1 Gate Review — 2026-12-03
+**Goal:** Audit Phase 1 honestly against Part 4 Section 3 M1 exit criteria and produce `docs/gate_m1.md`.
+
+### What happened
+- Executed full quality suite: `pytest` (**215 passed, 2 skipped**, 91% overall), `ruff check .` (0 errors), `mypy src/butter` (0 issues in 25 files).
+- Verified coverage floors: `permissions/` **100%**, `tools/` **96.5%**, `agent/` **98.8%**.
+- Audited `ToolExecutor.run()` (`src/butter/tools/executor.py`): confirmed strict 6-step order (`validate -> confine -> permission -> execute -> cap -> log`) with zero direct `tool.execute()` bypasses anywhere in `src/butter/`.
+- Ran 3 live CLI tasks on `qwen2.5-coder:3b`: Exploration FAIL (0 calls, 29.49s), Search FAIL (3 calls without `search_files`, 15.19s), Read-and-explain `pyproject.toml` PASS (1 call, 34.66s).
+- Verified live `butter chat` session persistence across exit and restart (`20261203_144206_95471f.json`, resumed 3 messages, recalled `BUTTER-M1-7492`).
+- Swept Phase 1 roadmap (1.1–1.12): all have devlog entries; 1.1–1.11 are committed, while 1.12 remains uncommitted in the working tree.
+- Recorded full report and honest failure inventory in `docs/gate_m1.md` with recommendation: **PASS-WITH-CONDITIONS**.
+
+### Follow-ups
+- Commit Session 1.12 + M1 gate report, then address the 3 gate conditions before/during early Phase 2.
+
+## M1 Gate Conditions Closed — 2026-12-03
+**Goal:** Close M1 gate conditions (prompt nudges, streaming JSON suppression, and 7B Tasks 1–4 validation) before Phase 2.
+
+### What happened
+- **Condition 2a (Prompt nudges, `src/butter/agent/prompts.py`):**
+  - Added explicit exploration (`list_files` / `read_file` before answering) and symbol-search (`search_files`, do not guess file paths) guidelines to `build_system_prompt()`.
+  - Updated `tests/test_prompts_and_hints.py` (prompt stays at 340 tokens, strictly under the 600-token cap).
+- **Condition 2b (Streaming JSON suppression, `src/butter/agent/loop.py`):**
+  - Added `_ToolCallStreamBuffer` in `Agent.run()` to buffer streamed deltas starting with `{`, ```` ``` ````, or `<` (or mid-stream `<function_name>` / JSON blocks).
+  - If `assistant_msg.tool_calls` is non-empty, buffered tool-call markup is suppressed from `on_delta`; if the turn finishes as plain text, the buffered text flushes cleanly.
+  - Added 3 unit tests with `FakeProvider` in `tests/test_agent_loop.py` covering suppression, plain-text flushing, and mid-stream tool-block buffering.
+- **Condition 3 (Live `[HW]` 7B validation, `docs/benchmarks.md`):**
+  - Ran `qwen2.5-coder:7b-instruct-q4_K_M` on Tasks 1–4: **2.0/4** (242.26s total).
+  - Task 3 (`explain_config`, 56.51s) and Task 4 (`find_fetch_user_usages`, 64.06s) **PASSED** in 2 turns / 1 call each.
+  - Task 1 (`project_exploration`, 80.09s) and Task 2 (`find_handle_functions`, 41.60s) **FAILED** scoring criteria, but both nudges triggered tool calls on Turn 1 (`list_files('.')` on Task 1; `search_files({'pattern': 'handle_.*'})` on Task 2, which missed due to `is_regex=False` escaping `.`).
+- **Verification:**
+  - `pytest`: **218 passed, 2 skipped** in 12.97s (91% overall; `loop.py` **100%**, `prompts.py` **100%**, `permissions/` **100%**, `tools/` **96.5%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 25 source files.
+
+### Follow-ups
+- Begin Phase 2 (Session 2.1: Permission engine) next session.
+
+## Session 2.1 — 2026-12-03
+**Goal:** Permission engine (pure logic): decision order, grants, modes — table-driven tests cover every matrix cell from Part 2 (Part 4 Section 3, Session 2.1; Part 2 Section 7; Part 3 Section 10).
+
+### What happened
+- Implemented pure-logic `PermissionEngine` in `src/butter/permissions/engine.py` (exported in `src/butter/permissions/__init__.py`):
+  - Modes (`PermissionMode`): `ask` (default), `plan`, `trusted`, `locked` via `set_mode()` and `filter_tools()` (`plan` exposes only `Risk.READ` tools).
+  - First-match-wins decision order in `decide(tool, args, ctx)` returning `Decision | NeedsAsk`:
+    1. Hard blocks (`path_outside_workspace`, `denylist_reason`, `blocked_address`) -> `Decision(allowed=False)`.
+    2. Mode filter (`plan` blocks non-read tools) -> `Decision(allowed=False)`.
+    3. Sensitive-file check (`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.git/config`, `.butter/config*`) -> `NeedsAsk` with warning and no `[a]` option, regardless of grants/mode.
+    4. Network rule (`Risk.NETWORK` always prompts; per-domain grants allowed for `fetch_url` only, never blanket).
+    5. Standing command prefixes (`allowed_command_prefixes` for `Risk.EXEC`).
+    6. In-memory session grants (`grants` via `record("a", ...)`).
+    7. Mode defaults (`locked` asks for everything including reads; `read` auto-allowed in `ask`/`plan`/`trusted`; `write` auto-allowed in `trusted`; otherwise `NeedsAsk`).
+  - `record(choice, tool, domain)` handles `y`, `n`, `a`, `x` choices and enforces domain-only grants for `fetch_url`.
+- Hardened `ToolExecutor` (`src/butter/tools/executor.py`):
+  - Made `guard: WorkspaceGuard` a required parameter (removed `= None` default and the `if self.guard is None: return` no-op branch in `confine_step`).
+  - Updated `src/butter/agent/loop.py` and existing tests (`tests/test_agent_loop.py`, `tests/test_executor.py`, `tests/test_prompts_and_hints.py`) accordingly, adding `test_executor_requires_guard`.
+- Added table-driven unit tests in `tests/test_permission_engine.py` (41 test cases covering the full 4x5 Mode x Risk matrix, decision-order precedence, sensitive files, network domain grants, standing prefixes, session grants, `record()`, `filter_tools()`, and custom previews).
+- Verification & Test Coverage:
+  - `pytest`: **260 passed, 2 skipped** in 12.51s (overall **92%**; `permissions/` **100%** [`engine.py` 100%, `guard.py` 100%, `policy.py` 100%], `tools/` **96.5%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 26 source files.
+
+### What works now
+- Pure-logic `PermissionEngine` evaluates every Part 2 matrix cell and Part 3 Section 10 decision rule cleanly without terminal I/O.
+- `ToolExecutor` can no longer be instantiated without a `WorkspaceGuard`, eliminating the `confine_step` no-op path.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.2: Permission prompt UI (rich panels) + executor integration.
+
 
 
 

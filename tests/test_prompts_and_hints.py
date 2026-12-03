@@ -67,11 +67,13 @@ def test_build_system_prompt_budget_and_contents(tmp_path: Path):
     assert "search_files: Search file contents for text or regex pattern." in prompt
     assert "<UNTRUSTED_CONTENT>" in prompt
     assert "Guidelines:" in prompt
+    assert "ALWAYS call" in prompt
+    assert "Do not guess file paths." in prompt
 
     # Verify token budget (< 600 tokens)
     token_count = estimate_tokens(prompt)
     assert token_count < SYSTEM_PROMPT_MAX_TOKENS
-    assert token_count < 300  # Should be very compact (~170-220 tokens)
+    assert token_count < 400  # Compact with exploration and search nudges
 
 
 def test_build_system_prompt_empty_tools(tmp_path: Path):
@@ -231,7 +233,7 @@ def test_inject_error_hint_behavior():
 def test_executor_injects_hint_on_unknown_tool(tmp_path: Path):
     registry = ToolRegistry()
     policy = PermissionPolicy()
-    executor = ToolExecutor(registry=registry, policy=policy)
+    executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
     result = executor.run(ToolCall(id="c1", name="non_existent", arguments={}))
 
     assert not result.ok
@@ -243,7 +245,7 @@ def test_executor_injects_hint_on_schema_error(tmp_path: Path):
     registry = ToolRegistry()
     registry.register(DummyEchoTool())
     policy = PermissionPolicy()
-    executor = ToolExecutor(registry=registry, policy=policy)
+    executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
     # Missing required 'text' argument
     result = executor.run(ToolCall(id="c2", name="dummy_echo", arguments={}))
 
@@ -283,7 +285,7 @@ def test_executor_injects_hint_on_permission_denied(tmp_path: Path):
     registry.register(DummyEchoTool())
     # Deny all policy
     policy = PermissionPolicy(allowed_risks=set())
-    executor = ToolExecutor(registry=registry, policy=policy)
+    executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
 
     result = executor.run(ToolCall(id="c5", name="dummy_echo", arguments={"text": "hello"}))
     assert not result.ok
@@ -305,7 +307,7 @@ def test_executor_injects_hint_on_tool_exception(tmp_path: Path):
     registry = ToolRegistry()
     registry.register(CrashingTool())
     policy = PermissionPolicy()
-    executor = ToolExecutor(registry=registry, policy=policy)
+    executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
 
     result = executor.run(ToolCall(id="c6", name="crash_tool", arguments={}))
     assert not result.ok

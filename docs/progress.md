@@ -27,9 +27,11 @@
 - [x] **Session 1.9 (2026-11-29):** Tool-call repair: JSON-string args, alias keys, type coercion, and stray envelopes (Part 3 Section 9.2)
 - [x] **Session 1.10 (2026-11-29):** System prompt v1 + error-hint table (Part 3 Section 7.7)
 - [x] **Session 1.11 [HW] (2026-12-02):** Run validation tasks 1-4; record timings; fix top failure (`docs/benchmarks.md`)
+- [x] **Session 1.12 [HW] (2026-12-02):** Repeated identical tool-call detection (hint + stuck halt), `ollama.py` type fix, and live Task 4 loop-break verification (`docs/benchmarks.md`)
 
 ## Phase 2: Permissions, Editing, and Shell (14 sessions)
-- [ ] Sessions 2.1 to 2.14
+- [x] **Session 2.1 (2026-12-03):** Permission engine (pure logic: decision order, grants, modes) + required `ToolExecutor.guard`
+- [ ] Sessions 2.2 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

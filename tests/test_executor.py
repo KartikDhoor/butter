@@ -118,10 +118,10 @@ class TestToolExecutorPipeline:
         assert "Auto-allowed" in entry.decision.reason
         assert entry.result is result
 
-    def test_lookup_failure_for_unknown_tool(self) -> None:
+    def test_lookup_failure_for_unknown_tool(self, tmp_path: Path) -> None:
         registry = ToolRegistry()
         policy = PermissionPolicy()
-        executor = ToolExecutor(registry=registry, policy=policy)
+        executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
 
         result = executor.run("unknown_tool", {"arg": "val"})
         assert result.ok is False
@@ -209,12 +209,12 @@ class TestToolExecutorPipeline:
         assert entry.decision.allowed is False
         assert "requires write permission" in entry.decision.reason
 
-    def test_crashing_tool_returns_ok_false_never_crashes(self) -> None:
+    def test_crashing_tool_returns_ok_false_never_crashes(self, tmp_path: Path) -> None:
         registry = ToolRegistry()
         tool = MockCrashingTool()
         registry.register(tool)
         policy = PermissionPolicy()
-        executor = ToolExecutor(registry=registry, policy=policy)
+        executor = ToolExecutor(registry=registry, policy=policy, guard=WorkspaceGuard(tmp_path))
 
         result = executor.run("crashing_tool", {})
         assert result.ok is False
@@ -250,9 +250,11 @@ class TestToolExecutorPipeline:
 class TestToolExecutorIndividualSteps:
     """Direct tests for individual executor steps ensuring modularity."""
 
-    def test_validate_step_directly(self) -> None:
+    def test_validate_step_directly(self, tmp_path: Path) -> None:
         registry = ToolRegistry()
-        executor = ToolExecutor(registry=registry, policy=PermissionPolicy())
+        executor = ToolExecutor(
+            registry=registry, policy=PermissionPolicy(), guard=WorkspaceGuard(tmp_path)
+        )
         tool = MockReadTool()
 
         # Passes
@@ -298,11 +300,9 @@ class TestToolExecutorIndividualSteps:
         with pytest.raises(PathEscape):
             executor.confine_step(tool, {"file": ["file1.txt", "../../secret.txt"]})
 
-    def test_confine_step_when_guard_is_none(self) -> None:
-        executor = ToolExecutor(registry=ToolRegistry(), policy=PermissionPolicy(), guard=None)
-        tool = MockReadTool()
-        # Does not raise even with escape path when no guard configured
-        executor.confine_step(tool, {"path": "../../outside.txt"})
+    def test_executor_requires_guard(self) -> None:
+        with pytest.raises(TypeError):
+            ToolExecutor(registry=ToolRegistry(), policy=PermissionPolicy())  # type: ignore[call-arg]
 
     def test_permission_step_and_custom_policy(self) -> None:
         registry = ToolRegistry()
@@ -327,8 +327,12 @@ class TestToolExecutorIndividualSteps:
         assert dec_write_custom.allowed is True
         assert "Auto-allowed" in dec_write_custom.reason
 
-    def test_cap_step_not_truncating_when_under_limit(self) -> None:
-        executor = ToolExecutor(registry=ToolRegistry(), policy=PermissionPolicy())
+    def test_cap_step_not_truncating_when_under_limit(self, tmp_path: Path) -> None:
+        executor = ToolExecutor(
+            registry=ToolRegistry(),
+            policy=PermissionPolicy(),
+            guard=WorkspaceGuard(tmp_path),
+        )
         tool = MockReadTool()
         tool.max_output_chars = 100
 

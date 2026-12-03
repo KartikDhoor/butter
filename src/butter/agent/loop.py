@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +22,8 @@ class AgentConfig:
     max_turns: int = 12
     max_calls_per_turn: int = 4
     max_failures: int = 3
+    max_repeated_calls: int = 3
+    max_repeated_halt: int = 4
     system_prompt_override: str | None = None
 
 
@@ -36,6 +39,62 @@ class AgentResult:
 
     def __str__(self) -> str:
         return self.text
+
+
+class _ToolCallStreamBuffer:
+    """Buffers streamed deltas that look like raw tool-call JSON or tag blocks.
+
+    If the turn produces tool calls, buffered tool-call markup is suppressed.
+    If the turn finishes as plain text, the buffered text is flushed to on_delta.
+    """
+
+    def __init__(self, downstream: Callable[[str], None]) -> None:
+        self._downstream = downstream
+        self._emitted_any = False
+        self._buffering = False
+        self._buffer: list[str] = []
+
+    def on_delta(self, delta: str) -> None:
+        if not delta:
+            return
+
+        if self._buffering:
+            self._buffer.append(delta)
+            return
+
+        if not self._emitted_any:
+            stripped = delta.lstrip()
+            if not stripped:
+                # Defer leading whitespace until we see the first non-whitespace token
+                self._buffer.append(delta)
+                return
+            if stripped.startswith(("{", "```", "<")):
+                self._buffering = True
+                self._buffer.append(delta)
+                return
+            # Plain text start: flush any deferred whitespace + this delta
+            if self._buffer:
+                self._downstream("".join(self._buffer))
+                self._buffer.clear()
+            self._emitted_any = True
+            self._downstream(delta)
+            return
+
+        # Mid-stream: if a tool-call tag or JSON block starts after prose, buffer it
+        if "<function_name>" in delta or '\n{"name"' in delta or "\n```" in delta:
+            self._buffering = True
+            self._buffer.append(delta)
+            return
+
+        self._downstream(delta)
+
+    def finalize(self, has_tool_calls: bool) -> None:
+        """Flush buffered text if no tool calls were produced; discard otherwise."""
+        if not self._buffer:
+            return
+        if not has_tool_calls:
+            self._downstream("".join(self._buffer))
+        self._buffer.clear()
 
 
 class Agent:
@@ -58,10 +117,8 @@ class Agent:
 
         if workspace_root:
             self.workspace_root = Path(workspace_root).resolve()
-        elif self.executor.guard:
-            self.workspace_root = self.executor.guard.root
         else:
-            self.workspace_root = Path.cwd().resolve()
+            self.workspace_root = self.executor.guard.root
 
         self.messages: list[Message] = []
 
@@ -103,6 +160,8 @@ class Agent:
 
         tools: list[Any] = self.executor.registry.list_tools()
         consecutive_failures = 0
+        consecutive_identical = 0
+        last_call_signature: tuple[str, str] | None = None
         total_tool_calls = 0
 
         for turn in range(1, self.config.max_turns + 1):
@@ -116,13 +175,16 @@ class Agent:
                 )
 
             # 1. Call provider
+            stream_filter = _ToolCallStreamBuffer(on_delta) if on_delta is not None else None
             chat_response = self.provider.chat(
                 messages=self.messages,
                 tools=tools,
-                on_delta=on_delta,
+                on_delta=stream_filter.on_delta if stream_filter is not None else None,
                 cancel=cancel_event,
             )
             assistant_msg = chat_response.message
+            if stream_filter is not None:
+                stream_filter.finalize(has_tool_calls=bool(assistant_msg.tool_calls))
             self.messages.append(assistant_msg)
 
             if chat_response.finish_reason == "cancelled" or (
@@ -152,16 +214,49 @@ class Agent:
             ]
 
             for call in calls_to_execute:
+                call_signature = (
+                    call.name,
+                    json.dumps(call.arguments, sort_keys=True, default=str),
+                )
+                if call_signature == last_call_signature:
+                    consecutive_identical += 1
+                else:
+                    last_call_signature = call_signature
+                    consecutive_identical = 1
+
+                if consecutive_identical >= self.config.max_repeated_halt:
+                    return AgentResult(
+                        text=(
+                            f"Stopped after {consecutive_identical} identical consecutive calls "
+                            f"to '{call.name}'."
+                        ),
+                        finish_reason="stuck",
+                        turns=turn,
+                        messages=list(self.messages),
+                        tool_calls_count=total_tool_calls,
+                    )
+
                 total_tool_calls += 1
                 result = self.executor.run(call)
 
                 if on_tool_activity is not None:
                     on_tool_activity(call, result)
 
+                tool_content = result.output
+                if consecutive_identical >= self.config.max_repeated_calls:
+                    repeat_hint = (
+                        f"You have already called {call.name} with these exact arguments "
+                        f"{consecutive_identical} times with the same result. "
+                        "Try a different approach or conclude."
+                    )
+                    tool_content = (
+                        f"{tool_content}\n\n{repeat_hint}" if tool_content else repeat_hint
+                    )
+
                 # Append tool result message
                 tool_msg = Message(
                     role="tool",
-                    content=result.output,
+                    content=tool_content,
                     tool_call_id=call.id,
                     tool_name=call.name,
                     meta={"ok": result.ok},
