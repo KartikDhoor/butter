@@ -27,7 +27,7 @@ from butter.providers.ollama import (
     OllamaProvider,
 )
 from butter.session import AuditLogger, SessionCorruptionError, SessionStore
-from butter.tools import ToolExecutor, create_default_registry
+from butter.tools import BackupStore, ToolExecutor, WriteFileTool, create_default_registry
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
 
@@ -158,6 +158,8 @@ def build_agent(
     ws = (workspace_path or Path.cwd()).resolve()
     guard = WorkspaceGuard(root=ws)
     registry = create_default_registry(guard=guard)
+    backup_store = BackupStore(workspace_root=ws)
+    registry.register(WriteFileTool(guard=guard, backup_store=backup_store))
     active_policy: PermissionPolicy | PermissionEngine = (
         policy if policy is not None else PermissionEngine(mode="ask")
     )

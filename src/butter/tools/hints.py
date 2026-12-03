@@ -86,6 +86,11 @@ DEFAULT_ERROR_HINTS: tuple[ErrorHintRule, ...] = (
         pattern=r"Permission denied for tool",
         hint="This operation was denied by policy. Request an alternative or ask the user.",
     ),
+    # Content size cap
+    ErrorHintRule(
+        pattern=r"Content too large",
+        hint="Reduce content size under 200 KB or split the output into smaller files.",
+    ),
     # Execution crash
     ErrorHintRule(
         pattern=r"Tool execution failed for",

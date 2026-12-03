@@ -798,6 +798,33 @@
 - Proceed to Session 2.5: `write_file` tool with diff preview and `BackupStore` integration.
 - Pipeline-level backup test required in the next write-tool session: verify writes/edits through `ToolExecutor` create a restorable backup in `BackupStore`.
 
+## Session 2.5 [HW] — 2026-12-03
+**Goal:** `write_file` tool with diff preview — overwrite shows a real diff before approval (Part 4 Section 3, Session 2.5; Part 2 Section 6.2 T4; Part 3 Section 8.5).
+
+### What happened
+- Implemented `WriteFileTool` in `src/butter/tools/fs_write.py` (exported in `src/butter/tools/__init__.py`) and registered it in `cli.build_agent()` (`src/butter/cli.py`):
+  - Declares `Risk.WRITE`, full + short descriptions, `path_parameters=("path",)`, `max_output_chars=4000`, and `max_content_bytes=200 KB`.
+  - `preview()` renders a real unified diff (`difflib.unified_diff`) for existing files and the first 40 lines for new files.
+  - `execute()` enforces confinement (`WorkspaceGuard.resolve_inside`), rejects directories and > 200 KB payloads with `ok=False`, calls `BackupStore.create_backup()` before writing, and creates parent folders if needed.
+- Updated `src/butter/tools/repair.py`:
+  - Added `"contents"`, `"value"`, `"new_content"` aliases for `"content"`.
+  - Fixed `_clean_path_strings()` so it only strips whitespace/quotes on `path_parameters` (preventing trailing-newline/indentation corruption on `content` payloads).
+- Updated `src/butter/tools/hints.py`: added recovery hint for `"Content too large"`.
+- Added unit and full-pipeline tests in `tests/test_write_file.py`:
+  - Verified metadata, diff/new-file/oversized/escape previews, directory & > 200 KB `ok=False` errors, and full `ToolExecutor` pipeline (`repair -> validate -> confine -> permission prompt with diff -> execute -> BackupStore index.json -> AuditLogger -> restore_latest()`).
+- Live `[HW]` check with `qwen2.5-coder:3b`:
+  - Prompted to overwrite `hello.txt` (`"ORIGINAL CONTENT\n"`) with `"UPDATED BY BUTTER"`: permission panel displayed the real unified diff (`-ORIGINAL CONTENT` / `+UPDATED BY BUTTER`), `[y]` wrote `'UPDATED BY BUTTER'` to disk (`finish=done, turns=4, calls=3`), and `BackupStore.restore_latest()` restored `'ORIGINAL CONTENT\n'`.
+- Verification & Test Coverage:
+  - `pytest`: **283 passed, 2 skipped** in 13.26s (overall **93%**; `permissions/` **100%**, `tools/` **96.9%** with `fs_write.py` at **100%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 30 source files.
+
+### What works now
+- Butter can create and overwrite workspace files safely via `write_file`, showing a real unified diff at the permission prompt, creating a restorable `BackupStore` copy before every write, and logging every action to `AuditLogger`.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.6: `edit_file` tool (exact match, ambiguity errors, diff preview, `BackupStore` backup).
+
 
 
 

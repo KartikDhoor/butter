@@ -3,6 +3,7 @@
 from butter.tools.backups import BackupEntry, BackupStore
 from butter.tools.base import Tool
 from butter.tools.executor import AuditEntry, ToolExecutor
+from butter.tools.fs_write import WriteFileTool
 from butter.tools.hints import (
     DEFAULT_ERROR_HINTS,
     ErrorHintRule,
@@ -39,6 +40,7 @@ __all__ = [
     "ToolExecutor",
     "ToolNotFoundError",
     "ToolRegistry",
+    "WriteFileTool",
     "create_default_registry",
     "find_error_hint",
     "inject_error_hint",

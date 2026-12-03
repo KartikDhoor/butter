@@ -48,6 +48,9 @@ DEFAULT_ALIAS_MAP: dict[str, list[str]] = {
         "data",
         "body",
         "code",
+        "contents",
+        "value",
+        "new_content",
     ],
     "max_results": [
         "limit",
@@ -164,7 +167,7 @@ def _clean_path_strings(
     path_keys = set(getattr(tool, "path_parameters", ())) | {"path"}
 
     for key, val in list(repaired.items()):
-        if isinstance(val, str):
+        if isinstance(val, str) and key in path_keys:
             cleaned = val.strip()
             # Strip outer matching quotation marks if present
             if (cleaned.startswith('"') and cleaned.endswith('"')) or (
@@ -173,10 +176,9 @@ def _clean_path_strings(
                 cleaned = cleaned[1:-1].strip()
                 repairs.append(f"Stripped quotes from '{key}'")
 
-            if key in path_keys or schema_properties.get(key, {}).get("type") == "string":
-                if cleaned != val:
-                    repaired[key] = cleaned
-                    repairs.append(f"Normalized string/path '{key}'")
+            if cleaned != val:
+                repaired[key] = cleaned
+                repairs.append(f"Normalized string/path '{key}'")
     return repaired
 
 
