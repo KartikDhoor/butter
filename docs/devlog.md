@@ -850,6 +850,29 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.7: `/undo` command with diff confirmation.
 
+## Session 2.7 — 2026-12-03
+**Goal:** `/undo` command with diff confirmation — edit then `/undo` restores the original (Part 4 Section 3, Session 2.7; Part 2 Section 16; Part 3 Section 8.5).
+
+### What happened
+- Added `BackupStore.preview_restore_latest()` in `src/butter/tools/backups.py`:
+  - Peeks the top of `.butter/backups/index.json` and computes a unified diff from the current file on disk to the backup state (or `/dev/null (delete newly created file)` when `existed=False`).
+- Implemented `handle_undo_command()` and wired `/undo` into `run_interactive_chat()` (`src/butter/cli.py`):
+  - Prints the target path, source tool, backup ID, and unified diff before prompting `Restore this backup? [y/n]: `.
+  - Restores on `[y]`/`yes`, cancels cleanly on `[n]`/`EOFError`/`KeyboardInterrupt`, and handles empty backup stacks gracefully.
+  - Added late-bound `input_fn` parameter to `run_interactive_chat()` so both production `input()` (and monkeypatched `builtins.input`) and test `input_fn` work cleanly.
+- Added unit and end-to-end tests in `tests/test_undo.py`:
+  - Verified `preview_restore_latest()` for overwritten and newly created files, `handle_undo_command()` empty/cancel/EOF/confirm flows, and end-to-end `edit_file` -> `/undo` -> `y` in `run_interactive_chat()` restoring the exact original file.
+- Verification & Test Coverage:
+  - `pytest`: **290 passed, 2 skipped** in 14.59s (overall **93%**; `permissions/` **100%**, `tools/` **97.1%** with `backups.py` at **97%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 30 source files.
+
+### What works now
+- Users can type `/undo` in interactive `butter chat` to inspect a unified diff of the latest `write_file`/`edit_file` change and confirm `[y/n]` to restore the original file.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.8: Sensitive-file blocking (`.env`, keys) with special prompt.
+
 
 
 

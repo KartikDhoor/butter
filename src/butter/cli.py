@@ -7,7 +7,7 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from butter import __version__
 from butter.agent import Agent, AgentConfig
@@ -213,13 +213,54 @@ def run_single_task(agent: Agent, task: str) -> int:
         return 1
 
 
+def handle_undo_command(
+    backup_store: BackupStore,
+    input_fn: Callable[[str], str] | None = None,
+    output: TextIO | None = None,
+) -> bool:
+    """Preview the latest backup diff and restore it after user confirmation."""
+    out = output if output is not None else sys.stdout
+    read_input = input_fn if input_fn is not None else input
+    preview = backup_store.preview_restore_latest()
+    if preview is None:
+        out.write("Nothing to undo (backup stack is empty).\n")
+        out.flush()
+        return False
+
+    entry, diff_text = preview
+    out.write(
+        f"\n[undo] Target: {entry.target_path} (from {entry.tool_name}, backup #{entry.id})\n"
+        f"{diff_text}\n"
+    )
+    out.flush()
+
+    try:
+        answer = read_input("Restore this backup? [y/n]: ").strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        answer = "n"
+
+    if answer in ("y", "yes"):
+        backup_store.restore_latest()
+        out.write(f"[undo] Restored {entry.target_path} (backup #{entry.id}).\n")
+        out.flush()
+        return True
+
+    out.write("[undo] Cancelled.\n")
+    out.flush()
+    return False
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
     new_session: bool = False,
+    backup_store: BackupStore | None = None,
+    input_fn: Callable[[str], str] | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
+    active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
+    read_input = input_fn if input_fn is not None else input
     session_id: str
     session_status: str
 
@@ -263,7 +304,7 @@ def run_interactive_chat(
 
     while True:
         try:
-            user_input = input("butter> ").strip()
+            user_input = read_input("butter> ").strip()
         except (KeyboardInterrupt, EOFError):
             print("\nExiting Butter.")
             break
@@ -274,6 +315,10 @@ def run_interactive_chat(
         if user_input.lower() in ("exit", "quit", "/exit", "/quit"):
             print("Goodbye!")
             break
+
+        if user_input.lower() == "/undo":
+            handle_undo_command(active_backup_store, input_fn=read_input)
+            continue
 
         try:
             renderer = TerminalStreamRenderer()

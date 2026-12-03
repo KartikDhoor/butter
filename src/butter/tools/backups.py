@@ -9,6 +9,7 @@ Per Part 3 Section 8.5 & Section 13:
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import shutil
@@ -142,6 +143,54 @@ class BackupStore:
         """Return the most recent backup entry without removing it."""
         entries = self._load_index()
         return entries[-1] if entries else None
+
+    def preview_restore_latest(self) -> tuple[BackupEntry, str] | None:
+        """Return (latest_entry, unified_diff) showing what /undo will change."""
+        entry = self.peek_latest()
+        if entry is None:
+            return None
+
+        target = (self.workspace_root / entry.target_path).resolve()
+        current_text = (
+            target.read_text(encoding="utf-8", errors="replace")
+            if target.exists() and target.is_file()
+            else ""
+        )
+
+        if entry.existed and entry.backup_path:
+            src = (self.backups_dir / entry.backup_path).resolve()
+            if not src.exists():
+                raise FileNotFoundError(f"Backup file missing: {src}")
+            restored_text = src.read_text(encoding="utf-8", errors="replace")
+            diff_lines = list(
+                difflib.unified_diff(
+                    current_text.splitlines(keepends=True),
+                    restored_text.splitlines(keepends=True),
+                    fromfile=f"current/{entry.target_path}",
+                    tofile=f"restored/{entry.target_path}",
+                )
+            )
+            diff_str = (
+                "".join(diff_lines).rstrip()
+                if diff_lines
+                else f"{entry.target_path}: no differences from backup"
+            )
+        else:
+            diff_lines = list(
+                difflib.unified_diff(
+                    current_text.splitlines(keepends=True),
+                    [],
+                    fromfile=f"current/{entry.target_path}",
+                    tofile="/dev/null (delete newly created file)",
+                )
+            )
+            diff_str = (
+                "".join(diff_lines).rstrip()
+                if diff_lines
+                else f"Delete newly created file: {entry.target_path}"
+            )
+
+        return entry, diff_str
 
     def restore_latest(self) -> BackupEntry | None:
         """Pop the latest backup entry and restore the workspace file."""
