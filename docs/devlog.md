@@ -949,6 +949,30 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.11: Modes (`plan` / `trusted` / `locked`) and per-mode tool filtering.
 
+## Session 2.11 — 2026-12-03
+**Goal:** Modes: `plan` / `trusted` / `locked`; per-mode tool filtering — `plan` mode exposes only read tools to the model (Part 4 Section 3, Session 2.11; Part 2 Section 7.3 & 16; Part 3 Section 10.2).
+
+### What happened
+- Wired per-mode tool filtering into `Agent` (`src/butter/agent/loop.py`):
+  - Added `Agent._visible_tools()` delegating to `policy.filter_tools(...)` without introducing a circular import between `agent` and `permissions`/`tools`.
+  - Updated both `Agent.build_system_prompt()` and `Agent.run()` to pass only `_visible_tools()` to the system prompt and provider `tools=` payload, and refreshed `self.messages[0]` on multi-turn runs (`reset=False`) so mid-session `/mode` switches update the model's visible tool list immediately.
+- Added `/mode` slash command and `--mode` CLI flag (`src/butter/cli.py`):
+  - Added `--mode {ask,plan,trusted,locked}` to `create_parser()` and `build_agent(mode=...)`.
+  - Implemented `handle_mode_command()` and wired `/mode` into `run_interactive_chat()`.
+- Added unit and integration tests in `tests/test_modes.py`:
+  - Verified `plan` mode exposes only `list_files`, `read_file`, `search_files` in both system prompt and provider `tools=`, and blocks hallucinated `write_file` calls.
+  - Verified `trusted` (auto-allows writes), `locked` (prompts even on `read_file`), mid-session `/mode` switching (`ask -> plan -> trusted`), invalid mode error handling, and `--mode` CLI parsing.
+- Verification & Test Coverage:
+  - `pytest`: **360 passed, 2 skipped** in 22.30s (overall **93%**; `permissions/` **100%** across all 5 files, `tools/` **96.2%**, `agent/` **98.8%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- Butter supports `ask`, `plan`, `trusted`, and `locked` permission modes via `--mode` and `/mode`, dynamically filtering the model's visible tools so `plan` mode exposes only read-only tools.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.12: Always-allow grants (per tool, per session).
+
 
 
 

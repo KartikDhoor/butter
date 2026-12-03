@@ -122,6 +122,14 @@ class Agent:
 
         self.messages: list[Message] = []
 
+    def _visible_tools(self) -> list[Any]:
+        """Return tools permitted for exposure to the model in the active mode."""
+        tools = self.executor.registry.list_tools()
+        filter_fn = getattr(self.executor.policy, "filter_tools", None)
+        if callable(filter_fn):
+            return list(filter_fn(tools))
+        return tools
+
     def build_system_prompt(self) -> str:
         """Construct system prompt with Butter identity, workspace root, and tools."""
         if self.config.system_prompt_override:
@@ -129,7 +137,7 @@ class Agent:
 
         return build_system_prompt(
             workspace_root=self.workspace_root,
-            tools=self.executor.registry.list_tools(),
+            tools=self._visible_tools(),
         )
 
     def run(
@@ -156,9 +164,11 @@ class Agent:
                 Message(role="user", content=user_prompt),
             ]
         else:
+            if self.messages[0].role == "system":
+                self.messages[0] = Message(role="system", content=self.build_system_prompt())
             self.messages.append(Message(role="user", content=user_prompt))
 
-        tools: list[Any] = self.executor.registry.list_tools()
+        tools: list[Any] = self._visible_tools()
         consecutive_failures = 0
         consecutive_identical = 0
         last_call_signature: tuple[str, str] | None = None

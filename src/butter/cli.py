@@ -15,6 +15,7 @@ from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import (
     NeedsAsk,
     PermissionEngine,
+    PermissionMode,
     PermissionPolicy,
     PromptChoice,
     WorkspaceGuard,
@@ -65,6 +66,12 @@ def create_parser() -> argparse.ArgumentParser:
         "--new",
         action="store_true",
         help="Start a new chat session instead of resuming the most recent one.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["ask", "plan", "trusted", "locked"],
+        default="ask",
+        help="Permission mode for the session (default: ask).",
     )
     parser.add_argument(
         "task",
@@ -160,6 +167,7 @@ def build_agent(
     policy: PermissionPolicy | PermissionEngine | None = None,
     prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = prompt_user_permission,
     audit_logger: AuditLogger | None = None,
+    mode: PermissionMode = "ask",
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -170,7 +178,7 @@ def build_agent(
     registry.register(EditFileTool(guard=guard, backup_store=backup_store))
     registry.register(RunCommandTool(guard=guard))
     active_policy: PermissionPolicy | PermissionEngine = (
-        policy if policy is not None else PermissionEngine(mode="ask")
+        policy if policy is not None else PermissionEngine(mode=mode)
     )
     active_logger = audit_logger if audit_logger is not None else AuditLogger(workspace_root=ws)
     executor = ToolExecutor(
@@ -252,6 +260,41 @@ def handle_undo_command(
     return False
 
 
+def handle_mode_command(
+    agent: Agent,
+    arg_str: str,
+    output: TextIO | None = None,
+) -> bool:
+    """Display or switch the active session permission mode."""
+    out = output if output is not None else sys.stdout
+    policy = agent.executor.policy
+    if not isinstance(policy, PermissionEngine):
+        out.write("[mode] Current policy does not support mode switching.\n")
+        out.flush()
+        return False
+
+    target = arg_str.strip().lower()
+    if not target:
+        out.write(
+            f"[mode] Current permission mode: {policy.mode} "
+            "(available: ask, plan, trusted, locked).\n"
+        )
+        out.flush()
+        return True
+
+    try:
+        policy.set_mode(target)  # type: ignore[arg-type]
+    except ValueError as exc:
+        out.write(f"[mode] {exc}\n")
+        out.flush()
+        return False
+
+    note = " (read-only tools only)" if policy.mode == "plan" else ""
+    out.write(f"[mode] Switched to '{policy.mode}' mode{note}.\n")
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -322,6 +365,10 @@ def run_interactive_chat(
             handle_undo_command(active_backup_store, input_fn=read_input)
             continue
 
+        if user_input.lower() == "/mode" or user_input.lower().startswith("/mode "):
+            handle_mode_command(agent, user_input[5:])
+            continue
+
         try:
             renderer = TerminalStreamRenderer()
             cancel_event = threading.Event()
@@ -361,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
-    agent = build_agent(model=args.model, workspace_path=ws_path)
+    agent = build_agent(model=args.model, workspace_path=ws_path, mode=args.mode)
 
     if args.task and args.task.strip().lower() != "chat":
         return run_single_task(agent, args.task)
