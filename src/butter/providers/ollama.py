@@ -20,6 +20,28 @@ from butter.providers.base import (
 )
 
 
+def _parse_json_lenient(raw: str) -> Any:
+    """Parse JSON tool-call text, repairing invalid escapes or single-quoted dicts."""
+    clean = raw.strip()
+    clean = re.sub(
+        r'([\"\'\b]name[\"\'\b]?\s*:\s*)([\'\"]?)([a-zA-Z_][a-zA-Z0-9_]*)([\'\"]?)',
+        r'"name": "\3"',
+        clean,
+    )
+    for candidate in (
+        clean,
+        re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", clean),
+    ):
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            pass
+    # Only convert single quotes as a last resort (avoid corrupting ' inside "..." strings)
+    single_fixed = re.sub(r"'([^']*)'", r'"\1"', clean)
+    single_fixed = re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", single_fixed)
+    return json.loads(single_fixed)
+
+
 class OllamaConnectionError(ProviderError):
     """Raised when Ollama is unreachable at the configured host:port."""
 
@@ -236,7 +258,7 @@ class OllamaProvider:
                 raw_args = m.group(2).strip()
                 args: Any
                 try:
-                    args = json.loads(raw_args)
+                    args = _parse_json_lenient(raw_args)
                 except json.JSONDecodeError:
                     args = {}
                 calls.append(
@@ -298,22 +320,13 @@ class OllamaProvider:
                     break
 
         for idx, s in enumerate(snippets):
-            clean = s.strip()
-            # Repair unquoted name values (e.g. "name": list_files)
-            clean = re.sub(
-                r'([\"\'\b]name[\"\'\b]?\s*:\s*)([\'\"]?)([a-zA-Z_][a-zA-Z0-9_]*)([\'\"]?)',
-                r'"name": "\3"',
-                clean,
-            )
-            # Repair single quotes to double quotes if needed
-            clean = re.sub(r"'([^']*)'", r'"\1"', clean)
             try:
-                data = json.loads(clean)
+                data = _parse_json_lenient(s)
                 if isinstance(data, dict) and "name" in data:
                     args = data.get("arguments", {})
                     if isinstance(args, str):
                         try:
-                            args = json.loads(args)
+                            args = _parse_json_lenient(args)
                         except json.JSONDecodeError:
                             args = {}
                     calls.append(

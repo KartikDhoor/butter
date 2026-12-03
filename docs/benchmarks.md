@@ -132,4 +132,31 @@ Ran 3 representative tasks via `python -m butter --model qwen2.5-coder:3b --work
 
 **7B Total Score:** **2.0/4** (242.26s wall time). Both prompt nudges succeeded in triggering immediate tool calls on Turn 1 (`list_files` on Task 1, `search_files` on Task 2).
 
+---
+
+## Validation Suite Results — Session 2.14 (2026-12-03)
+
+**Model:** `qwen2.5-coder:3b` | **Hardware:** GTX 1650 Ti (4 GB VRAM) | **Ollama:** 0.20.7
+
+### Pre-Fix Run
+- Task 5: `finish=stuck`, `turns=1`, `calls=4`, `18.94s` — called `write_file` on `.` and `read_file` on `''` (`Path is a directory`).
+- Task 6: `finish=done`, `turns=4`, `calls=3`, `18.05s` — showed diff and renamed `x = 0` -> `total = 0`, but left `x += item` and `min(x, max_val)` unchanged.
+- Task 8: `finish=done`, `turns=1`, `calls=0`, `17.12s` — answered in prose (`pytest`) with 0 tool calls.
+- Task 9: `finish=done`, `turns=1`, `calls=0`, `9.24s` — emitted fenced JSON `write_file` with regex `\.` escape; `_extract_fallback_tool_calls()` failed to parse it.
+
+### Fixes Applied (Session 2.14)
+- `src/butter/providers/ollama.py`: Added `_parse_json_lenient()` to preserve inner single quotes and repair invalid regex escapes (`\.`, `\d`, etc.) in fallback tool-call JSON.
+- `src/butter/agent/prompts.py`: Tightened action/path/edit guidelines (`< 400` tokens).
+
+### Post-Fix Run
+
+| # | Task | Status | Score | Turns | Calls | Wall (s) | Observed Behavior |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 5 | `edit_file` docstrings (`utils.py`) | FAIL | 0.0 | 6 | 5 | 32.03s | Prompted 3x on `edit_file(utils.py)` (`old_text not found`); `utils.py` unchanged. |
+| 6 | `edit_file` rename (`calc.py`) | FAIL | 0.0 | 3 | 3 | 16.20s | Prompted 3x (`old_text matches 5 places (ambiguous)`); halted `stuck`; `calc.py` unchanged. |
+| 8 | `run_command` test suite | FAIL | 0.0 | 6 | 5 | 26.04s | Prompted `run_command` (`pytest`, full preview `[y/n/a/e/x]`), then tried `edit_file` and returned empty `Final text`. |
+| 9 | `write_file` `validators.py` + test | PARTIAL | 0.5 | 4 | 3 | 22.87s | `_parse_json_lenient` succeeded: `write_file` created `validators.py` with `validate_email(s)` + `__main__` self-test; no `test_*.py` file (`pytest` exit 5). |
+
+**Post-fix 3B Total:** **0.5/4** (97.14s wall time). Permission prompts, diff/command previews, ambiguity guards, and fallback JSON repair all worked as designed; remaining failures reflect 3B model editing/summarization limits (candidates for Phase 3 rules/presets and 7B testing).
+
 

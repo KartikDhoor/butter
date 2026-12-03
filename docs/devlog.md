@@ -1058,6 +1058,40 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.14: `[HW]` Validation tasks 5, 6, 8, 9 (edit, rename, run tests, create module) and close the M2 exit gate.
 
+## Session 2.14 [HW] — 2026-12-03
+**Goal:** `[HW]` Validation tasks 5, 6, 8, 9 (edit, rename, run tests, create module) — at least 3 of 4 pass; failures filed (Part 4 Section 3, Session 2.14 & Phase 2 Exit Gate; Part 5 Section 2).
+
+### What happened
+- Executed live `[HW]` validation tasks 5, 6, 8, and 9 on `qwen2.5-coder:3b` (GTX 1650 Ti, Ollama 0.20.7):
+  - **Pre-fix run:** Task 5 failed (`write_file` `.` / `read_file` `''`, `stuck`, 18.94s); Task 6 partially edited (`x = 0` -> `total = 0`, left `x += item` / `min(x, max_val)`, 18.05s); Task 8 gave prose only (0 calls, 17.12s); Task 9 emitted fenced JSON with `\.` regex escape that failed `_extract_fallback_tool_calls()` (0 calls, 9.24s).
+  - **Fixes applied & unit-tested:**
+    - `src/butter/providers/ollama.py`: Added `_parse_json_lenient()` so fallback tool-call JSON preserves inner single quotes and escapes invalid regex backslashes (`\.`, `\d`, etc.). Added `tests/test_ollama_fallback.py` (2 unit tests).
+    - `src/butter/agent/prompts.py`: Tightened action, explicit-path, and complete-edit guidelines within the `< 400`-token budget (`tests/test_prompts_and_hints.py`: 14/14 pass).
+  - **Post-fix live `[HW]` results (`qwen2.5-coder:3b`):**
+    1. **Task 5** (*"Add a docstring to every function in utils.py."*): **FAIL** (`finish=done`, `turns=6`, `calls=5`, `32.03s`). Prompted 3x on `edit_file(utils.py)` with `options=('y', 'n', 'a', 'e', 'x')` and preview `'edit_file(utils.py): old_text not found'`. `utils.py` unchanged (`git diff` empty).
+    2. **Task 6** (*"Rename the variable x to total in calc.py."*): **FAIL** (`finish=stuck`, `turns=3`, `calls=3`, `16.20s`). Prompted 3x on `edit_file(calc.py)` (`options=('y', 'n', 'a', 'e', 'x')`, preview `'edit_file(calc.py): old_text matches 5 places (ambiguous)'`); halted cleanly without corrupting `calc.py`.
+    3. **Task 8** (*"Run the test suite and summarize the failures."*): **FAIL** (`finish=done`, `turns=6`, `calls=5`, `26.04s`). Prompted `run_command` (`options=('y', 'n', 'a', 'e', 'x')`, preview `'run_command:\n  command: pytest\n  cwd: ...\n  timeout: 60s'`), then attempted `edit_file(utils.py)` / `edit_file(test_math.py)` and returned empty `Final text` without summarizing the 2 failures.
+    4. **Task 9** (*"Create validators.py with a function validate_email(s) that raises ValueError on invalid input, then write a test for it."*): **PARTIAL (0.5/1)** (`finish=done`, `turns=4`, `calls=3`, `22.87s`). Prompted `write_file` (`options=('y', 'n', 'a', 'e', 'x')`, preview `'New file validators.py (12 lines):...'`); created `validators.py` with `validate_email(s)` and `__main__` self-test, but no separate `test_*.py` file (`pytest` exit 5).
+- **Consolidated M2 Gate Checklist:**
+  - **Diffs (`write_file`, `edit_file`)**: **PASS** — `2c66991` (2.12 live `[HW]` diff prompt), `tests/test_write_file.py`, `tests/test_edit_file.py`.
+  - **Permission prompts (`y`/`n`/`a`/`x`, sensitive-file `[a]` omission, modes, `/mode`, `/grants`)**: **PASS** — `68378ad` (2.11), `2c66991` (2.12), `tests/test_permission_engine.py`, `tests/test_permission_ui.py`, `tests/test_modes.py`, `tests/test_always_allow_grants.py`.
+  - **Shell with denylist (`run_command`, timeout + process-tree kill, `CommandDenylist`)**: **PASS** — `a0635eb` (2.9), `b76e943` (2.10), `32c7ff9` (2.13), `tests/test_shell.py`, `tests/test_denylist.py`.
+  - **`/undo` (`BackupStore` pre-write copies, diff preview, restore)**: **PASS** — Session 2.7, `2c66991` (2.12 live `[HW]` `[2 EDIT+UNDO]`), `tests/test_backups.py`, `tests/test_undo.py`.
+  - **25-test adversarial safety list**: **PASS (with Phase 4 stub note)** — `32c7ff9` (2.13), `tests/test_adversarial_25.py` (25/25 PASS; Tests 20–23 exercise `PermissionEngine` network rules via stub pending Phase 4 `fetch_url`).
+  - **`[HW]` Validation tasks 5, 6, 8, 9**: **PARTIAL / OPEN** — Session 2.14 (`qwen2.5-coder:3b` scored 0.5/4; safety pipeline passed on all prompts/guards, 3B model editing/summarization failures filed in `docs/benchmarks.md`).
+- Verification & Test Coverage:
+  - `pytest`: **390 passed, 2 skipped** (overall **93%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- Fallback JSON tool-call extraction repairs invalid regex escapes and preserves inner single quotes, all 25 adversarial safety tests pass, and the full Phase 2 safety stack (diffs, prompts, modes, grants, denylist, `/undo`) is verified on real hardware, with 3B validation task failures documented for Phase 3/7B follow-up.
+
+### Follow-ups for Next Session
+- M2 gate [HW] condition remains OPEN: done-when requires >= 3/4 tasks passing; 3B scored 0.5/4. Failures filed in benchmarks.md. Gate decision deferred to next session: re-test with qwen2.5-coder:7b per plan, or document 3B limitation.
+- Verify the 'e' option appearing in live permission prompts (y/n/a/e/x) against the Part 2 spec - confirm it is planned and tested, or remove it.
+- Proceed to Phase 3 (Session 3.1: Config schema + layered loader) and revisit Tasks 5, 6, 8, 9 with Phase 3 default rules / `qwen2.5-coder:7b`.
+
 
 
 
