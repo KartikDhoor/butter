@@ -18,6 +18,7 @@ from butter.tools.read_tools import (
 )
 from butter.tools.registry import DuplicateToolError, ToolNotFoundError, ToolRegistry
 from butter.tools.repair import DEFAULT_ALIAS_MAP, repair_tool_arguments
+from butter.tools.shell import RunCommandTool
 from butter.tools.validator import (
     SchemaValidationError,
     validate_arguments,
@@ -35,6 +36,7 @@ __all__ = [
     "ErrorHintRule",
     "ListFilesTool",
     "ReadFileTool",
+    "RunCommandTool",
     "SchemaValidationError",
     "SearchFilesTool",
     "Tool",

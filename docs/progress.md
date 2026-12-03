@@ -38,7 +38,8 @@
 - [x] **Session 2.6 (2026-12-03):** `edit_file` tool (exact-match replacement, ambiguity/not-found errors, diff preview, `BackupStore` pre-edit backup, CLI integration)
 - [x] **Session 2.7 (2026-12-03):** `/undo` command with diff confirmation (`BackupStore.preview_restore_latest()`, `handle_undo_command()`, interactive chat wiring)
 - [x] **Session 2.8 (2026-12-03):** Sensitive-file blocking (`.env`, SSH/TLS keys, credentials) with special warning prompt, no `[a]` grant, and directory `search_files` exclusion
-- [ ] Sessions 2.9 to 2.14
+- [x] **Session 2.9 (2026-12-03):** `run_command` tool (`Risk.EXEC`, PowerShell/bash, 60s default / 300s max timeout, process-tree kill, 6,000-char tail cap, CLI wiring)
+- [ ] Sessions 2.10 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

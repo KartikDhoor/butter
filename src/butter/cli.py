@@ -30,6 +30,7 @@ from butter.session import AuditLogger, SessionCorruptionError, SessionStore
 from butter.tools import (
     BackupStore,
     EditFileTool,
+    RunCommandTool,
     ToolExecutor,
     WriteFileTool,
     create_default_registry,
@@ -167,6 +168,7 @@ def build_agent(
     backup_store = BackupStore(workspace_root=ws)
     registry.register(WriteFileTool(guard=guard, backup_store=backup_store))
     registry.register(EditFileTool(guard=guard, backup_store=backup_store))
+    registry.register(RunCommandTool(guard=guard))
     active_policy: PermissionPolicy | PermissionEngine = (
         policy if policy is not None else PermissionEngine(mode="ask")
     )

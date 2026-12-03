@@ -899,6 +899,33 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.9: `run_command` (PowerShell, timeout, process-tree kill).
 
+## Session 2.9 [HW] — 2026-12-03
+**Goal:** `run_command`: PowerShell, timeout, process-tree kill — 60 s timeout kills a sleeping command tree (Part 4 Section 3, Session 2.9; Part 2 Section 6.2 T6; Part 3 Section 8.6).
+
+### What happened
+- Implemented `RunCommandTool` in `src/butter/tools/shell.py` (exported in `src/butter/tools/__init__.py`) and registered it in `cli.build_agent()` (`src/butter/cli.py`):
+  - Declares `Risk.EXEC`, full + short descriptions, `path_parameters=()`, and `max_output_chars=6500` (returning the last 6,000 characters of merged stdout/stderr + exit code).
+  - `preview()` displays the FULL command text, working directory, and timeout at the permission prompt.
+  - Executes via `powershell.exe -NoProfile -NonInteractive -Command` on Windows (`bash -lc` elsewhere) in `guard.root`.
+  - Enforces timeout (`default=60`, `max=300`) and kills the entire process tree on expiry (`taskkill /F /T /PID` on Windows, `os.killpg` on POSIX), returning `ok=False`.
+  - Non-zero exit codes return `ok=True` with `Exit code: <N>`; empty commands return `ok=False`.
+- Updated `src/butter/tools/repair.py`: added aliases for `command` (`cmd`, `shell_command`, `script`, `bash`, `powershell`) and `timeout_seconds` (`timeout`, `timeout_sec`, `max_seconds`).
+- Updated `src/butter/tools/hints.py`: added recovery hints for `Command timed out after` and `Command must be non-empty`.
+- Added unit and integration tests in `tests/test_shell.py`:
+  - Verified metadata, preview content, happy path, silent command, non-zero exit code, > 6,000-char tail truncation, empty-command error + hint, full `ToolExecutor` pipeline + `AuditLogger`, and **process-tree kill on timeout** (confirming a spawned sleeping child PID is terminated).
+- Live `[HW]` check with `qwen2.5-coder:3b`:
+  - Task `"Use run_command to run 'Write-Output BUTTER-SHELL-OK' and report the output."`: rendered `Permission Required (EXEC)` with full command, `cwd`, and `timeout: 60s`; approved `[y]` (`finish=done, turns=2, calls=1`), and model reported `"BUTTER-SHELL-OK"`.
+- Verification & Test Coverage:
+  - `pytest`: **320 passed, 2 skipped** in 20.31s (overall **93%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- Butter can execute workspace shell commands via PowerShell with full-command permission previews, 6,000-char tail output capping, and reliable process-tree termination on timeout.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.10: Command denylist engine + dangerous-command corpus tests.
+
 
 
 

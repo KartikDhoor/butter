@@ -67,6 +67,18 @@ DEFAULT_ALIAS_MAP: dict[str, list[str]] = {
         "after",
         "updated",
     ],
+    "command": [
+        "cmd",
+        "shell_command",
+        "script",
+        "bash",
+        "powershell",
+    ],
+    "timeout_seconds": [
+        "timeout",
+        "timeout_sec",
+        "max_seconds",
+    ],
     "max_results": [
         "limit",
         "max_matches",

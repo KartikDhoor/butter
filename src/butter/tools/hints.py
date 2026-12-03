@@ -104,6 +104,18 @@ DEFAULT_ERROR_HINTS: tuple[ErrorHintRule, ...] = (
         pattern=r"old_text must be non-empty",
         hint="Provide the exact non-empty text snippet to replace in 'old_text'.",
     ),
+    # Shell execution errors
+    ErrorHintRule(
+        pattern=r"Command timed out after",
+        hint=(
+            "Command exceeded timeout and was killed. "
+            "Pass a higher 'timeout_seconds' (up to 300) or run a shorter command."
+        ),
+    ),
+    ErrorHintRule(
+        pattern=r"Command must be non-empty",
+        hint="Provide a non-empty shell command in 'command'.",
+    ),
     # Execution crash
     ErrorHintRule(
         pattern=r"Tool execution failed for",
