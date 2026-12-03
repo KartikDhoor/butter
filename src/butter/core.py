@@ -127,6 +127,7 @@ class Decision:
     allowed: bool
     reason: str
     remember: bool = False
+    stop_task: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Convert Decision to a serializable dictionary."""
@@ -134,6 +135,7 @@ class Decision:
             "allowed": self.allowed,
             "reason": self.reason,
             "remember": self.remember,
+            "stop_task": self.stop_task,
         }
 
     @classmethod
@@ -143,4 +145,5 @@ class Decision:
             allowed=bool(data["allowed"]),
             reason=str(data["reason"]),
             remember=bool(data.get("remember", False)),
+            stop_task=bool(data.get("stop_task", False)),
         )

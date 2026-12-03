@@ -750,6 +750,32 @@
 - Proceed to Session 2.3: Audit logger (session JSONL + readable log; key-masking test).
 - Replace the agent loop's substring check for 'stop task' in the audit-log decision reason with a structured signal (e.g., a stop_task field on Decision or a dedicated PermissionStop exception) - candidate for Session 2.3.
 
+## Session 2.3 — 2026-12-03
+**Goal:** Audit logger: session JSONL + readable log; key-masking test — grepping logs for a planted fake key finds nothing (Part 4 Section 3, Session 2.3; Part 2 Section 15; Part 3 Section 13).
+
+### What happened
+- Implemented `AuditLogger`, `mask_secrets()`, and `mask_value()` in `src/butter/session/audit.py` (exported in `src/butter/session/__init__.py`):
+  - Auto-creates `<workspace>/.butter/.gitignore` containing `*`.
+  - Writes both `<workspace>/.butter/log/<session_id>.jsonl` (machine-readable) and `<workspace>/.butter/log/<session_id>.log` (human-readable).
+  - Masks API keys (`sk-...`, `AIza...`, `ghp_...`, `AKIA...`, `Bearer ...`, `API_KEY=...`), sensitive dict fields (`api_key`, `secret`, `token`, `password`, etc.), and registered literal secrets (`register_secret()` / `extra_secrets`) with `***REDACTED***`.
+  - Includes `prune_old_logs(keep_last=30)` for session log retention.
+- Integrated `AuditLogger` into `ToolExecutor.log_step()` (`src/butter/tools/executor.py`) and `cli.build_agent()` (`src/butter/cli.py`).
+- Addressed Session 2.2 follow-up (`Decision.stop_task`):
+  - Added `stop_task: bool = False` to `Decision` (`src/butter/core.py`, including `to_dict`/`from_dict`).
+  - `PermissionEngine.record("x", ...)` and `ToolExecutor` set `stop_task=True`; `Agent.run()` (`src/butter/agent/loop.py`) checks `decision.stop_task` instead of substring-matching `"stop task"`.
+- Added unit tests in `tests/test_audit_logger.py` (and updated `tests/test_core.py`):
+  - Verified `.butter/.gitignore`, JSONL + readable log formatting, output preview truncation, `prune_old_logs()`, `cli.build_agent` wiring, `Decision.stop_task` halt behavior, and key-masking across 8 planted fake secrets (zero matches when grepping both log files).
+- Verification & Test Coverage:
+  - `pytest`: **274 passed, 2 skipped** in 12.57s (overall **92%**; `permissions/` **100%**, `tools/` **96.4%**, `agent/` **99.1%**, `session/audit.py` **96%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 28 source files.
+
+### What works now
+- Every tool call and permission decision is written to masked JSONL and human-readable session logs under `.butter/log/`, and `[x]` stop-task cancellation uses a structured `Decision.stop_task` boolean.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.4: Backup store and index (pre-write copies).
+
 
 
 

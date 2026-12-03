@@ -184,6 +184,11 @@ class TestDecision:
         """Test Decision dict and JSON round-trip."""
         dec = Decision(allowed=True, reason="standing-rule", remember=True)
         d = dec.to_dict()
-        assert d == {"allowed": True, "reason": "standing-rule", "remember": True}
+        assert d == {
+            "allowed": True,
+            "reason": "standing-rule",
+            "remember": True,
+            "stop_task": False,
+        }
         json_data = json.loads(json.dumps(d))
         assert Decision.from_dict(json_data) == dec

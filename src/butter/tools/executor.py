@@ -11,6 +11,7 @@ from butter.core import Decision, ToolCall, ToolResult
 from butter.permissions.engine import NeedsAsk, PermissionEngine, PromptChoice
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
+from butter.session.audit import AuditLogger
 from butter.tools.base import Tool
 from butter.tools.hints import inject_error_hint
 from butter.tools.registry import ToolRegistry
@@ -60,11 +61,13 @@ class ToolExecutor:
         policy: PermissionPolicy | PermissionEngine,
         guard: WorkspaceGuard,
         prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = None,
+        audit_logger: AuditLogger | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
         self.guard = guard
         self.prompt_fn = prompt_fn
+        self.audit_logger = audit_logger
         self.audit_log: list[AuditEntry] = []
 
     def validate_step(self, tool: Tool, args: dict[str, Any]) -> None:
@@ -118,7 +121,11 @@ class ToolExecutor:
         choice = self.prompt_fn(outcome)
         if isinstance(self.policy, PermissionEngine):
             return self.policy.record(choice, tool, domain=outcome.domain)
-        return Decision(allowed=choice in ("y", "a"), reason=f"user-choice: {choice}")
+        return Decision(
+            allowed=choice in ("y", "a"),
+            reason=f"user-choice: {choice}",
+            stop_task=(choice == "x"),
+        )
 
     def execute_step(
         self, tool: Tool, args: dict[str, Any], context: Any = None
@@ -168,7 +175,7 @@ class ToolExecutor:
         result: ToolResult,
         step: str,
     ) -> AuditEntry:
-        """Step 6: Record call to the in-memory audit log."""
+        """Step 6: Record call to the in-memory audit log and optional file logger."""
         entry = AuditEntry(
             tool_name=tool_name,
             arguments=dict(args),
@@ -178,6 +185,14 @@ class ToolExecutor:
             timestamp=time.time(),
         )
         self.audit_log.append(entry)
+        if self.audit_logger is not None:
+            self.audit_logger.log_tool_call(
+                tool_name=tool_name,
+                args=args,
+                decision=decision,
+                result=result,
+                step=step,
+            )
         return entry
 
     def run(self, call: ToolCall | str, args: dict[str, Any] | None = None) -> ToolResult:

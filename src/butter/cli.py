@@ -26,7 +26,7 @@ from butter.providers.ollama import (
     OllamaModelNotFoundError,
     OllamaProvider,
 )
-from butter.session import SessionCorruptionError, SessionStore
+from butter.session import AuditLogger, SessionCorruptionError, SessionStore
 from butter.tools import ToolExecutor, create_default_registry
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
@@ -152,6 +152,7 @@ def build_agent(
     provider: Provider | None = None,
     policy: PermissionPolicy | PermissionEngine | None = None,
     prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = prompt_user_permission,
+    audit_logger: AuditLogger | None = None,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -160,11 +161,13 @@ def build_agent(
     active_policy: PermissionPolicy | PermissionEngine = (
         policy if policy is not None else PermissionEngine(mode="ask")
     )
+    active_logger = audit_logger if audit_logger is not None else AuditLogger(workspace_root=ws)
     executor = ToolExecutor(
         registry=registry,
         policy=active_policy,
         guard=guard,
         prompt_fn=prompt_fn,
+        audit_logger=active_logger,
     )
     active_provider = provider if provider is not None else OllamaProvider(model=model)
     return Agent(

@@ -295,7 +295,7 @@ class PermissionEngine:
         if choice == "n":
             return Decision(allowed=False, reason="user-denied")
         if choice == "x":
-            return Decision(allowed=False, reason="user-denied: stop task")
+            return Decision(allowed=False, reason="user-denied: stop task", stop_task=True)
         if choice == "a":
             if tool.risk == Risk.NETWORK:
                 if tool.name == "fetch_url" and domain:

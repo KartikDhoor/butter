@@ -246,7 +246,7 @@ class Agent:
                     not result.ok
                     and self.executor.audit_log
                     and self.executor.audit_log[-1].decision is not None
-                    and "stop task" in self.executor.audit_log[-1].decision.reason
+                    and self.executor.audit_log[-1].decision.stop_task
                 ):
                     self.messages.append(
                         Message(
