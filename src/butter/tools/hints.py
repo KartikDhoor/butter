@@ -91,6 +91,19 @@ DEFAULT_ERROR_HINTS: tuple[ErrorHintRule, ...] = (
         pattern=r"Content too large",
         hint="Reduce content size under 200 KB or split the output into smaller files.",
     ),
+    # Edit exact-match errors
+    ErrorHintRule(
+        pattern=r"old_text not found",
+        hint="Re-read the file with 'read_file' and copy the exact text including indentation.",
+    ),
+    ErrorHintRule(
+        pattern=r"old_text matches \d+ places",
+        hint="Include more surrounding lines in 'old_text' so it matches only once.",
+    ),
+    ErrorHintRule(
+        pattern=r"old_text must be non-empty",
+        hint="Provide the exact non-empty text snippet to replace in 'old_text'.",
+    ),
     # Execution crash
     ErrorHintRule(
         pattern=r"Tool execution failed for",

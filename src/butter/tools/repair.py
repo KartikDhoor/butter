@@ -52,6 +52,21 @@ DEFAULT_ALIAS_MAP: dict[str, list[str]] = {
         "value",
         "new_content",
     ],
+    "old_text": [
+        "old",
+        "target_text",
+        "search",
+        "find",
+        "before",
+        "original",
+    ],
+    "new_text": [
+        "new",
+        "replacement",
+        "replace",
+        "after",
+        "updated",
+    ],
     "max_results": [
         "limit",
         "max_matches",

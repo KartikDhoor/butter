@@ -825,6 +825,31 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.6: `edit_file` tool (exact match, ambiguity errors, diff preview, `BackupStore` backup).
 
+## Session 2.6 [HW] — 2026-12-03
+**Goal:** `edit_file` tool: exact match, ambiguity errors — ambiguous `old_text` rejected without modifying the file (Part 4 Section 3, Session 2.6; Part 2 Section 6.2 T5; Part 3 Section 8.5).
+
+### What happened
+- Implemented `EditFileTool` in `src/butter/tools/fs_write.py` (exported in `src/butter/tools/__init__.py`) and registered it in `cli.build_agent()` (`src/butter/cli.py`):
+  - Extracted shared `_render_unified_diff()` helper reused by both `WriteFileTool` and `EditFileTool`.
+  - Declares `Risk.WRITE`, full + short descriptions, `path_parameters=("path",)`, and `max_output_chars=4000`.
+  - `preview()` renders a unified diff for valid single-match edits and descriptive notes for missing/ambiguous/empty targets.
+  - `execute()` enforces `WorkspaceGuard.resolve_inside()`, rejects missing files, directories, empty `old_text`, not-found `old_text`, and ambiguous (`count > 1`) `old_text` with `ok=False` without modifying the file or creating a backup; on single match, calls `BackupStore.create_backup()` before writing.
+- Updated `src/butter/tools/repair.py`: added aliases for `old_text` (`old`, `target_text`, `search`, `find`, `before`, `original`) and `new_text` (`new`, `replacement`, `replace`, `after`, `updated`).
+- Updated `src/butter/tools/hints.py`: added recovery hints for `old_text not found`, `old_text matches N places`, and `old_text must be non-empty`.
+- Added unit and full-pipeline tests in `tests/test_edit_file.py` verifying metadata, previews, ambiguity/not-found rejection without file modification, alias repair preserving indentation, `BackupStore` `index.json` creation, `AuditLogger` logging, and `restore_latest()`.
+- Live `[HW]` check with `qwen2.5-coder:3b`:
+  - Edited `math_utils.py` (`return a + b` -> `return int(a) + int(b)`): permission prompt displayed the unified diff, `[y]` applied the exact indented edit (`finish=done, turns=5, calls=4`), and `BackupStore.restore_latest()` restored the exact original file.
+- Verification & Test Coverage:
+  - `pytest`: **287 passed, 2 skipped** in 14.42s (overall **93%**; `permissions/` **100%**, `tools/` **97.1%** with `fs_write.py` at **100%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 30 source files.
+
+### What works now
+- Butter can perform exact-match surgical edits via `edit_file` with unified diff previews, ambiguity protection, pre-edit backups, and full audit logging.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.7: `/undo` command with diff confirmation.
+
 
 
 

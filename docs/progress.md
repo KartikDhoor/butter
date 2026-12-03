@@ -35,7 +35,8 @@
 - [x] **Session 2.3 (2026-12-03):** Audit logger (session JSONL + readable log, `.butter/.gitignore`, key masking) + `Decision.stop_task` structured signal
 - [x] **Session 2.4 (2026-12-03):** Backup store and index (`BackupStore`, `.butter/backups/<session>/<n>-<relpath>`, `index.json`, restore & 14-day pruning)
 - [x] **Session 2.5 (2026-12-03):** `write_file` tool (`Risk.WRITE`, unified diff / 40-line preview, 200 KB cap, `BackupStore` pre-write backup, CLI integration)
-- [ ] Sessions 2.6 to 2.14
+- [x] **Session 2.6 (2026-12-03):** `edit_file` tool (exact-match replacement, ambiguity/not-found errors, diff preview, `BackupStore` pre-edit backup, CLI integration)
+- [ ] Sessions 2.7 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14
