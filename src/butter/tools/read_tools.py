@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from butter.core import Risk, ToolResult
-from butter.permissions.guard import WorkspaceGuard
+from butter.permissions import WorkspaceGuard, is_sensitive_path
 from butter.tools.base import Tool
 from butter.tools.registry import ToolRegistry
 
@@ -361,6 +361,9 @@ class SearchFilesTool(Tool):
                     if glob_filter and not fnmatch.fnmatch(f, glob_filter):
                         continue
                     file_path = Path(root_dir) / f
+                    rel_for_check = file_path.relative_to(search_root).as_posix()
+                    if is_sensitive_path(rel_for_check):
+                        continue
                     files_to_search.append(file_path)
 
         match_cap = 40

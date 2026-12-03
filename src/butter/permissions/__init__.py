@@ -8,6 +8,7 @@ from butter.permissions.engine import (
     PermissionEngine,
     PermissionMode,
     PromptChoice,
+    is_sensitive_path,
 )
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
@@ -29,6 +30,7 @@ __all__ = [
     "PromptChoice",
     "WorkspaceGuard",
     "format_plain_panel",
+    "is_sensitive_path",
     "prompt_user_permission",
     "render_permission_panel",
 ]

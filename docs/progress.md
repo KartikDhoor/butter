@@ -37,7 +37,8 @@
 - [x] **Session 2.5 (2026-12-03):** `write_file` tool (`Risk.WRITE`, unified diff / 40-line preview, 200 KB cap, `BackupStore` pre-write backup, CLI integration)
 - [x] **Session 2.6 (2026-12-03):** `edit_file` tool (exact-match replacement, ambiguity/not-found errors, diff preview, `BackupStore` pre-edit backup, CLI integration)
 - [x] **Session 2.7 (2026-12-03):** `/undo` command with diff confirmation (`BackupStore.preview_restore_latest()`, `handle_undo_command()`, interactive chat wiring)
-- [ ] Sessions 2.8 to 2.14
+- [x] **Session 2.8 (2026-12-03):** Sensitive-file blocking (`.env`, SSH/TLS keys, credentials) with special warning prompt, no `[a]` grant, and directory `search_files` exclusion
+- [ ] Sessions 2.9 to 2.14
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

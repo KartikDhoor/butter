@@ -873,6 +873,32 @@
 ### Follow-ups for Next Session
 - Proceed to Session 2.8: Sensitive-file blocking (`.env`, keys) with special prompt.
 
+## Session 2.8 — 2026-12-03
+**Goal:** Sensitive-file blocking (`.env`, keys) with special prompt — reading `.env` forces a warning even though reads are auto-allowed (Part 4 Section 3, Session 2.8; Part 2 Section 7.4; Part 3 Section 10.2 & 10.4).
+
+### What happened
+- Hardened sensitive-file detection in `src/butter/permissions/engine.py` (exported `is_sensitive_path` in `src/butter/permissions/__init__.py`):
+  - Expanded `DEFAULT_SENSITIVE_PATTERNS` to cover `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `.git/config`, `*/.git/config`, `.butter/config*`, `.npmrc`, `.pypirc`, and `.netrc`.
+  - Normalized candidate paths with `posixpath.normpath()` in `is_sensitive_path()` so tricks like `sub/../.env` or `.env/.` cannot bypass matching.
+- Prevented silent exfiltration via directory-wide `search_files` (`src/butter/tools/read_tools.py`):
+  - `SearchFilesTool.execute()` skips files matching `is_sensitive_path()` during directory scans; explicit `search_files(path=".env", ...)` still triggers the special `PermissionEngine` prompt.
+- Added comprehensive tests in `tests/test_sensitive_files.py` (28 new test cases):
+  - Verified all 19 sensitive path patterns and normalization edge cases.
+  - Verified `read_file(".env")` forces `NeedsAsk` with warning and **no `[a]` option** across all 4 modes (`ask`, `plan`, `trusted`, `locked`).
+  - Verified explicit `[y]` allows once without persisting any grant (next read prompts again).
+  - Verified `write_file`/ `edit_file` on `.env` in `trusted` mode still force the special prompt without `[a]` and create no backup on denial.
+  - Verified `search_files(path=".", ...)` excludes `.env` and `*.pem`, while `search_files(path=".env", ...)` forces the special prompt.
+- Verification & Test Coverage:
+  - `pytest`: **316 passed, 2 skipped** in 15.07s (overall **93%**; `permissions/` **100%** across all 5 files, `tools/` **97.1%**, `agent/` **99.1%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 30 source files.
+
+### What works now
+- Sensitive files (`.env`, private keys, credentials) force an explicit warning prompt with `[a]` disabled across all modes and cannot be silently leaked via directory-wide `search_files`.
+
+### Follow-ups for Next Session
+- Proceed to Session 2.9: `run_command` (PowerShell, timeout, process-tree kill).
+
 
 
 

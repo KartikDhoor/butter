@@ -8,6 +8,7 @@ in-memory session grants without any terminal I/O.
 from __future__ import annotations
 
 import fnmatch
+import posixpath
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -29,10 +30,17 @@ DEFAULT_SENSITIVE_PATTERNS: tuple[str, ...] = (
     ".env.*",
     "*.pem",
     "*.key",
+    "*.p12",
+    "*.pfx",
     "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
     ".git/config",
     "*/.git/config",
     ".butter/config*",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
 )
 
 _PATH_ARG_KEYS: frozenset[str] = frozenset(
@@ -96,12 +104,13 @@ def _extract_candidate_paths(tool: Tool, args: dict[str, Any]) -> list[str]:
     return paths
 
 
-def _matches_sensitive_pattern(path_str: str, patterns: Sequence[str]) -> bool:
+def is_sensitive_path(
+    path_str: str,
+    patterns: Sequence[str] = DEFAULT_SENSITIVE_PATTERNS,
+) -> bool:
     """Check whether a path or its basename matches any sensitive-file glob."""
-    normalized = path_str.replace("\\", "/")
-    while normalized.startswith("./"):
-        normalized = normalized[2:]
-    normalized = normalized.lower()
+    raw = path_str.replace("\\", "/")
+    normalized = posixpath.normpath(raw).lower()
     basename = PurePosixPath(normalized).name
     for pat in patterns:
         pat_low = pat.lower()
@@ -203,7 +212,7 @@ class PermissionEngine:
         if self.block_sensitive_files:
             sensitive_hits = list(context.sensitive_paths)
             for candidate in _extract_candidate_paths(tool, args):
-                if _matches_sensitive_pattern(candidate, self.sensitive_patterns):
+                if is_sensitive_path(candidate, self.sensitive_patterns):
                     sensitive_hits.append(candidate)
             if sensitive_hits:
                 return NeedsAsk(
