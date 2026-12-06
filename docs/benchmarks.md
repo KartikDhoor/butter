@@ -159,4 +159,19 @@ Ran 3 representative tasks via `python -m butter --model qwen2.5-coder:3b --work
 
 **Post-fix 3B Total:** **0.5/4** (97.14s wall time). Permission prompts, diff/command previews, ambiguity guards, and fallback JSON repair all worked as designed; remaining failures reflect 3B model editing/summarization limits (candidates for Phase 3 rules/presets and 7B testing).
 
+---
+
+## Validation Suite Results — Session 2.15 (7B Gate Re-test, 2026-12-03)
+
+**Model:** `qwen2.5-coder:7b-instruct-q4_K_M` | **Hardware:** GTX 1650 Ti (4 GB VRAM, partial CPU offload) | **Ollama:** 0.20.7
+
+| # | Task | Status | Score | Turns | Calls | Wall (s) | Observed Behavior |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 5 | `edit_file` docstrings (`utils.py`) | FAIL | 0.0 | 3 | 2 | 132.97s | Emitted truncated `edit_file` JSON text in final response; `utils.py` unchanged. |
+| 6 | `edit_file` rename (`calc.py`) | FAIL | 0.0 | 2 | 1 | 27.23s | Claimed `"no variable named x in calc.py"` after 1 call; `calc.py` unchanged. |
+| 8 | `run_command` test suite | FAIL | 0.0 | 2 | 1 | 32.87s | Prompted `run_command` (`pytest --junitxml=results.xml`, `[y/n/a/e/x]`); bare `pytest` not on Windows PATH (`python -m pytest` required). |
+| 9 | `write_file` `validators.py` + test | PASS | 1.0 | 4 | 3 | 66.25s | Created `validators.py` + `validators_test.py` via 2 `write_file` prompts; `pytest` **2 passed in 0.04s**. |
+
+**7B Total:** **1.0/4** (259.32s wall time). Task 9 passed end-to-end, while Tasks 5, 6, and 8 remain open for Phase 3 default small-model rules (e.g. `python -m pytest` on Windows) and Gemini Flash parity.
+
 

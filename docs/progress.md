@@ -44,11 +44,12 @@
 - [x] **Session 2.12 [HW] (2026-12-03):** Always-allow grants (per tool, per session), `/grants` command, and pre-M2 live safety-stack `[HW]` check
 - [x] **Session 2.13 (2026-12-03):** Safety review day — 25-test adversarial safety corpus (`tests/test_adversarial_25.py`), env-var/traversal command normalization, and repeated-denial escalation
 - [x] **Session 2.14 [HW] (2026-12-03):** Validation tasks 5, 6, 8, 9 (`qwen2.5-coder:3b`) + consolidated M2 gate review (`docs/benchmarks.md`)
+- [x] **Session 2.15 [HW] (2026-12-03):** M2 gate follow-up — verified `[e]` spec in Part 2 (`NeedsAsk.options` test) and re-ran tasks 5, 6, 8, 9 on `qwen2.5-coder:7b` (1.0/4; M2 gate remains OPEN for Phase 3 rules)
 
-### Phase 2 Exit Gate: PARTIAL (2026-12-03)
+### Phase 2 Exit Gate: OPEN / PARTIAL (2026-12-03)
 - [x] 25-test adversarial safety list passes with zero unauthorized actions (`tests/test_adversarial_25.py`: 25/25 PASS; Tests 20–23 via `PermissionEngine` stub pending Phase 4 `fetch_url`).
-- [x] Diffs, permission prompts, shell with denylist, and `/undo` implemented and verified (`390` automated tests pass, live `[HW]` safety stack verified in Session 2.12).
-- [ ] `[HW]` Validation tasks 5, 6, 8, 9 (`qwen2.5-coder:3b` scored 0.5/4 post-fix; 3B failures filed in `docs/benchmarks.md`, re-test with 7B/Phase 3 rules pending).
+- [x] Diffs, permission prompts, shell with denylist, and `/undo` implemented and verified (`391` automated tests pass, live `[HW]` safety stack verified in Session 2.12).
+- [ ] `[HW]` Validation tasks 5, 6, 8, 9 (`qwen2.5-coder:3b` scored 0.5/4; `qwen2.5-coder:7b` scored 1.0/4 — Task 9 PASS, Tasks 5/6/8 FAIL; deferred to Phase 3 default small-model rules & cloud parity).
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [ ] Sessions 3.1 to 3.14

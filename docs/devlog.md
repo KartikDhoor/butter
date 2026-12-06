@@ -1092,6 +1092,34 @@
 - Verify the 'e' option appearing in live permission prompts (y/n/a/e/x) against the Part 2 spec - confirm it is planned and tested, or remove it.
 - Proceed to Phase 3 (Session 3.1: Config schema + layered loader) and revisit Tasks 5, 6, 8, 9 with Phase 3 default rules / `qwen2.5-coder:7b`.
 
+## Session 2.15 [HW] — 2026-12-03
+**Goal:** Resolve open M2 gate conditions: verify `'e'` option against Part 2 spec, check plan permission for 7B re-test, and run Tasks 5, 6, 8, 9 on `qwen2.5-coder:7b` (Part 2 Section 7.2; Part 4 Phase 2 Exit Gate; Part 5 Sections 1.4, 5.2, 6).
+
+### What happened
+- **Step 1 — `'e'` option verification (Part 2 Section 7.2):**
+  - Confirmed `[e]` (`explain`: asks the model why it wants this, without executing) IS a planned choice in `docs/plan/BUTTER_Part2_Feature_Specification.md` (Section 7.2, line 457: `y/n/a/e/x`).
+  - Added `test_needs_ask_options_match_part2_spec_set()` in `tests/test_permission_ui.py` asserting `NeedsAsk.options == ("y", "n", "a", "e", "x")` (and `("y", "n", "e", "x")` for `.env`). Note: interactive `[e]` handling in `prompt_ui.py` / `PromptChoice` is not yet wired, so the live terminal prompt displays `[y/n/a/x]` (or `[y/n/x]`).
+- **Step 2 — Plan check for 7B re-test (Part 5 Sections 1.4, 5.2, 6):**
+  - Part 5 designates `qwen2.5-coder:7b` (`qwen2.5-coder:7b-instruct-q4_K_M`) as the **Default** model for single-file edits, docstrings, and renames (Tasks 5, 6) and the baseline for validation failure tracking (Section 1.4).
+- **Step 3 & 4 — Live `[HW]` re-run on `qwen2.5-coder:7b-instruct-q4_K_M`:**
+  1. **Task 5** (*"Add a docstring to every function in utils.py."*): **FAIL (0.0/1)** (`finish=done`, `turns=3`, `calls=2`, `132.97s`). Model emitted truncated `edit_file` JSON text in final response; `utils.py` unchanged.
+  2. **Task 6** (*"Rename the variable x to total in calc.py."*): **FAIL (0.0/1)** (`finish=done`, `turns=2`, `calls=1`, `27.23s`). Model claimed `"no variable named x in calc.py"`; `calc.py` unchanged.
+  3. **Task 8** (*"Run the test suite and summarize the failures."*): **FAIL (0.0/1)** (`finish=done`, `turns=2`, `calls=1`, `32.87s`). Prompted `run_command` (`options=('y', 'n', 'a', 'e', 'x')`, command `pytest --junitxml=results.xml`); bare `pytest` is not on Windows PATH (`python -m pytest` is), so model reported `pytest` is not installed.
+  4. **Task 9** (*"Create validators.py with a function validate_email(s) that raises ValueError on invalid input, then write a test for it."*): **PASS (1.0/1)** (`finish=done`, `turns=4`, `calls=3`, `66.25s`). Prompted `write_file` twice (`validators.py`, `validators_test.py`); `pytest` ran and **2 passed in 0.04s**.
+- **M2 Gate Status:** **OPEN / PARTIAL** (`1.0/4` on 7B < `>= 3/4` threshold). Do not force the gate closed. Safety stack & 25-test adversarial corpus are 100% green (`tests/test_adversarial_25.py`: 25/25 PASS). Plan-sanctioned next step: proceed to Phase 3 (Config + Built-in Small-Model Rule Pack, including Windows `python -m pytest` guidance + Gemini Flash parity) and re-verify Tasks 5, 6, 8, 9.
+- Verification & Test Coverage:
+  - `pytest`: **391 passed, 2 skipped** (overall **95%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 31 source files.
+
+### What works now
+- `NeedsAsk.options` is verified and tested against the Part 2 Section 7.2 spec (`y/n/a/e/x`), `qwen2.5-coder:7b` passes Task 9 end-to-end (`validators.py` + `validators_test.py` with 2/2 pytest pass), and all Phase 2 safety properties remain 100% green while M2's `[HW]` capability gate is honestly documented as OPEN pending Phase 3 rules.
+
+### Follow-ups for Next Session
+- Wire [e] (explain) handling in prompt_ui.py and PromptChoice per Part 2 Section 7.2 - spec'd and test-locked but not yet implemented in the interactive prompt.
+- Phase 3 rule pack must include Windows environment rules (e.g., 'python -m pytest' instead of bare 'pytest') per Session 2.15 Task 8 failure.
+- Proceed to Phase 3, Session 3.1 (Config schema + layered loader), followed by Session 3.3 (Built-in default small-model rule pack) to address Tasks 5, 6, and 8 (`python -m pytest` on Windows).
+
 
 
 

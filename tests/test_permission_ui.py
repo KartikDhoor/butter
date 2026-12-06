@@ -92,6 +92,19 @@ def test_prompt_user_permission_sensitive_file_omits_and_rejects_always_option()
     assert "Invalid choice 'invalid'" in text
 
 
+def test_needs_ask_options_match_part2_spec_set() -> None:
+    """Verify NeedsAsk.options matches Part 2 Section 7.2 ('y','n','a','e','x')."""
+    engine = PermissionEngine(mode="ask")
+    write_tool = DummyWriteTool()
+    ask = engine.decide(write_tool, {"path": "app.py"})
+    assert isinstance(ask, NeedsAsk)
+    assert ask.options == ("y", "n", "a", "e", "x")
+
+    sensitive_ask = engine.decide(write_tool, {"path": ".env"})
+    assert isinstance(sensitive_ask, NeedsAsk)
+    assert sensitive_ask.options == ("y", "n", "e", "x")
+
+
 def test_prompt_user_permission_handles_keyboard_interrupt_and_eof() -> None:
     ask = NeedsAsk(tool_name="dummy_write", risk=Risk.WRITE, preview="dummy_write(path='a.py')")
     out = io.StringIO()
