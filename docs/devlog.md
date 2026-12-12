@@ -1164,6 +1164,36 @@
 ### Follow-ups for Next Session
 - Proceed to Session 3.3: Built-in default rule pack (the 8 small-model rules, plus Windows `python -m pytest` guidance).
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, and wiring `[e]` explain.
+- Resumed session context note: a resumed session with 26 old messages from Dec 6 made the 3B model refuse to run tests (`"I cannot run tests on your machine"`). The same prompt in `--new` worked. Whether a resumed session restores the old system prompt or rebuilds it with current rules is not yet confirmed; consider trimming old history on resume.
+
+## Session 3.3 [HW] — 2026-12-12
+**Goal:** Built-in default rule pack (the 8 small-model rules) — rules render in correct precedence order (Part 4 Section 3, Session 3.3; Part 2 Sections 8.1–8.4; Part 3 Sections 12.1–12.3).
+
+### What happened
+- Created the built-in default rule pack in `src/butter/rules/defaults/01_small_model_rules.md` (`name: butter-small-model-defaults`, `priority: 10`, `enabled: true`) containing the 8 small-model rules from Part 2 Section 8.3 plus the Windows environment rule (`On Windows, run pytest via python -m pytest (not bare pytest)`), and added `[tool.setuptools.package-data]` in `pyproject.toml` so `defaults/*.md` ships with the package.
+- Updated `RulesLoader` (`src/butter/rules/loader.py`) so `defaults_dir` defaults to `BUILTIN_DEFAULTS_DIR` (`src/butter/rules/defaults/`).
+- Wired `rules_loader` into `Agent.__init__()`, `Agent.build_system_prompt()`, and `Agent.run()` (`src/butter/agent/loop.py`), plus `build_agent()` and `main()` (`src/butter/cli.py`), so active rules are injected into the system prompt at runtime and refresh dynamically when matching `applies_to` paths are touched.
+- Added tests in `tests/test_rules_loader.py` verifying built-in default pack precedence (`default < project < session`), `Agent.build_system_prompt()` injection, dynamic `applies_to` refresh on `.py` tool calls, and `main()` + `/rule` + `/rules` integration.
+- **Live `[HW]` check (`qwen2.5-coder:3b`, Task 8 style test run):**
+  - Prompt: `'Run the test suite and summarize the failures.'` in a temp workspace with `test_math.py` (`test_ok`, `test_fail`).
+  - Observed verbatim output:
+    - `finish= done turns= 2 calls= 1`
+    - `prompts= [('run_command', '  command: python -m pytest')]`
+    - `text= The test suite has one failure:\n\n- test_math.py::test_fail - The assertion (2 + 2) == 5 failed.`
+  - The Windows `python -m pytest` rule in `butter-small-model-defaults` took effect immediately.
+  - **Manual sandbox check, fresh session (`butter --new`):** the 3B model asked to run `python -m pytest` and summarized the failing `test_math.py` assertion (it swapped expected and actual values).
+- Verification & Test Coverage:
+  - `pytest`: **404 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 34 source files.
+
+### What works now
+- Butter ships with the 8 built-in small-model rules (+ Windows `python -m pytest` rule), renders them at lowest precedence before global/project/session rules, and injects active rules into `Agent.build_system_prompt()` with live `applies_to` refresh.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.4: Cline compatibility (`AGENTS.md` and `.clinerules/` loading).
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, and wiring `[e]` explain.
+- Resumed session context note: a resumed session with 26 old messages from Dec 6 made the 3B model refuse to run tests (`"I cannot run tests on your machine"`). The same prompt in `--new` worked. Whether a resumed session restores the old system prompt or rebuilds it with current rules is not yet confirmed; consider trimming old history on resume.
 
 
 

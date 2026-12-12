@@ -110,10 +110,13 @@ class Agent:
         executor: ToolExecutor,
         config: AgentConfig | None = None,
         workspace_root: str | Path | None = None,
+        rules_loader: Any = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
         self.config = config or AgentConfig()
+        self.rules_loader = rules_loader
+        self._touched_paths: list[str] = []
 
         if workspace_root:
             self.workspace_root = Path(workspace_root).resolve()
@@ -135,10 +138,15 @@ class Agent:
         if self.config.system_prompt_override:
             return self.config.system_prompt_override
 
-        return build_system_prompt(
+        base = build_system_prompt(
             workspace_root=self.workspace_root,
             tools=self._visible_tools(),
         )
+        if self.rules_loader is not None:
+            rules_text, _ = self.rules_loader.render(touched_paths=self._touched_paths)
+            if rules_text:
+                return f"{base}\n\n{rules_text}"
+        return base
 
     def run(
         self,
@@ -248,6 +256,17 @@ class Agent:
                     )
 
                 total_tool_calls += 1
+                path_arg = call.arguments.get("path")
+                if isinstance(path_arg, str) and path_arg and path_arg not in self._touched_paths:
+                    self._touched_paths.append(path_arg)
+                    if (
+                        self.rules_loader is not None
+                        and self.messages
+                        and self.messages[0].role == "system"
+                    ):
+                        self.messages[0] = Message(
+                            role="system", content=self.build_system_prompt()
+                        )
                 result = self.executor.run(call)
 
                 if on_tool_activity is not None:

@@ -170,6 +170,7 @@ def build_agent(
     prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = prompt_user_permission,
     audit_logger: AuditLogger | None = None,
     mode: PermissionMode = "ask",
+    rules_loader: RulesLoader | None = None,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -191,11 +192,15 @@ def build_agent(
         audit_logger=active_logger,
     )
     active_provider = provider if provider is not None else OllamaProvider(model=model)
+    active_rules = (
+        rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
+    )
     return Agent(
         provider=active_provider,
         executor=executor,
         config=AgentConfig(),
         workspace_root=guard.root,
+        rules_loader=active_rules,
     )
 
 
@@ -403,7 +408,9 @@ def run_interactive_chat(
     model_name = getattr(agent.provider, "model", None) or (
         loaded_config.config.model if loaded_config is not None else agent.provider.name
     )
-    active_rules = rules_loader or RulesLoader(workspace_root=agent.workspace_root)
+    active_rules = (
+        rules_loader or agent.rules_loader or RulesLoader(workspace_root=agent.workspace_root)
+    )
     _, startup_rules_report = active_rules.render()
     print(
         f"Butter v{__version__} | model: {model_name} | "
@@ -504,10 +511,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode is not None:
         flags["mode"] = args.mode
     loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
+    rules_loader = RulesLoader(workspace_root=ws_path)
     agent = build_agent(
         model=loaded_cfg.config.model,
         workspace_path=ws_path,
         mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
+        rules_loader=rules_loader,
     )
 
     if args.task and args.task.strip().lower() != "chat":
@@ -517,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
         agent,
         new_session=args.new,
         loaded_config=loaded_cfg,
-        rules_loader=RulesLoader(workspace_root=ws_path),
+        rules_loader=rules_loader,
     )
 
 

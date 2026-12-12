@@ -86,7 +86,11 @@ def test_applies_to_and_disabled_filtering(tmp_path: Path) -> None:
     )
     (p_dir / "always.md").write_text("- Always active.\n", encoding="utf-8")
 
-    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    loader = RulesLoader(
+        workspace_root=ws,
+        global_rules_dir=tmp_path / "g",
+        defaults_dir=tmp_path / "d",
+    )
 
     text_no_py, rep_no_py = loader.render(touched_paths=["README.md"])
     assert [r.name for r in rep_no_py.included] == ["always"]
@@ -117,7 +121,12 @@ def test_budget_drops_lowest_priority_conditional_first_and_warns(tmp_path: Path
         encoding="utf-8",
     )
 
-    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g", budget_tokens=30)
+    loader = RulesLoader(
+        workspace_root=ws,
+        global_rules_dir=tmp_path / "g",
+        defaults_dir=tmp_path / "d",
+        budget_tokens=30,
+    )
     _, report = loader.render(touched_paths=["main.py"])
 
     assert [r.name for r in report.included] == ["uncond-high"]
@@ -139,7 +148,11 @@ def test_mtime_cache_reloads_modified_rule_file(tmp_path: Path) -> None:
     rule_file = p_dir / "style.md"
     rule_file.write_text("Version 1.", encoding="utf-8")
 
-    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    loader = RulesLoader(
+        workspace_root=ws,
+        global_rules_dir=tmp_path / "g",
+        defaults_dir=tmp_path / "d",
+    )
     t1, _ = loader.render()
     assert "Version 1." in t1
 
@@ -166,7 +179,11 @@ def test_rules_command_and_interactive_chat(
         encoding="utf-8",
     )
 
-    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    loader = RulesLoader(
+        workspace_root=ws,
+        global_rules_dir=tmp_path / "g",
+        defaults_dir=tmp_path / "d",
+    )
     out = io.StringIO()
     assert handle_rules_command(loader, output=out) is True
     assert "base-rule" in out.getvalue()
@@ -186,3 +203,81 @@ def test_rules_command_and_interactive_chat(
     assert "rules: 1 |" in stdout
     assert "Added session rule 'session-1'" in stdout
     assert "session-1" in stdout
+
+
+def test_builtin_default_rule_pack_and_precedence(tmp_path: Path) -> None:
+    """Built-in 8 small-model rules + Windows pytest rule load at lowest precedence."""
+    ws = tmp_path / "ws"
+    p_dir = ws / ".butter" / "rules"
+    p_dir.mkdir(parents=True)
+    (p_dir / "proj.md").write_text(
+        "---\nname: proj-rule\n---\n- Project override.", encoding="utf-8"
+    )
+
+    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    loader.add_session_rule("- Session override.", name="sess-rule")
+    rendered, report = loader.render()
+
+    assert [r.name for r in report.included] == [
+        "butter-small-model-defaults",
+        "proj-rule",
+        "sess-rule",
+    ]
+    assert "Inspect at most 1-3 files" in rendered
+    assert "python -m pytest" in rendered
+    assert (
+        rendered.index("Inspect at most 1-3 files")
+        < rendered.index("Project override.")
+        < rendered.index("Session override.")
+    )
+
+
+def test_agent_and_main_inject_rules_into_system_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Agent.build_system_prompt() injects rendered rules and refreshes on touched .py paths."""
+    from butter import cli as cli_mod
+    from butter.core import Message, ToolCall
+
+    ws = tmp_path / "ws"
+    p_dir = ws / ".butter" / "rules"
+    p_dir.mkdir(parents=True)
+    (ws / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (p_dir / "py.md").write_text(
+        '---\nname: py-hint\napplies_to: ["*.py"]\n---\n- Always type-annotate app.py.',
+        encoding="utf-8",
+    )
+
+    provider = FakeProvider(
+        responses=[
+            Message(
+                role="assistant",
+                content="",
+                tool_calls=[ToolCall(id="c1", name="read_file", arguments={"path": "app.py"})],
+            ),
+            Message(role="assistant", content="Read app.py."),
+        ]
+    )
+    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    agent = build_agent(workspace_path=ws, provider=provider, rules_loader=loader)
+
+    # Before touching app.py, default rules are injected but py-hint is not
+    initial_prompt = agent.build_system_prompt()
+    assert (
+        "butter-small-model-defaults" in initial_prompt
+        or "Inspect at most 1-3 files" in initial_prompt
+    )
+    assert "Always type-annotate app.py." not in initial_prompt
+
+    res = agent.run("Read app.py")
+    assert res.finish_reason == "done"
+    assert "Always type-annotate app.py." in agent.messages[0].content
+
+    # Through main() + /rule + /rules
+    inputs = iter(["/rule Keep diffs minimal.", "/rules", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    rc = cli_mod.main(["--workspace", str(ws), "chat"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "butter-small-model-defaults" in out
+    assert "Added session rule 'session-1'" in out

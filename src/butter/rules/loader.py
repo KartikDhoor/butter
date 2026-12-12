@@ -14,6 +14,7 @@ from typing import Any
 from butter.agent.prompts import estimate_tokens
 
 DEFAULT_RULES_BUDGET_TOKENS = 1500
+BUILTIN_DEFAULTS_DIR = Path(__file__).resolve().parent / "defaults"
 
 _SOURCE_ORDER: dict[str, int] = {
     "default": 0,
@@ -160,7 +161,7 @@ class RulesLoader:
             if global_rules_dir is not None
             else (Path.home() / ".butter" / "rules")
         )
-        self.defaults_dir = defaults_dir
+        self.defaults_dir = defaults_dir if defaults_dir is not None else BUILTIN_DEFAULTS_DIR
         self.budget_tokens = budget_tokens
         self._cache: dict[Path, tuple[int, Rule]] = {}
         self._session_rules: list[Rule] = []
