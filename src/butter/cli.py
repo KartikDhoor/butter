@@ -11,6 +11,7 @@ from typing import Any, TextIO
 
 from butter import __version__
 from butter.agent import Agent, AgentConfig
+from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import (
     NeedsAsk,
@@ -54,7 +55,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
+        default=None,
         help=f"Ollama model identifier to use (default: {DEFAULT_MODEL}).",
     )
     parser.add_argument(
@@ -70,7 +71,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mode",
         choices=["ask", "plan", "trusted", "locked"],
-        default="ask",
+        default=None,
         help="Permission mode for the session (default: ask).",
     )
     parser.add_argument(
@@ -327,12 +328,24 @@ def handle_grants_command(
     return True
 
 
+def handle_config_command(
+    loaded_config: LoadedConfig,
+    output: TextIO | None = None,
+) -> bool:
+    """Display resolved configuration values and their winning sources."""
+    out = output if output is not None else sys.stdout
+    out.write(format_config_table(loaded_config) + "\n")
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
     new_session: bool = False,
     backup_store: BackupStore | None = None,
     input_fn: Callable[[str], str] | None = None,
+    loaded_config: LoadedConfig | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
@@ -372,8 +385,11 @@ def run_interactive_chat(
             agent.messages = []
             session_status = f"Started new session {session_id}."
 
+    model_name = getattr(agent.provider, "model", None) or (
+        loaded_config.config.model if loaded_config is not None else agent.provider.name
+    )
     print(
-        f"Butter v{__version__} | model: {agent.provider.name} | "
+        f"Butter v{__version__} | model: {model_name} | "
         f"workspace: {agent.workspace_root.as_posix()}"
     )
     print(f"[session] {session_status}")
@@ -403,6 +419,11 @@ def run_interactive_chat(
 
         if user_input.lower() == "/grants" or user_input.lower().startswith("/grants "):
             handle_grants_command(agent, user_input[7:])
+            continue
+
+        if user_input.lower() == "/config":
+            active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
+            handle_config_command(active_cfg)
             continue
 
         try:
@@ -444,12 +465,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
-    agent = build_agent(model=args.model, workspace_path=ws_path, mode=args.mode)
+    flags: dict[str, Any] = {}
+    if args.model is not None:
+        flags["model"] = args.model
+    if args.mode is not None:
+        flags["mode"] = args.mode
+    loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
+    agent = build_agent(
+        model=loaded_cfg.config.model,
+        workspace_path=ws_path,
+        mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
+    )
 
     if args.task and args.task.strip().lower() != "chat":
         return run_single_task(agent, args.task)
 
-    return run_interactive_chat(agent, new_session=args.new)
+    return run_interactive_chat(agent, new_session=args.new, loaded_config=loaded_cfg)
 
 
 if __name__ == "__main__":

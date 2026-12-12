@@ -52,7 +52,8 @@
 - [ ] `[HW]` Validation tasks 5, 6, 8, 9 (`qwen2.5-coder:3b` scored 0.5/4; `qwen2.5-coder:7b` scored 1.0/4 — Task 9 PASS, Tasks 5/6/8 FAIL; deferred to Phase 3 default small-model rules & cloud parity).
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
-- [ ] Sessions 3.1 to 3.14
+- [x] **Session 3.1 (2026-12-06):** Config schema + layered loader (defaults, global, project, env, flags) and `/config` command
+- [ ] Sessions 3.2 to 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

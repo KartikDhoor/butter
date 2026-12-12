@@ -1120,6 +1120,28 @@
 - Phase 3 rule pack must include Windows environment rules (e.g., 'python -m pytest' instead of bare 'pytest') per Session 2.15 Task 8 failure.
 - Proceed to Phase 3, Session 3.1 (Config schema + layered loader), followed by Session 3.3 (Built-in default small-model rule pack) to address Tasks 5, 6, and 8 (`python -m pytest` on Windows).
 
+## Session 3.1 — 2026-12-06
+**Goal:** Config schema + layered loader (defaults, global, project, env, flags) — `/config` shows each value's source (Part 4 Section 3, Session 3.1).
+
+### What happened
+- Implemented `ButterConfig`, `LoadedConfig`, `load_config()`, and `format_config_table()` in `src/butter/config.py`:
+  - 5-layer precedence (`default < global < project < env < flag`) supporting TOML (`tomllib`) and JSON config files (`~/.butter/config.{toml,json}`, `<workspace>/.butter/config.{toml,json}`), `BUTTER_*` environment variables with type coercion, and CLI flag overrides.
+  - Tracks the exact winning source for every field (`"default"`, `"global (<path>)"`, `"project (<path>)"`, `"env (BUTTER_<KEY>)"`, `"flag"`).
+- Wired `handle_config_command()` and `/config` into `src/butter/cli.py` (`run_interactive_chat()` and `main()`).
+- Added unit and integration tests in `tests/test_config.py` covering defaults, 5-layer precedence, type coercion/validation, `format_config_table()`, and `/config` in interactive chat.
+- Verification & Test Coverage:
+  - `pytest`: **396 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 32 source files.
+
+### What works now
+- Butter loads configuration across defaults, global config, project config, `BUTTER_*` env vars, and CLI flags, and `/config` displays every resolved value alongside its winning source.
+
+### Follow-ups for Next Session
+- Rich markup swallows `[y]`/`[n]`/`[a]`/`[x]` labels in the permission panel — escape the brackets and add a test against the Rich-rendered output.
+- Model narration/raw tool-call JSON prints before the permission prompt — suppress or defer it.
+- Proceed to Session 3.2: Rules loader (discovery, front matter, precedence, budget report) and `/rules`.
+
 
 
 
