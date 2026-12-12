@@ -56,7 +56,8 @@
 - [x] **Session 3.2 (2026-12-12):** Rules loader (discovery, front matter, precedence, budget report, mtime cache) and `/rules` / `/rule` commands
 - [x] **Session 3.3 [HW] (2026-12-12):** Built-in default rule pack (8 small-model rules + Windows `python -m pytest`), system-prompt injection, and live 3B `[HW]` verification
 - [x] **Session 3.4 [HW] (2026-12-12):** Cline compatibility (`AGENTS.md` and `.clinerules/` loading with startup banner note and `/rules` compat status)
-- [ ] Sessions 3.5 to 3.14
+- [x] **Session 3.5 (2026-12-12):** Token estimator (`len/3.5` + per-model provider usage calibration) and `/context` live budget table
+- [ ] Sessions 3.6 to 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from butter.agent.budget import TokenEstimator
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, ToolCall, ToolResult
 from butter.providers.base import Provider
@@ -111,11 +112,13 @@ class Agent:
         config: AgentConfig | None = None,
         workspace_root: str | Path | None = None,
         rules_loader: Any = None,
+        token_estimator: TokenEstimator | None = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
         self.config = config or AgentConfig()
         self.rules_loader = rules_loader
+        self.token_estimator = token_estimator or TokenEstimator()
         self._touched_paths: list[str] = []
 
         if workspace_root:
@@ -194,6 +197,10 @@ class Agent:
                 )
 
             # 1. Call provider
+            model_name = getattr(self.provider, "model", None) or self.provider.name
+            estimated_prompt = self.token_estimator.estimate_messages(
+                self.messages, tools=tools, model=model_name
+            )
             stream_filter = _ToolCallStreamBuffer(on_delta) if on_delta is not None else None
             chat_response = self.provider.chat(
                 messages=self.messages,
@@ -201,6 +208,12 @@ class Agent:
                 on_delta=stream_filter.on_delta if stream_filter is not None else None,
                 cancel=cancel_event,
             )
+            if chat_response.usage is not None and chat_response.usage.prompt_tokens > 0:
+                self.token_estimator.calibrate(
+                    model=model_name,
+                    estimated_prompt_tokens=estimated_prompt,
+                    actual_prompt_tokens=chat_response.usage.prompt_tokens,
+                )
             assistant_msg = chat_response.message
             if stream_filter is not None:
                 stream_filter.finalize(has_tool_calls=bool(assistant_msg.tool_calls))

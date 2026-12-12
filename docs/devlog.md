@@ -1223,6 +1223,32 @@
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, and resumed-session history trimming.
 - Security follow-up: `AGENTS.md` and `.clinerules/` from a cloned repo are untrusted text injected into the system prompt. Permission gates still apply, but consider flagging this in the banner or in a later security session.
 
+## Session 3.5 — 2026-12-12
+**Goal:** Token estimator + calibration from provider usage; `/context` — `/context` prints the live budget table (Part 4 Section 3, Session 3.5; Part 2 Section 14; Part 3 Sections 7.1–7.2).
+
+### What happened
+- Implemented `TokenEstimator`, `ContextBudgetZone`, `ContextBudgetReport`, `compute_context_budget()`, and `format_context_table()` in `src/butter/agent/budget.py` (exported in `src/butter/agent/__init__.py`):
+  - Estimates tokens using `len(text) / 3.5` scaled by a rolling per-model EMA correction factor (`0.7 * old + 0.3 * observed`, clamped `[0.5, 2.5]` with conservative slight-overestimation bias).
+  - Computes live token usage across all 5 Part 3 Section 7.1 zones (`System prompt` 10%, `Rules` up to 18% / 1,500 cap, `Tool definitions` 12%, `Output reserve` 15%, `Conversation history` remainder).
+- Wired `TokenEstimator` into `Agent.__init__()` and `Agent.run()` (`src/butter/agent/loop.py`) to calibrate automatically from `ChatResponse.usage.prompt_tokens`.
+- Calibration & window notes:
+  - `TokenEstimator.estimate_messages()` includes serialized compact tool definitions (`serialize_tools_for_budget(tools)`), matching Ollama's `prompt_eval_count`.
+  - KV-cache caveat: on later turns in a live Ollama session, `prompt_eval_count` may reflect only newly evaluated tokens after a KV-cache hit, which could pull the rolling calibration factor downward (**unverified live in Session 3.5** — unit-tested with `_UsageFakeProvider` only).
+  - `/context` uses `window_tokens = loaded_config.config.num_ctx` (default `8192` from `ButterConfig` in `src/butter/config.py`, falling back to `getattr(agent.provider, "num_ctx", 8192)`).
+- Added `handle_context_command()` and `/context` into `src/butter/cli.py`.
+- Added unit and `main()` integration tests in `tests/test_context_budget.py` covering baseline estimation, per-model rolling calibration, `Agent.run()` usage calibration, `compute_context_budget()`, and `/context` via `cli.main()`.
+- Verification & Test Coverage:
+  - `pytest`: **409 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **96%+**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 35 source files.
+
+### What works now
+- `Agent` calibrates a per-model token estimator from provider `Usage` on every call, and `/context` prints the live 5-zone context budget table with headroom and calibration factor.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.6: Tool-result demotion + duplicate-read detection.
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, and `AGENTS.md`/`.clinerules/` untrusted-content flag.
+
 
 
 

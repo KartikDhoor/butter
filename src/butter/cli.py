@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from butter import __version__
-from butter.agent import Agent, AgentConfig
+from butter.agent import (
+    Agent,
+    AgentConfig,
+    compute_context_budget,
+    format_context_table,
+)
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import (
@@ -358,6 +363,19 @@ def handle_rules_command(
     return True
 
 
+def handle_context_command(
+    agent: Agent,
+    window_tokens: int = 8192,
+    output: TextIO | None = None,
+) -> bool:
+    """Display live token budget breakdown for system prompt, rules, tools, and history."""
+    out = output if output is not None else sys.stdout
+    report = compute_context_budget(agent, window_tokens=window_tokens)
+    out.write(format_context_table(report) + "\n")
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -461,6 +479,15 @@ def run_interactive_chat(
 
         if user_input.lower() == "/rules":
             handle_rules_command(active_rules)
+            continue
+
+        if user_input.lower() == "/context":
+            window_tokens = (
+                loaded_config.config.num_ctx
+                if loaded_config is not None
+                else getattr(agent.provider, "num_ctx", 8192)
+            )
+            handle_context_command(agent, window_tokens=window_tokens)
             continue
 
         if user_input.lower().startswith("/rule "):
