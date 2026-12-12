@@ -15,18 +15,23 @@ from butter.providers.ollama import (
     OllamaModelNotFoundError,
     OllamaProvider,
 )
+from butter.providers.presets import PRESET_ALIASES, PRESETS, ModelPreset, lookup_preset
 
 __all__ = [
     "Capabilities",
     "ChatResponse",
     "FakeProvider",
+    "ModelPreset",
     "OllamaConnectionError",
     "OllamaModelNotFoundError",
     "OllamaProvider",
+    "PRESETS",
+    "PRESET_ALIASES",
     "Provider",
     "ProviderError",
     "RecordedCall",
     "ResponsesExhaustedError",
     "ToolSpec",
     "Usage",
+    "lookup_preset",
 ]

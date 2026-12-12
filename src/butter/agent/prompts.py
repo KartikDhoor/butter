@@ -38,6 +38,7 @@ def build_system_prompt(
     workspace_root: str | Path,
     tools: Iterable[Any] | None = None,
     custom_guidelines: list[str] | None = None,
+    short_tool_descriptions: bool = True,
 ) -> str:
     """Assemble the system prompt for Butter v1 within the 600-token budget.
 
@@ -61,7 +62,10 @@ def build_system_prompt(
     if tools:
         for tool in tools:
             name = getattr(tool, "name", str(tool))
-            desc = getattr(tool, "description_short", getattr(tool, "description", ""))
+            if short_tool_descriptions:
+                desc = getattr(tool, "description_short", getattr(tool, "description", ""))
+            else:
+                desc = getattr(tool, "description", getattr(tool, "description_short", ""))
             lines.append(f"- {name}: {desc}")
     else:
         lines.append("- (no tools available)")

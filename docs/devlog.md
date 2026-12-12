@@ -1307,6 +1307,35 @@
 - Proceed to Session 3.8: Presets (`7B`, `3B`, generic cloud) + compact tool descriptions.
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx`, calibration multiplier skew on static zones, unrequested `edit_file` on 3B, `read_file -> edit_file -> read_file` cache invalidation test, and handling missing trailing newlines in permission-panel diffs (where removed and added lines ran together on `calc.py`: `"-    return a + b + 2+    return a + b"`).
 
+## Session 3.8 [HW] — 2026-12-12
+**Goal:** Presets (`7B`, `3B`, generic cloud) + compact tool descriptions — preset switch visibly changes prompt size (Part 4 Section 3, Session 3.8; Part 2 Section 9.4; Part 3 Sections 7.6 & 11.5).
+
+### What happened
+- Implemented `ModelPreset`, `PRESETS`, `PRESET_ALIASES`, and `lookup_preset()` in `src/butter/providers/presets.py` (exported in `src/butter/providers/__init__.py`):
+  - Presets for `qwen2.5-coder:7b` (`num_ctx=8192`, `short_descriptions=True`), `qwen2.5-coder:3b` (`num_ctx=6144`, `short_descriptions=True`), `qwen2.5-coder:1.5b` (`num_ctx=4096`), `llama3.2` (`num_ctx=6144`), `default-cloud` (`num_ctx=32000`, `short_descriptions=False`), and `default-local` fallback.
+  - Supports exact match, aliases (`7b`, `3b`, `1.5b`, `cloud`, `local`), family-prefix match (e.g. `qwen2.5-coder:7b-instruct-q4_K_M`), and cloud provider/model prefixes.
+- Updated `Tool.to_ollama_tool(compact=...)` (`src/butter/tools/base.py`) to strip property-level `"description"` strings when `compact=True`, and wired `short_descriptions` into `OllamaProvider` (`src/butter/providers/ollama.py`), `build_system_prompt()` (`src/butter/agent/prompts.py`), `serialize_tools_for_budget()` / `compute_context_budget()` (`src/butter/agent/budget.py`), and `AgentConfig` (`src/butter/agent/loop.py`).
+- Wired `lookup_preset()` into `build_agent()` and added `handle_preset_command()` + `/preset [name]` into `src/butter/cli.py`, displaying before/after `System prompt` and `Tool definitions` token counts and updating `/context` window `W`.
+- Added unit and `cli.main()` integration tests in `tests/test_presets.py`.
+- **Live `[HW]` check (`qwen2.5-coder:3b`):**
+  - `PRESET= qwen2.5-coder:3b CTX= 6144 SHORT= True`
+  - `FINISH= done CALLS= 1 TEXT= "I'm sorry, but I can't read the content of `hi.txt` as it is not present in the workspace root. Please ensure that `hi.txt` exists and try again."` (compact tool schemas accepted by Ollama; 3B called 1 tool with compact schema and concluded).
+- **Notes & Caveats:**
+  1. `/context` window `W` now comes from `agent.config.context_window_tokens` (active preset, e.g. `6144` for 3B) instead of hard-coded `8192`. `build_agent()` sets `OllamaProvider.num_ctx = preset.num_ctx`, which `OllamaProvider.chat()` sends in `payload["options"]["num_ctx"]`; `test_build_agent_applies_preset_and_switch_changes_prompt_size()` proves `agent.config.context_window_tokens == 6144` and `handle_preset_command()` updates `provider.num_ctx` (while `OllamaProvider.chat()` `payload["options"]["num_ctx"]` forwarding is verified by inspection, not a mock-HTTP test in `test_presets.py`).
+  2. Caveat: switching to `/preset cloud` on a local `OllamaProvider` sets `provider.num_ctx = 32000` for subsequent local requests (which would spill/OOM on 4 GB VRAM if a chat turn is sent). `handle_preset_command()` can cheaply warn when `preset.name == "default-cloud"` and `agent.provider.name == "ollama"` (not added without approval).
+  3. Compact tool descriptions strip property-level `"description"` fields; only one live `read_file` call was verified on the 3B preset in Session 3.8, so `edit_file` and `search_files` argument accuracy with stripped property descriptions remains unproven on 3B.
+- Verification & Test Coverage:
+  - `pytest`: **421 passed, 2 skipped** (overall **95%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **97.45%** combined `687/705` / **98.26%** statements).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 36 source files.
+
+### What works now
+- Butter automatically applies per-model presets (`num_ctx`, `temperature`, `keep_alive`, `short_descriptions`) and lets users inspect or switch presets mid-session with `/preset <3b|7b|cloud|...>`, visibly changing `System prompt`, `Tool definitions`, and `/context` window sizes.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.9: OpenAI-compatible adapter (streaming, fragment assembly, typed errors).
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx` (likely resolved by 3.8, pending item 1), calibration multiplier skew on static zones, unrequested `edit_file` on 3B, `read_file -> edit_file -> read_file` cache invalidation test, missing trailing newline in permission-panel diffs, and manual `/undo` verification.
+
 
 
 

@@ -37,6 +37,8 @@ class AgentConfig:
     context_window_tokens: int = DEFAULT_WINDOW_TOKENS
     compaction_trigger_ratio: float = DEFAULT_COMPACTION_TRIGGER_RATIO
     compaction_keep_turns: int = DEFAULT_COMPACTION_KEEP_TURNS
+    short_descriptions: bool = True
+    preset_name: str = "qwen2.5-coder:3b"
     system_prompt_override: str | None = None
 
 
@@ -157,6 +159,7 @@ class Agent:
         base = build_system_prompt(
             workspace_root=self.workspace_root,
             tools=self._visible_tools(),
+            short_tool_descriptions=self.config.short_descriptions,
         )
         if self.rules_loader is not None:
             rules_text, _ = self.rules_loader.render(touched_paths=self._touched_paths)

@@ -18,6 +18,7 @@ from butter.providers.base import (
     ToolSpec,
     Usage,
 )
+from butter.providers.presets import lookup_preset
 
 
 def _parse_json_lenient(raw: str) -> Any:
@@ -61,6 +62,7 @@ class OllamaProvider:
         temperature: float = 0.2,
         keep_alive: str = "10m",
         timeout: float = 120.0,
+        short_descriptions: bool | None = None,
     ) -> None:
         self.name = "ollama"
         self.model = model
@@ -69,6 +71,11 @@ class OllamaProvider:
         self.temperature = temperature
         self.keep_alive = keep_alive
         self.timeout = timeout
+        self.short_descriptions = (
+            short_descriptions
+            if short_descriptions is not None
+            else lookup_preset(model, "ollama").short_descriptions
+        )
 
     def _format_messages_for_ollama(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert Butter Message list into Ollama chat format."""
@@ -96,7 +103,7 @@ class OllamaProvider:
         formatted: list[dict[str, Any]] = []
         for t in tools:
             if hasattr(t, "to_ollama_tool"):
-                formatted.append(t.to_ollama_tool(compact=True))
+                formatted.append(t.to_ollama_tool(compact=self.short_descriptions))
             elif isinstance(t, dict):
                 if "type" in t and "function" in t:
                     formatted.append(t)

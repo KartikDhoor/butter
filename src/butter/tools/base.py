@@ -131,12 +131,23 @@ class Tool(ABC):
     def to_ollama_tool(self, compact: bool = False) -> dict[str, Any]:
         """Format the tool specification for Ollama/OpenAI-compatible tool calling."""
         desc = self.description_short if compact else self.description
+        params: dict[str, Any] = self.parameters
+        if compact and isinstance(params, dict) and isinstance(params.get("properties"), dict):
+            compact_props: dict[str, Any] = {}
+            for prop_name, prop_schema in params["properties"].items():
+                if isinstance(prop_schema, dict):
+                    compact_props[prop_name] = {
+                        k: v for k, v in prop_schema.items() if k != "description"
+                    }
+                else:
+                    compact_props[prop_name] = prop_schema
+            params = {**params, "properties": compact_props}
         return {
             "type": "function",
             "function": {
                 "name": self.name,
                 "description": desc,
-                "parameters": self.parameters,
+                "parameters": params,
             },
         }
 

@@ -28,6 +28,7 @@ from butter.permissions import (
     WorkspaceGuard,
     prompt_user_permission,
 )
+from butter.providers import PRESET_ALIASES, PRESETS, lookup_preset
 from butter.providers.base import Provider
 from butter.providers.ollama import (
     OllamaConnectionError,
@@ -197,14 +198,29 @@ def build_agent(
         prompt_fn=prompt_fn,
         audit_logger=active_logger,
     )
-    active_provider = provider if provider is not None else OllamaProvider(model=model)
+    preset = lookup_preset(model, provider.name if provider is not None else "ollama")
+    active_provider = (
+        provider
+        if provider is not None
+        else OllamaProvider(
+            model=model,
+            num_ctx=preset.num_ctx,
+            temperature=preset.temperature,
+            keep_alive=preset.keep_alive,
+            short_descriptions=preset.short_descriptions,
+        )
+    )
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
     )
     return Agent(
         provider=active_provider,
         executor=executor,
-        config=AgentConfig(),
+        config=AgentConfig(
+            context_window_tokens=preset.num_ctx,
+            short_descriptions=preset.short_descriptions,
+            preset_name=preset.name,
+        ),
         workspace_root=guard.root,
         rules_loader=active_rules,
     )
@@ -378,6 +394,71 @@ def handle_context_command(
     return True
 
 
+def handle_preset_command(
+    agent: Agent,
+    arg_str: str,
+    output: TextIO | None = None,
+) -> bool:
+    """Display or switch the active model preset and show the prompt-size delta."""
+    out = output if output is not None else sys.stdout
+    target = arg_str.strip().lower()
+    if not target:
+        cur_budget = compute_context_budget(
+            agent, window_tokens=agent.config.context_window_tokens
+        )
+        sys_tok = next(z.used_tokens for z in cur_budget.zones if z.name == "System prompt")
+        tool_tok = next(z.used_tokens for z in cur_budget.zones if z.name == "Tool definitions")
+        out.write(
+            f"[preset] Active: {agent.config.preset_name} "
+            f"(num_ctx={agent.config.context_window_tokens}, "
+            f"short_descriptions={agent.config.short_descriptions}, "
+            f"prompt={sys_tok} tok, tools={tool_tok} tok)\n"
+            f"[preset] Available: {', '.join(sorted(PRESETS))} "
+            f"(aliases: {', '.join(sorted(PRESET_ALIASES))})\n"
+        )
+        out.flush()
+        return True
+
+    canonical = PRESET_ALIASES.get(target, target)
+    if canonical not in PRESETS:
+        out.write(
+            f"[preset] Unknown preset '{arg_str.strip()}'. "
+            f"Available: {', '.join(sorted(PRESETS))} "
+            f"(aliases: {', '.join(sorted(PRESET_ALIASES))}).\n"
+        )
+        out.flush()
+        return False
+
+    before = compute_context_budget(agent, window_tokens=agent.config.context_window_tokens)
+    before_sys = next(z.used_tokens for z in before.zones if z.name == "System prompt")
+    before_tools = next(z.used_tokens for z in before.zones if z.name == "Tool definitions")
+
+    preset = PRESETS[canonical]
+    agent.config.preset_name = preset.name
+    agent.config.context_window_tokens = preset.num_ctx
+    agent.config.short_descriptions = preset.short_descriptions
+    if hasattr(agent.provider, "num_ctx"):
+        agent.provider.num_ctx = preset.num_ctx
+    if hasattr(agent.provider, "temperature"):
+        agent.provider.temperature = preset.temperature
+    if hasattr(agent.provider, "short_descriptions"):
+        agent.provider.short_descriptions = preset.short_descriptions
+    if agent.messages and agent.messages[0].role == "system":
+        agent.messages[0] = Message(role="system", content=agent.build_system_prompt())
+
+    after = compute_context_budget(agent, window_tokens=agent.config.context_window_tokens)
+    after_sys = next(z.used_tokens for z in after.zones if z.name == "System prompt")
+    after_tools = next(z.used_tokens for z in after.zones if z.name == "Tool definitions")
+    out.write(
+        f"[preset] Switched to '{preset.name}' (num_ctx={preset.num_ctx}, "
+        f"short_descriptions={preset.short_descriptions}): "
+        f"prompt {before_sys} -> {after_sys} tok, "
+        f"tools {before_tools} -> {after_tools} tok.\n"
+    )
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -484,21 +565,17 @@ def run_interactive_chat(
             continue
 
         if user_input.lower() == "/context":
-            window_tokens = (
-                loaded_config.config.num_ctx
-                if loaded_config is not None
-                else getattr(agent.provider, "num_ctx", 8192)
-            )
-            handle_context_command(agent, window_tokens=window_tokens)
+            handle_context_command(agent, window_tokens=agent.config.context_window_tokens)
+            continue
+
+        if user_input.lower() == "/preset" or user_input.lower().startswith("/preset "):
+            handle_preset_command(agent, user_input[7:])
             continue
 
         if user_input.lower() == "/compact":
-            window_tokens = (
-                loaded_config.config.num_ctx
-                if loaded_config is not None
-                else getattr(agent.provider, "num_ctx", 8192)
+            res_c = compact_messages(
+                agent, window_tokens=agent.config.context_window_tokens, force=True
             )
-            res_c = compact_messages(agent, window_tokens=window_tokens, force=True)
             if res_c.compacted:
                 print(f"[context] {res_c.notice} ({res_c.method})")
                 store.save(session_id, agent.messages)

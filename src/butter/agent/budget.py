@@ -176,12 +176,12 @@ class TokenEstimator:
         return clamped
 
 
-def serialize_tools_for_budget(tools: Iterable[Any]) -> str:
+def serialize_tools_for_budget(tools: Iterable[Any], compact: bool = True) -> str:
     """Serialize visible tool definitions into compact JSON for token estimation."""
     payload: list[Any] = []
     for tool in tools:
         if hasattr(tool, "to_ollama_tool"):
-            payload.append(tool.to_ollama_tool(compact=True))
+            payload.append(tool.to_ollama_tool(compact=compact))
         else:
             payload.append(str(tool))
     return json.dumps(payload, separators=(",", ":"), default=str) if payload else ""
@@ -223,11 +223,14 @@ def compute_context_budget(
     system_text = build_system_prompt(
         workspace_root=agent.workspace_root,
         tools=visible_tools,
+        short_tool_descriptions=agent.config.short_descriptions,
     )
     rules_text = ""
     if agent.rules_loader is not None:
         rules_text, _ = agent.rules_loader.render(touched_paths=agent._touched_paths)
-    tools_text = serialize_tools_for_budget(visible_tools)
+    tools_text = serialize_tools_for_budget(
+        visible_tools, compact=agent.config.short_descriptions
+    )
 
     prompt_msgs = build_prompt_messages(
         agent.messages,
