@@ -53,7 +53,8 @@
 
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [x] **Session 3.1 (2026-12-06):** Config schema + layered loader (defaults, global, project, env, flags) and `/config` command
-- [ ] Sessions 3.2 to 3.14
+- [x] **Session 3.2 (2026-12-12):** Rules loader (discovery, front matter, precedence, budget report, mtime cache) and `/rules` / `/rule` commands
+- [ ] Sessions 3.3 to 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

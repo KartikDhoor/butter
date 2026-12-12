@@ -1,0 +1,339 @@
+"""Rules discovery, front matter parsing, precedence, and budget report.
+
+Implements Part 2 Section 8 & Part 3 Section 12 (Session 3.2).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from butter.agent.prompts import estimate_tokens
+
+DEFAULT_RULES_BUDGET_TOKENS = 1500
+
+_SOURCE_ORDER: dict[str, int] = {
+    "default": 0,
+    "global": 1,
+    "compat": 2,
+    "project": 3,
+    "session": 4,
+}
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A single parsed markdown rule with metadata and estimated token size."""
+
+    name: str
+    source: str  # "default", "global", "compat", "project", "session"
+    body: str
+    source_path: Path | None = None
+    applies_to: tuple[str, ...] = ()
+    priority: int = 50
+    enabled: bool = True
+    tokens: int = 0
+
+    @property
+    def is_conditional(self) -> bool:
+        """Return True if this rule is scoped via applies_to globs."""
+        return bool(self.applies_to)
+
+
+@dataclass(frozen=True)
+class DroppedRule:
+    """Record of a rule excluded during rendering (disabled, applies_to, or budget)."""
+
+    rule: Rule
+    reason: str  # "disabled", "applies_to", "budget"
+
+
+@dataclass
+class RulesReport:
+    """Structured report of included rules, dropped rules, token totals, and warnings."""
+
+    included: list[Rule] = field(default_factory=list)
+    dropped: list[DroppedRule] = field(default_factory=list)
+    total_tokens: int = 0
+    budget_tokens: int = DEFAULT_RULES_BUDGET_TOKENS
+    warnings: list[str] = field(default_factory=list)
+
+
+def _strip_inline_comment(raw: str) -> str:
+    """Strip an unquoted # comment from a front-matter value line."""
+    in_quote: str | None = None
+    for idx, ch in enumerate(raw):
+        if ch in ('"', "'"):
+            if in_quote == ch:
+                in_quote = None
+            elif in_quote is None:
+                in_quote = ch
+        elif ch == "#" and in_quote is None:
+            return raw[:idx].strip()
+    return raw.strip()
+
+
+def _parse_scalar(val: str) -> Any:
+    """Parse a scalar front-matter value (bool, int, inline list, or string)."""
+    cleaned = _strip_inline_comment(val)
+    if not cleaned:
+        return ""
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        inner = cleaned[1:-1].strip()
+        if not inner:
+            return []
+        items: list[str] = []
+        for part in inner.split(","):
+            item = part.strip().strip('"').strip("'").strip()
+            if item:
+                items.append(item)
+        return items
+    lower = cleaned.lower()
+    if lower == "true":
+        return True
+    if lower == "false":
+        return False
+    if cleaned.lstrip("-").isdigit():
+        return int(cleaned)
+    return cleaned.strip('"').strip("'")
+
+
+def parse_front_matter(text: str) -> tuple[dict[str, Any], str]:
+    """Parse optional YAML-like front matter delimited by --- lines."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text.strip()
+
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+
+    if end_idx is None:
+        return {}, text.strip()
+
+    meta: dict[str, Any] = {}
+    for line in lines[1:end_idx]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or ":" not in stripped:
+            continue
+        key, raw_val = stripped.split(":", 1)
+        key = key.strip()
+        if key:
+            meta[key] = _parse_scalar(raw_val)
+
+    body = "\n".join(lines[end_idx + 1 :]).strip()
+    return meta, body
+
+
+def _matches_applies_to(patterns: tuple[str, ...], touched_paths: Sequence[str | Path]) -> bool:
+    """Return True if any touched path matches any applies_to glob."""
+    if not touched_paths:
+        return False
+    for raw_path in touched_paths:
+        posix = PurePosixPath(str(raw_path).replace("\\", "/"))
+        posix_str = posix.as_posix()
+        name = posix.name
+        for pat in patterns:
+            if fnmatch.fnmatch(posix_str, pat) or fnmatch.fnmatch(name, pat):
+                return True
+    return False
+
+
+class RulesLoader:
+    """Discovers, caches, filters, and renders markdown rules within a token budget."""
+
+    def __init__(
+        self,
+        workspace_root: Path | None = None,
+        global_rules_dir: Path | None = None,
+        defaults_dir: Path | None = None,
+        budget_tokens: int = DEFAULT_RULES_BUDGET_TOKENS,
+    ) -> None:
+        self.workspace_root = workspace_root
+        self.global_rules_dir = (
+            global_rules_dir
+            if global_rules_dir is not None
+            else (Path.home() / ".butter" / "rules")
+        )
+        self.defaults_dir = defaults_dir
+        self.budget_tokens = budget_tokens
+        self._cache: dict[Path, tuple[int, Rule]] = {}
+        self._session_rules: list[Rule] = []
+
+    def add_session_rule(self, text: str, name: str | None = None) -> Rule:
+        """Add an in-memory session rule (highest precedence, lives for session)."""
+        clean = text.strip()
+        rule_name = name or f"session-{len(self._session_rules) + 1}"
+        rule = Rule(
+            name=rule_name,
+            source="session",
+            body=clean,
+            source_path=None,
+            priority=50,
+            enabled=True,
+            tokens=estimate_tokens(clean),
+        )
+        self._session_rules.append(rule)
+        return rule
+
+    def _load_rule_file(self, path: Path, source: str) -> Rule:
+        """Load a rule file using mtime-based caching."""
+        mtime_ns = path.stat().st_mtime_ns
+        cached = self._cache.get(path)
+        if cached is not None and cached[0] == mtime_ns:
+            return cached[1]
+
+        raw = path.read_text(encoding="utf-8")
+        meta, body = parse_front_matter(raw)
+        name = str(meta.get("name") or path.stem)
+        raw_applies = meta.get("applies_to", ())
+        applies_to = (
+            tuple(str(x) for x in raw_applies)
+            if isinstance(raw_applies, list)
+            else ((str(raw_applies),) if raw_applies else ())
+        )
+        raw_prio = meta.get("priority", 50)
+        priority = int(raw_prio) if isinstance(raw_prio, int) else 50
+        enabled = bool(meta.get("enabled", True))
+        rule = Rule(
+            name=name,
+            source=source,
+            body=body,
+            source_path=path,
+            applies_to=applies_to,
+            priority=priority,
+            enabled=enabled,
+            tokens=estimate_tokens(body),
+        )
+        self._cache[path] = (mtime_ns, rule)
+        return rule
+
+    def discover(self) -> list[Rule]:
+        """Discover all rules sorted from lowest precedence to highest precedence."""
+        discovered: list[Rule] = []
+        dir_sources: list[tuple[str, Path | None]] = [
+            ("default", self.defaults_dir),
+            ("global", self.global_rules_dir),
+            (
+                "project",
+                (self.workspace_root / ".butter" / "rules") if self.workspace_root else None,
+            ),
+        ]
+
+        for source, directory in dir_sources:
+            if directory is None or not directory.is_dir():
+                continue
+            for md_file in sorted(directory.glob("*.md")):
+                if md_file.is_file():
+                    discovered.append(self._load_rule_file(md_file, source))
+
+        discovered.extend(self._session_rules)
+        discovered.sort(
+            key=lambda r: (
+                _SOURCE_ORDER.get(r.source, 99),
+                r.priority,
+                r.source_path.name if r.source_path else r.name,
+            )
+        )
+        return discovered
+
+    def render(self, touched_paths: Sequence[str | Path] = ()) -> tuple[str, RulesReport]:
+        """Filter rules by enabled/applies_to, enforce budget, and render prompt text."""
+        all_rules = self.discover()
+        report = RulesReport(budget_tokens=self.budget_tokens)
+        candidates: list[Rule] = []
+
+        for rule in all_rules:
+            if not rule.enabled:
+                report.dropped.append(DroppedRule(rule=rule, reason="disabled"))
+                continue
+            if rule.applies_to and not _matches_applies_to(rule.applies_to, touched_paths):
+                report.dropped.append(DroppedRule(rule=rule, reason="applies_to"))
+                continue
+            candidates.append(rule)
+
+        # Enforce token budget: drop lowest-priority conditional rules first,
+        # then lowest-priority unconditional rules if still over budget.
+        total = sum(r.tokens for r in candidates)
+        if total > self.budget_tokens:
+            drop_order = sorted(
+                range(len(candidates)),
+                key=lambda idx: (
+                    0 if candidates[idx].is_conditional else 1,
+                    _SOURCE_ORDER.get(candidates[idx].source, 99),
+                    candidates[idx].priority,
+                    idx,
+                ),
+            )
+            dropped_indices: set[int] = set()
+            for idx in drop_order:
+                if total <= self.budget_tokens:
+                    break
+                dropped_indices.add(idx)
+                rule = candidates[idx]
+                total -= rule.tokens
+                report.dropped.append(DroppedRule(rule=rule, reason="budget"))
+                if rule.source in ("global", "project"):
+                    report.warnings.append(
+                        f"Rules budget ({self.budget_tokens} tok) exceeded: "
+                        f"dropped {rule.source} rule '{rule.name}' ({rule.tokens} tok)."
+                    )
+            candidates = [r for i, r in enumerate(candidates) if i not in dropped_indices]
+
+        report.included = candidates
+        report.total_tokens = sum(r.tokens for r in candidates)
+
+        if not candidates:
+            return "", report
+
+        sections: list[str] = []
+        for rule in candidates:
+            if not rule.body:
+                continue
+            src_label = (
+                f"{rule.source}: {rule.source_path.name}"
+                if rule.source_path is not None
+                else rule.source
+            )
+            sections.append(f"## Rules from {src_label}\n{rule.body}")
+
+        return "\n\n".join(sections), report
+
+
+def format_rules_report(report: RulesReport) -> str:
+    """Format active rules, token sizes, drops, and warnings for /rules."""
+    lines: list[str] = [
+        f"Rules budget: {report.total_tokens} / {report.budget_tokens} est. tokens "
+        f"({len(report.included)} active, {len(report.dropped)} dropped)"
+    ]
+
+    if report.included:
+        lines.append("Active rules (lowest -> highest precedence):")
+        for rule in report.included:
+            loc = str(rule.source_path) if rule.source_path is not None else "<session>"
+            scope = f" applies_to={list(rule.applies_to)}" if rule.applies_to else ""
+            lines.append(
+                f"  - [{rule.source}] {rule.name} (prio={rule.priority}, "
+                f"{rule.tokens} tok{scope}) <- {loc}"
+            )
+    else:
+        lines.append("Active rules: (none)")
+
+    if report.dropped:
+        lines.append("Dropped rules:")
+        for item in report.dropped:
+            loc = str(item.rule.source_path) if item.rule.source_path is not None else "<session>"
+            lines.append(
+                f"  - [{item.rule.source}] {item.rule.name} ({item.rule.tokens} tok) "
+                f"reason={item.reason} <- {loc}"
+            )
+
+    for warn in report.warnings:
+        lines.append(f"WARNING: {warn}")
+
+    return "\n".join(lines)

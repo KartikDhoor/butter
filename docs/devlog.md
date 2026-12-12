@@ -1142,6 +1142,29 @@
 - Model narration/raw tool-call JSON prints before the permission prompt — suppress or defer it.
 - Proceed to Session 3.2: Rules loader (discovery, front matter, precedence, budget report) and `/rules`.
 
+## Session 3.2 — 2026-12-12
+**Goal:** Rules loader: discovery, front matter, precedence, budget report — `/rules` lists sources, sizes, and drops (Part 4 Section 3, Session 3.2; Part 2 Section 8; Part 3 Section 12).
+
+### What happened
+- Implemented `Rule`, `DroppedRule`, `RulesReport`, `RulesLoader`, `parse_front_matter()`, and `format_rules_report()` in `src/butter/rules/` (`__init__.py`, `loader.py`):
+  - Discovers `*.md` rules across precedence levels (`default < global < project < session`), sorted within each level by `(priority, filename)`, rendering higher-precedence rules later in the prompt.
+  - Hand-written front-matter parser (`---` ... `---`) supporting `name`, `applies_to` inline glob lists, `priority`, `enabled`, and inline `#` comments without a YAML dependency.
+  - Filters `enabled: false` and `applies_to` rules against touched paths, enforces the `1500`-token rules budget by dropping lowest-priority conditional rules first (emitting warnings when global/project rules are dropped), and reloads edited files via `mtime_ns` caching.
+- Wired `RulesLoader`, `handle_rules_command()`, `/rules`, `/rule <text>`, and startup banner rule count (`rules: N |`) into `src/butter/cli.py`.
+- Note: `RulesLoader.render()` produces the rendered rules block and `/rules` + banner count are live, **but active rules are not yet injected into `Agent.build_system_prompt()`** — prompt injection + the 8 built-in small-model rules will be wired in **Session 3.3** (Part 4 Section 3, Session 3.3).
+- Added unit and integration tests in `tests/test_rules_loader.py` covering front matter, precedence rendering order, `applies_to`/disabled filtering, budget drops + warnings, mtime cache invalidation, and `/rules` / `/rule` in interactive chat.
+- Verification & Test Coverage:
+  - `pytest`: **402 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 34 source files.
+
+### What works now
+- Butter discovers markdown rules with optional front matter, orders them by precedence, enforces the token budget with drop warnings, and `/rules` lists all active rules, sources, token sizes, and drops.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.3: Built-in default rule pack (the 8 small-model rules, plus Windows `python -m pytest` guidance).
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, and wiring `[e]` explain.
+
 
 
 

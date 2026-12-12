@@ -28,6 +28,7 @@ from butter.providers.ollama import (
     OllamaModelNotFoundError,
     OllamaProvider,
 )
+from butter.rules import RulesLoader, format_rules_report
 from butter.session import AuditLogger, SessionCorruptionError, SessionStore
 from butter.tools import (
     BackupStore,
@@ -339,6 +340,19 @@ def handle_config_command(
     return True
 
 
+def handle_rules_command(
+    rules_loader: RulesLoader,
+    touched_paths: list[str] | tuple[str, ...] = (),
+    output: TextIO | None = None,
+) -> bool:
+    """Display active rules, sources, token sizes, and any dropped rules."""
+    out = output if output is not None else sys.stdout
+    _, report = rules_loader.render(touched_paths=touched_paths)
+    out.write(format_rules_report(report) + "\n")
+    out.flush()
+    return True
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -346,6 +360,7 @@ def run_interactive_chat(
     backup_store: BackupStore | None = None,
     input_fn: Callable[[str], str] | None = None,
     loaded_config: LoadedConfig | None = None,
+    rules_loader: RulesLoader | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
@@ -388,10 +403,15 @@ def run_interactive_chat(
     model_name = getattr(agent.provider, "model", None) or (
         loaded_config.config.model if loaded_config is not None else agent.provider.name
     )
+    active_rules = rules_loader or RulesLoader(workspace_root=agent.workspace_root)
+    _, startup_rules_report = active_rules.render()
     print(
         f"Butter v{__version__} | model: {model_name} | "
+        f"rules: {len(startup_rules_report.included)} | "
         f"workspace: {agent.workspace_root.as_posix()}"
     )
+    for warn in startup_rules_report.warnings:
+        print(f"[rules] WARNING: {warn}")
     print(f"[session] {session_status}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
@@ -424,6 +444,19 @@ def run_interactive_chat(
         if user_input.lower() == "/config":
             active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
             handle_config_command(active_cfg)
+            continue
+
+        if user_input.lower() == "/rules":
+            handle_rules_command(active_rules)
+            continue
+
+        if user_input.lower().startswith("/rule "):
+            rule_text = user_input[6:].strip()
+            if rule_text:
+                added = active_rules.add_session_rule(rule_text)
+                print(f"[rules] Added session rule '{added.name}' ({added.tokens} tok).")
+            else:
+                print("[rules] Usage: /rule <instruction text>")
             continue
 
         try:
@@ -480,7 +513,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.task and args.task.strip().lower() != "chat":
         return run_single_task(agent, args.task)
 
-    return run_interactive_chat(agent, new_session=args.new, loaded_config=loaded_cfg)
+    return run_interactive_chat(
+        agent,
+        new_session=args.new,
+        loaded_config=loaded_cfg,
+        rules_loader=RulesLoader(workspace_root=ws_path),
+    )
 
 
 if __name__ == "__main__":
