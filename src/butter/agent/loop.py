@@ -9,7 +9,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from butter.agent.budget import DEFAULT_DEMOTE_AFTER_TURNS, TokenEstimator, build_prompt_messages
+from butter.agent.budget import (
+    DEFAULT_COMPACTION_KEEP_TURNS,
+    DEFAULT_COMPACTION_TRIGGER_RATIO,
+    DEFAULT_DEMOTE_AFTER_TURNS,
+    DEFAULT_WINDOW_TOKENS,
+    TokenEstimator,
+    build_prompt_messages,
+    compact_messages,
+)
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, ToolCall, ToolResult
 from butter.providers.base import Provider
@@ -26,6 +34,9 @@ class AgentConfig:
     max_repeated_calls: int = 3
     max_repeated_halt: int = 4
     demote_tool_results_after_turns: int = DEFAULT_DEMOTE_AFTER_TURNS
+    context_window_tokens: int = DEFAULT_WINDOW_TOKENS
+    compaction_trigger_ratio: float = DEFAULT_COMPACTION_TRIGGER_RATIO
+    compaction_keep_turns: int = DEFAULT_COMPACTION_KEEP_TURNS
     system_prompt_override: str | None = None
 
 
@@ -228,6 +239,7 @@ class Agent:
         cancel_event: threading.Event | None = None,
         on_tool_activity: Callable[[ToolCall, ToolResult], None] | None = None,
         on_delta: Callable[[str], None] | None = None,
+        on_notice: Callable[[str], None] | None = None,
     ) -> AgentResult:
         """Execute the reason-act loop for a user task.
 
@@ -267,7 +279,16 @@ class Agent:
                     tool_calls_count=total_tool_calls,
                 )
 
-            # 1. Call provider
+            # 1. Compact if history > 70% of budget, then call provider
+            compaction = compact_messages(
+                self,
+                window_tokens=self.config.context_window_tokens,
+                keep_recent_turns=self.config.compaction_keep_turns,
+                trigger_ratio=self.config.compaction_trigger_ratio,
+            )
+            if compaction.compacted and on_notice is not None:
+                on_notice(compaction.notice)
+
             model_name = getattr(self.provider, "model", None) or self.provider.name
             prompt_messages = build_prompt_messages(
                 self.messages,

@@ -13,6 +13,7 @@ from butter import __version__
 from butter.agent import (
     Agent,
     AgentConfig,
+    compact_messages,
     compute_context_budget,
     format_context_table,
 )
@@ -220,6 +221,7 @@ def run_single_task(agent: Agent, task: str) -> int:
             cancel_event=cancel_event,
             on_tool_activity=renderer.on_tool_activity,
             on_delta=renderer.on_delta,
+            on_notice=lambda msg: print(f"\n[context] {msg}"),
         )
         renderer.end_turn(result.text)
         return 0 if result.finish_reason != "stuck" else 1
@@ -490,6 +492,20 @@ def run_interactive_chat(
             handle_context_command(agent, window_tokens=window_tokens)
             continue
 
+        if user_input.lower() == "/compact":
+            window_tokens = (
+                loaded_config.config.num_ctx
+                if loaded_config is not None
+                else getattr(agent.provider, "num_ctx", 8192)
+            )
+            res_c = compact_messages(agent, window_tokens=window_tokens, force=True)
+            if res_c.compacted:
+                print(f"[context] {res_c.notice} ({res_c.method})")
+                store.save(session_id, agent.messages)
+            else:
+                print("[context] Nothing to compact yet.")
+            continue
+
         if user_input.lower().startswith("/rule "):
             rule_text = user_input[6:].strip()
             if rule_text:
@@ -514,6 +530,7 @@ def run_interactive_chat(
                 cancel_event=cancel_event,
                 on_tool_activity=renderer.on_tool_activity,
                 on_delta=renderer.on_delta,
+                on_notice=lambda msg: print(f"\n[context] {msg}"),
             )
             renderer.end_turn(result.text)
             # Save session crash-safely after every turn

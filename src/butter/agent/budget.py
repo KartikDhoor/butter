@@ -20,6 +20,12 @@ if TYPE_CHECKING:
 DEFAULT_WINDOW_TOKENS = 8192
 RULES_BUDGET_CAP_TOKENS = 1500
 DEFAULT_DEMOTE_AFTER_TURNS = 4
+DEFAULT_COMPACTION_TRIGGER_RATIO = 0.70
+DEFAULT_COMPACTION_KEEP_TURNS = 4
+COMPACTION_SUMMARY_PROMPT = (
+    "Summarize the work so far in at most 150 words: "
+    "goal, files touched, decisions made, what remains."
+)
 _MIN_FACTOR = 0.5
 _MAX_FACTOR = 2.5
 
@@ -307,3 +313,184 @@ def format_context_table(report: ContextBudgetReport) -> str:
         est, act = report.last_sample
         lines.append(f"Last provider usage sample: estimated={est} tok, actual={act} tok")
     return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class CompactionResult:
+    """Outcome of a context compaction pass."""
+
+    compacted: bool
+    method: str  # "none", "model", "mechanical"
+    turns_compacted: int
+    notice: str
+    messages_before: int
+    messages_after: int
+    history_tokens_before: int
+    history_tokens_after: int
+
+
+def _find_keep_recent_start(
+    messages: Sequence[Message],
+    min_index: int,
+    keep_recent_turns: int,
+) -> int:
+    """Find the message index preserving the last K turns verbatim without splitting tool calls."""
+    if keep_recent_turns <= 0:
+        return len(messages)
+    user_turn_starts = [
+        idx for idx in range(min_index, len(messages)) if messages[idx].role == "user"
+    ]
+    if len(user_turn_starts) <= keep_recent_turns:
+        return min_index
+    return user_turn_starts[-keep_recent_turns]
+
+
+def _format_middle_transcript(middle: Sequence[Message]) -> str:
+    """Format middle messages into a compact transcript for model summarization."""
+    lines: list[str] = []
+    for msg in middle:
+        if msg.role == "tool":
+            snippet = msg.content.replace("\n", " ")[:180]
+            lines.append(f"[tool:{msg.tool_name or 'tool'}] {snippet}")
+        else:
+            snippet = msg.content.replace("\n", " ")[:300]
+            lines.append(f"[{msg.role}] {snippet}")
+    return "\n".join(lines)
+
+
+def _mechanical_summary(middle: Sequence[Message], touched_paths: Sequence[str]) -> str:
+    """Build deterministic fallback summary dropping oldest tool outputs and assistant text."""
+    files: list[str] = list(dict.fromkeys(touched_paths))
+    for msg in middle:
+        for tc in msg.tool_calls:
+            path = tc.arguments.get("path")
+            if isinstance(path, str) and path and path not in files:
+                files.append(path)
+
+    user_goals = [
+        msg.content.strip().splitlines()[0][:120]
+        for msg in middle
+        if msg.role == "user" and msg.content.strip()
+    ]
+    parts = ["Mechanical compaction applied (oldest tool results and assistant text dropped)."]
+    if files:
+        parts.append(f"Files touched: {', '.join(files[:15])}.")
+    if user_goals:
+        parts.append(f"Earlier requests: {'; '.join(user_goals[-3:])}.")
+    return " ".join(parts)
+
+
+def _is_valid_summary(text: str) -> bool:
+    """Return True if model summary output is usable and non-garbage."""
+    cleaned = text.strip()
+    return len(cleaned) >= 12 and any(ch.isalpha() for ch in cleaned)
+
+
+def compact_messages(
+    agent: Agent,
+    window_tokens: int = DEFAULT_WINDOW_TOKENS,
+    keep_recent_turns: int = DEFAULT_COMPACTION_KEEP_TURNS,
+    trigger_ratio: float = DEFAULT_COMPACTION_TRIGGER_RATIO,
+    force: bool = False,
+) -> CompactionResult:
+    """Compact conversation history when estimated history exceeds trigger_ratio of budget."""
+    before_budget = compute_context_budget(agent, window_tokens=window_tokens)
+    hist_zone = next(z for z in before_budget.zones if z.name == "Conversation history")
+    msg_count_before = len(agent.messages)
+
+    if not force and (
+        hist_zone.budget_tokens <= 0
+        or hist_zone.used_tokens <= hist_zone.budget_tokens * trigger_ratio
+    ):
+        return CompactionResult(
+            compacted=False,
+            method="none",
+            turns_compacted=0,
+            notice="",
+            messages_before=msg_count_before,
+            messages_after=msg_count_before,
+            history_tokens_before=hist_zone.used_tokens,
+            history_tokens_after=hist_zone.used_tokens,
+        )
+
+    first_user_idx = next(
+        (i for i, m in enumerate(agent.messages) if m.role == "user"),
+        None,
+    )
+    if first_user_idx is None:
+        return CompactionResult(
+            compacted=False,
+            method="none",
+            turns_compacted=0,
+            notice="",
+            messages_before=msg_count_before,
+            messages_after=msg_count_before,
+            history_tokens_before=hist_zone.used_tokens,
+            history_tokens_after=hist_zone.used_tokens,
+        )
+
+    middle_start = first_user_idx + 1
+    keep_start = _find_keep_recent_start(agent.messages, middle_start, keep_recent_turns)
+    middle = agent.messages[middle_start:keep_start]
+    if not middle:
+        return CompactionResult(
+            compacted=False,
+            method="none",
+            turns_compacted=0,
+            notice="",
+            messages_before=msg_count_before,
+            messages_after=msg_count_before,
+            history_tokens_before=hist_zone.used_tokens,
+            history_tokens_after=hist_zone.used_tokens,
+        )
+
+    turns_compacted = max(
+        1,
+        sum(1 for m in middle if m.role in ("user", "assistant")),
+    )
+    transcript = _format_middle_transcript(middle)
+    method = "mechanical"
+    summary_body = ""
+    try:
+        resp = agent.provider.chat(
+            messages=[
+                Message(role="system", content=COMPACTION_SUMMARY_PROMPT),
+                Message(role="user", content=transcript),
+            ],
+            tools=None,
+        )
+        candidate = resp.message.content.strip()
+        if _is_valid_summary(candidate):
+            summary_body = candidate
+            method = "model"
+    except Exception:
+        summary_body = ""
+
+    if not summary_body:
+        summary_body = _mechanical_summary(middle, agent._touched_paths)
+        method = "mechanical"
+
+    summary_msg = Message(
+        role="system",
+        content=f"[Conversation summary]\n{summary_body}",
+        meta={"compaction": method, "turns_compacted": turns_compacted},
+    )
+    agent.messages = [
+        *agent.messages[:middle_start],
+        summary_msg,
+        *agent.messages[keep_start:],
+    ]
+
+    after_budget = compute_context_budget(agent, window_tokens=window_tokens)
+    hist_after = next(z for z in after_budget.zones if z.name == "Conversation history")
+    notice = f"Compacted {turns_compacted} turns into a summary."
+    return CompactionResult(
+        compacted=True,
+        method=method,
+        turns_compacted=turns_compacted,
+        notice=notice,
+        messages_before=msg_count_before,
+        messages_after=len(agent.messages),
+        history_tokens_before=hist_zone.used_tokens,
+        history_tokens_after=hist_after.used_tokens,
+    )

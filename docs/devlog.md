@@ -1273,6 +1273,40 @@
 - Proceed to Session 3.7: Compaction (model summary + mechanical fallback).
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx`, and adding a `read_file -> edit_file -> read_file` duplicate-read invalidation test.
 
+## Session 3.7 — 2026-12-12
+**Goal:** Compaction: model summary + mechanical fallback — soak test crosses 70% and compacts cleanly (Part 4 Section 3, Session 3.7; Part 3 Section 7.4).
+
+### What happened
+- Implemented `CompactionResult`, `COMPACTION_SUMMARY_PROMPT`, `compact_messages()`, `_find_keep_recent_start()`, and `_mechanical_summary()` in `src/butter/agent/budget.py` (exported in `src/butter/agent/__init__.py`):
+  - Triggers automatically when estimated `Conversation history` tokens exceed `70%` of the history budget (`compaction_trigger_ratio=0.70`), keeping `messages[0]` (system prompt + rules), the first user message, and the most recent `K` turns (`compaction_keep_turns=4`) verbatim.
+  - Summarizes the middle messages via `provider.chat()` using the fixed prompt (`"Summarize the work so far in at most 150 words: goal, files touched, decisions made, what remains."`) and inserts a `[Conversation summary]` `system`-role message.
+  - Falls back deterministically to `_mechanical_summary()` (preserving files touched and earlier requests while dropping old tool outputs/assistant text) if the model call fails or returns unusable text.
+  - Emits `"Compacted <N> turns into a summary."`.
+- Wired automatic compaction + `on_notice` callback into `Agent.run()` (`src/butter/agent/loop.py`), plus `on_notice` printing and manual `/compact` slash command in `src/butter/cli.py`.
+- Added unit, soak, mechanical-fallback, orphan-boundary (`test_compaction_never_orphans_tool_result`), and `cli.main()` `/compact` tests in `tests/test_compaction.py`.
+- **Live `[HW]` check (`qwen2.5-coder:3b`):**
+  - Built a 7-turn conversation (`billing.py`, goal `"add tax calculation"`, decision `"use Decimal instead of float"`, `ROUND_HALF_UP`, `TAX_RATE`), ran `compact_messages(..., keep_recent_turns=2, force=True)` against real `OllamaProvider`:
+    - `METHOD= model TURNS= 7 WORDS= 46 TOK= 112 -> 37`
+    - Verbatim summary (`46` words): `'[Conversation summary]\nThe goal is to add tax calculation to the billing.py file. Files touched include billing.py, and decisions made are to use Decimal instead of float for money and to use ROUND_HALF_UP for rounding mode. The remaining task is to keep TAX_RATE constant in billing.py.'`
+    - Post-compaction recall: `RECALL= done 'Project file: billing.py  \nGoal: Add tax calculation to billing.py  \nDecision: Use Decimal instead of float for money and ROUND_HALF_UP for rounding mode.'`
+    - Post-compaction tool call: `TOOL_AFTER= done 1 'TAX_RATE is set to 0.08 in billing.py.'`
+- **Additional notes & manual sandbox observations:**
+  - The `[Conversation summary]` is stored as a `system`-role message immediately after `messages[0]` (and the first `user` message).
+  - Compaction boundary (`_find_keep_recent_start()`) aligns strictly on `user` turn boundaries, so an `assistant` tool call and its matching `tool` result are never split across `middle` and `suffix`.
+  - Manual sandbox check (`butter --new`): 6 turns, `/compact` reported `"Compacted 6 turns into a summary. (model)"`; history `753 -> 301` tokens; a follow-up still named the calculator project, `calc.py`, and subtraction. Calibration was `0.90x` (estimated `1925` vs actual `1921`).
+  - Finding: the 3B model treated a statement of fact as a task and proposed an unrequested `edit_file` call twice in a row; the permission gate caught it.
+- Verification & Test Coverage:
+  - `pytest`: **417 passed, 2 skipped** (overall **95%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **97.42%** combined `681/699` / **98.25%** statements, up from **94.99%** `664/699` when first reported after covering `budget.py` edge cases `59`, `171`, `186`, `339`, `344`, `366-368`, `436`, bringing `budget.py` from `92%` to `98%`).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 35 source files.
+
+### What works now
+- Long sessions that cross 70% of the history budget automatically compact older middle turns into a `[Conversation summary]` (via model summary with mechanical fallback) and emit a UI notice, and `/compact` is available in chat.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.8: Presets (`7B`, `3B`, generic cloud) + compact tool descriptions.
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx`, calibration multiplier skew on static zones, unrequested `edit_file` on 3B, `read_file -> edit_file -> read_file` cache invalidation test, and handling missing trailing newlines in permission-panel diffs (where removed and added lines ran together on `calc.py`: `"-    return a + b + 2+    return a + b"`).
+
 
 
 
