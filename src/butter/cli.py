@@ -417,6 +417,12 @@ def run_interactive_chat(
         f"rules: {len(startup_rules_report.included)} | "
         f"workspace: {agent.workspace_root.as_posix()}"
     )
+    if startup_rules_report.compat_sources:
+        compat_list = ", ".join(startup_rules_report.compat_sources)
+        print(
+            f"[rules] Loaded compatibility rules from {compat_list} "
+            "(create .butter/rules/ to override)."
+        )
     for warn in startup_rules_report.warnings:
         print(f"[rules] WARNING: {warn}")
     print(f"[session] {session_status}")

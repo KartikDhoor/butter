@@ -61,6 +61,7 @@ class RulesReport:
     total_tokens: int = 0
     budget_tokens: int = DEFAULT_RULES_BUDGET_TOKENS
     warnings: list[str] = field(default_factory=list)
+    compat_sources: list[str] = field(default_factory=list)
 
 
 def _strip_inline_comment(raw: str) -> str:
@@ -226,12 +227,58 @@ class RulesLoader:
             ),
         ]
 
+        project_dir = (self.workspace_root / ".butter" / "rules") if self.workspace_root else None
+        has_project_rules = bool(
+            project_dir is not None
+            and project_dir.is_dir()
+            and any(p.is_file() for p in project_dir.glob("*.md"))
+        )
+
         for source, directory in dir_sources:
             if directory is None or not directory.is_dir():
                 continue
             for md_file in sorted(directory.glob("*.md")):
                 if md_file.is_file():
                     discovered.append(self._load_rule_file(md_file, source))
+
+        # Compat fallback (only if no .butter/rules/*.md exists):
+        # Order: .butter/rules/ > AGENTS.md > .clinerules/
+        if self.workspace_root is not None and not has_project_rules:
+            clinerules_path = self.workspace_root / ".clinerules"
+            if clinerules_path.is_file():
+                rule = self._load_rule_file(clinerules_path, "compat")
+                discovered.append(
+                    Rule(
+                        name=rule.name,
+                        source=rule.source,
+                        body=rule.body,
+                        source_path=rule.source_path,
+                        applies_to=rule.applies_to,
+                        priority=min(rule.priority, 30),
+                        enabled=rule.enabled,
+                        tokens=rule.tokens,
+                    )
+                )
+            elif clinerules_path.is_dir():
+                for cr_file in sorted(clinerules_path.glob("*.md")):
+                    if cr_file.is_file():
+                        rule = self._load_rule_file(cr_file, "compat")
+                        discovered.append(
+                            Rule(
+                                name=rule.name,
+                                source=rule.source,
+                                body=rule.body,
+                                source_path=rule.source_path,
+                                applies_to=rule.applies_to,
+                                priority=min(rule.priority, 30),
+                                enabled=rule.enabled,
+                                tokens=rule.tokens,
+                            )
+                        )
+
+            agents_md = self.workspace_root / "AGENTS.md"
+            if agents_md.is_file():
+                discovered.append(self._load_rule_file(agents_md, "compat"))
 
         discovered.extend(self._session_rules)
         discovered.sort(
@@ -288,6 +335,18 @@ class RulesLoader:
 
         report.included = candidates
         report.total_tokens = sum(r.tokens for r in candidates)
+        if self.workspace_root is not None:
+            seen_compat: list[str] = []
+            for r in candidates:
+                if r.source == "compat" and r.source_path is not None:
+                    label = (
+                        ".clinerules/"
+                        if r.source_path.parent.name == ".clinerules"
+                        else r.source_path.name
+                    )
+                    if label not in seen_compat:
+                        seen_compat.append(label)
+            report.compat_sources = seen_compat
 
         if not candidates:
             return "", report
@@ -336,5 +395,9 @@ def format_rules_report(report: RulesReport) -> str:
 
     for warn in report.warnings:
         lines.append(f"WARNING: {warn}")
+
+    if report.compat_sources:
+        joined = ", ".join(report.compat_sources)
+        lines.append(f"Compat: loaded {joined} (no .butter/rules/ found).")
 
     return "\n".join(lines)

@@ -1195,6 +1195,34 @@
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, and wiring `[e]` explain.
 - Resumed session context note: a resumed session with 26 old messages from Dec 6 made the 3B model refuse to run tests (`"I cannot run tests on your machine"`). The same prompt in `--new` worked. Whether a resumed session restores the old system prompt or rebuilds it with current rules is not yet confirmed; consider trimming old history on resume.
 
+## Session 3.4 [HW] — 2026-12-12
+**Goal:** Cline compatibility: `AGENTS.md` and `.clinerules/` loading — your existing rules load with a banner note (Part 4 Section 3, Session 3.4; Part 2 Section 8.5; Part 3 Section 12.1).
+
+### What happened
+- Updated `RulesLoader.discover()` and `RulesLoader.render()` (`src/butter/rules/loader.py`):
+  - When `<workspace>/.butter/rules/*.md` is absent, loads `.clinerules` (single file or `.clinerules/*.md` folder, capped at `priority <= 30`) and `AGENTS.md` (default `priority=50`) with `source="compat"`, so precedence is `.butter/rules/ > AGENTS.md > .clinerules/`.
+  - Populated `RulesReport.compat_sources` and appended a compat summary line in `format_rules_report()`.
+- Updated `run_interactive_chat()` (`src/butter/cli.py`) to print a startup banner note when compatibility rules are active (`[rules] Loaded compatibility rules from ... (create .butter/rules/ to override).`).
+- Added unit and `main()` integration tests in `tests/test_rules_loader.py` covering `.clinerules` file, `.clinerules/` folder + `AGENTS.md` precedence, `.butter/rules/` override, banner note, and `/rules` output.
+- **Live `[HW]` check (`qwen2.5-coder:3b`):**
+  - Workspace had `.clinerules/01.md` (`'End your reply with [CLINE-OK].'`) and `AGENTS.md` (`'Be concise.'`).
+  - Observed verbatim output:
+    - `has_clinerules= True has_agents= True` (both injected into `messages[0]`)
+    - `finish= done turns= 1 text= '4'` (followed `Be concise.`, ignored `[CLINE-OK]` tag).
+  - Note: the live `[HW]` check proved both compat files were injected into `messages[0]`, but the 3B model did not follow the `[CLINE-OK]` rule. This is a model adherence limit, not a loader failure.
+- Verification & Test Coverage:
+  - `pytest`: **406 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **98.9%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 34 source files.
+
+### What works now
+- Projects without `.butter/rules/` automatically load `.clinerules` (file or folder) and `AGENTS.md` in `.butter/rules/ > AGENTS.md > .clinerules/` precedence order, with a clear startup banner note and `/rules` compat reporting.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.5: Token estimator + calibration from provider usage; `/context`.
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, and resumed-session history trimming.
+- Security follow-up: `AGENTS.md` and `.clinerules/` from a cloned repo are untrusted text injected into the system prompt. Permission gates still apply, but consider flagging this in the banner or in a later security session.
+
 
 
 

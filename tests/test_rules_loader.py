@@ -281,3 +281,63 @@ def test_agent_and_main_inject_rules_into_system_prompt(
     out = capsys.readouterr().out
     assert "butter-small-model-defaults" in out
     assert "Added session rule 'session-1'" in out
+
+
+def test_cline_compat_agents_md_and_clinerules_folder_and_file(tmp_path: Path) -> None:
+    """AGENTS.md and .clinerules (file or folder) load only when .butter/rules/ is absent."""
+    ws = tmp_path / "ws"
+    (ws / ".clinerules").mkdir(parents=True)
+    (ws / ".clinerules" / "01_cline.md").write_text("- Cline folder rule.", encoding="utf-8")
+    (ws / "AGENTS.md").write_text("- Agents MD rule.", encoding="utf-8")
+
+    loader = RulesLoader(workspace_root=ws, global_rules_dir=tmp_path / "g")
+    rendered, report = loader.render()
+
+    assert [r.name for r in report.included] == [
+        "butter-small-model-defaults",
+        "01_cline",
+        "AGENTS",
+    ]
+    assert report.compat_sources == [".clinerules/", "AGENTS.md"]
+    assert rendered.index("Cline folder rule.") < rendered.index("Agents MD rule.")
+
+    # Adding .butter/rules/*.md disables compat fallback
+    (ws / ".butter" / "rules").mkdir(parents=True)
+    (ws / ".butter" / "rules" / "butter.md").write_text("- Native Butter rule.", encoding="utf-8")
+    rendered_native, report_native = loader.render()
+    assert report_native.compat_sources == []
+    assert "Native Butter rule." in rendered_native
+    assert "Cline folder rule." not in rendered_native
+    assert "Agents MD rule." not in rendered_native
+
+    # Single-file .clinerules works too
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    (ws2 / ".clinerules").write_text("- Single file clinerules.", encoding="utf-8")
+    loader2 = RulesLoader(workspace_root=ws2, global_rules_dir=tmp_path / "g")
+    rendered2, report2 = loader2.render()
+    assert report2.compat_sources == [".clinerules"]
+    assert "Single file clinerules." in rendered2
+
+
+def test_main_banner_note_and_rules_command_for_cline_compat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """main() prints compatibility banner note and /rules lists compat sources."""
+    from butter import cli as cli_mod
+
+    ws = tmp_path / "ws"
+    (ws / ".clinerules").mkdir(parents=True)
+    (ws / ".clinerules" / "style.md").write_text("- Use dataclasses.", encoding="utf-8")
+    (ws / "AGENTS.md").write_text("- Always run tests.", encoding="utf-8")
+
+    inputs = iter(["/rules", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    rc = cli_mod.main(["--workspace", str(ws), "chat"])
+    assert rc == 0
+
+    out = capsys.readouterr().out
+    assert "Loaded compatibility rules from .clinerules/, AGENTS.md" in out
+    assert "Compat: loaded .clinerules/, AGENTS.md" in out
+    assert "Use dataclasses" in out or "style" in out
+    assert "AGENTS" in out
