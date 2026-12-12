@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from butter.agent.budget import TokenEstimator
+from butter.agent.budget import DEFAULT_DEMOTE_AFTER_TURNS, TokenEstimator, build_prompt_messages
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, ToolCall, ToolResult
 from butter.providers.base import Provider
@@ -25,6 +25,7 @@ class AgentConfig:
     max_failures: int = 3
     max_repeated_calls: int = 3
     max_repeated_halt: int = 4
+    demote_tool_results_after_turns: int = DEFAULT_DEMOTE_AFTER_TURNS
     system_prompt_override: str | None = None
 
 
@@ -120,6 +121,7 @@ class Agent:
         self.rules_loader = rules_loader
         self.token_estimator = token_estimator or TokenEstimator()
         self._touched_paths: list[str] = []
+        self._read_cache: dict[tuple[str, int | None, int | None], tuple[int, int]] = {}
 
         if workspace_root:
             self.workspace_root = Path(workspace_root).resolve()
@@ -151,6 +153,74 @@ class Agent:
                 return f"{base}\n\n{rules_text}"
         return base
 
+    def _resolve_read_key(
+        self, call: ToolCall
+    ) -> tuple[Path, tuple[str, int | None, int | None]] | None:
+        """Resolve a read_file call to (Path, cache_key), skipping sensitive or invalid paths."""
+        if call.name != "read_file":
+            return None
+        raw_path = call.arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return None
+        from butter.permissions.engine import is_sensitive_path
+        from butter.permissions.guard import PathEscape
+
+        try:
+            resolved = self.executor.guard.resolve_inside(raw_path)
+        except PathEscape:
+            return None
+        if not resolved.is_file() or is_sensitive_path(raw_path):
+            return None
+        start_val = call.arguments.get("start_line")
+        end_val = call.arguments.get("end_line")
+        start_line = int(start_val) if isinstance(start_val, int) else None
+        end_line = int(end_val) if isinstance(end_val, int) else None
+        return resolved, (resolved.as_posix(), start_line, end_line)
+
+    def _maybe_duplicate_read(self, call: ToolCall) -> ToolResult | None:
+        """Return an 'unchanged' stub if the exact range was recently read with same mtime."""
+        info = self._resolve_read_key(call)
+        if info is None:
+            return None
+        resolved, key = info
+        cached = self._read_cache.get(key)
+        if cached is None:
+            return None
+        cached_mtime, cached_turn = cached
+        current_turn = sum(1 for m in self.messages if m.role == "assistant")
+        if (current_turn - cached_turn) > self.config.demote_tool_results_after_turns:
+            return None
+        try:
+            mtime_ns = resolved.stat().st_mtime_ns
+        except OSError:
+            return None
+        if mtime_ns != cached_mtime:
+            return None
+        _, start_line, end_line = key
+        span = f"lines {start_line or 1}-{end_line or 'end'}"
+        return ToolResult(
+            ok=True,
+            output=(
+                f"[read_file] '{call.arguments.get('path')}' ({span}) is unchanged "
+                "since your last read earlier in this session."
+            ),
+        )
+
+    def _record_read_cache(self, call: ToolCall, result: ToolResult) -> None:
+        """Cache mtime and assistant turn index for a successful read_file call."""
+        if not result.ok:
+            return
+        info = self._resolve_read_key(call)
+        if info is None:
+            return
+        resolved, key = info
+        try:
+            mtime_ns = resolved.stat().st_mtime_ns
+        except OSError:
+            return
+        current_turn = sum(1 for m in self.messages if m.role == "assistant")
+        self._read_cache[key] = (mtime_ns, current_turn)
+
     def run(
         self,
         user_prompt: str,
@@ -170,6 +240,7 @@ class Agent:
             AgentResult containing final text, finish reason, and history.
         """
         if reset or not self.messages:
+            self._read_cache.clear()
             self.messages = [
                 Message(role="system", content=self.build_system_prompt()),
                 Message(role="user", content=user_prompt),
@@ -198,12 +269,16 @@ class Agent:
 
             # 1. Call provider
             model_name = getattr(self.provider, "model", None) or self.provider.name
+            prompt_messages = build_prompt_messages(
+                self.messages,
+                demote_after_turns=self.config.demote_tool_results_after_turns,
+            )
             estimated_prompt = self.token_estimator.estimate_messages(
-                self.messages, tools=tools, model=model_name
+                prompt_messages, tools=tools, model=model_name
             )
             stream_filter = _ToolCallStreamBuffer(on_delta) if on_delta is not None else None
             chat_response = self.provider.chat(
-                messages=self.messages,
+                messages=prompt_messages,
                 tools=tools,
                 on_delta=stream_filter.on_delta if stream_filter is not None else None,
                 cancel=cancel_event,
@@ -280,7 +355,10 @@ class Agent:
                         self.messages[0] = Message(
                             role="system", content=self.build_system_prompt()
                         )
-                result = self.executor.run(call)
+                result = self._maybe_duplicate_read(call)
+                if result is None:
+                    result = self.executor.run(call)
+                    self._record_read_cache(call, result)
 
                 if on_tool_activity is not None:
                     on_tool_activity(call, result)

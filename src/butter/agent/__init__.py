@@ -4,6 +4,7 @@ from butter.agent.budget import (
     ContextBudgetReport,
     ContextBudgetZone,
     TokenEstimator,
+    build_prompt_messages,
     compute_context_budget,
     format_context_table,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "ContextBudgetZone",
     "SYSTEM_PROMPT_MAX_TOKENS",
     "TokenEstimator",
+    "build_prompt_messages",
     "build_system_prompt",
     "compute_context_budget",
     "estimate_tokens",

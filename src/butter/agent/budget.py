@@ -19,8 +19,79 @@ if TYPE_CHECKING:
 
 DEFAULT_WINDOW_TOKENS = 8192
 RULES_BUDGET_CAP_TOKENS = 1500
+DEFAULT_DEMOTE_AFTER_TURNS = 4
 _MIN_FACTOR = 0.5
 _MAX_FACTOR = 2.5
+
+
+def _format_tool_stub(msg: Message, call_args: dict[str, Any] | None) -> str:
+    """Format a one-line demotion stub for an old tool result."""
+    tool_name = msg.tool_name or "tool"
+    detail_parts: list[str] = []
+    if call_args:
+        path = call_args.get("path") or call_args.get("command")
+        if isinstance(path, str) and path:
+            detail_parts.append(path[:60])
+        start = call_args.get("start_line")
+        end = call_args.get("end_line")
+        if start is not None or end is not None:
+            detail_parts.append(f"lines {start or 1}-{end or 'end'}")
+    detail = " ".join(detail_parts)
+    prefix = f"{tool_name} {detail}".strip()
+    return f"[{prefix}: {len(msg.content):,} chars, omitted from context; call again if needed]"
+
+
+def build_prompt_messages(
+    messages: Sequence[Message],
+    demote_after_turns: int = DEFAULT_DEMOTE_AFTER_TURNS,
+) -> list[Message]:
+    """Return a prompt-ready view of messages with old tool results demoted to stubs.
+
+    Full tool outputs remain untouched in the caller's message list / session log.
+    """
+    if demote_after_turns < 0:
+        return list(messages)
+
+    assistant_indices = [i for i, m in enumerate(messages) if m.role == "assistant"]
+    total_turns = len(assistant_indices)
+    if total_turns <= demote_after_turns:
+        return list(messages)
+
+    # Map tool_call_id -> arguments from assistant messages for informative stubs
+    call_args_by_id: dict[str, dict[str, Any]] = {}
+    turn_of_index: dict[int, int] = {}
+    current_turn = 0
+    for idx, m in enumerate(messages):
+        if m.role == "assistant":
+            current_turn += 1
+            for tc in m.tool_calls:
+                if tc.id:
+                    call_args_by_id[tc.id] = tc.arguments
+        turn_of_index[idx] = current_turn
+
+    demoted: list[Message] = []
+    for idx, m in enumerate(messages):
+        age_turns = total_turns - turn_of_index[idx]
+        if (
+            m.role == "tool"
+            and age_turns > demote_after_turns
+            and len(m.content) > 120
+        ):
+            stub = _format_tool_stub(
+                m, call_args_by_id.get(m.tool_call_id) if m.tool_call_id else None
+            )
+            demoted.append(
+                Message(
+                    role=m.role,
+                    content=stub,
+                    tool_call_id=m.tool_call_id,
+                    tool_name=m.tool_name,
+                    meta={**m.meta, "demoted": True},
+                )
+            )
+        else:
+            demoted.append(m)
+    return demoted
 
 
 class TokenEstimator:
@@ -152,7 +223,11 @@ def compute_context_budget(
         rules_text, _ = agent.rules_loader.render(touched_paths=agent._touched_paths)
     tools_text = serialize_tools_for_budget(visible_tools)
 
-    history_msgs = [m for m in agent.messages if m.role != "system"]
+    prompt_msgs = build_prompt_messages(
+        agent.messages,
+        demote_after_turns=agent.config.demote_tool_results_after_turns,
+    )
+    history_msgs = [m for m in prompt_msgs if m.role != "system"]
     history_parts: list[str] = []
     for msg in history_msgs:
         history_parts.append(msg.content)

@@ -1249,6 +1249,30 @@
 - Proceed to Session 3.6: Tool-result demotion + duplicate-read detection.
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, and `AGENTS.md`/`.clinerules/` untrusted-content flag.
 
+## Session 3.6 — 2026-12-12
+**Goal:** Tool-result demotion + duplicate-read detection — old results become stubs; prompt shrinks measurably (Part 4 Section 3, Session 3.6; Part 3 Section 7.3).
+
+### What happened
+- Implemented `build_prompt_messages()` and `_format_tool_stub()` in `src/butter/agent/budget.py` (exported in `src/butter/agent/__init__.py`):
+  - Tool results older than `demote_tool_results_after_turns` (default `4`, counting `role == "assistant"` loop iterations) and `> 120` chars are replaced in the prompt view for **all tools** (`read_file`, `search_files`, `run_command`, etc.) with one-line stubs (`[read_file <path> lines <start>-<end>: <N> chars, omitted from context; call again if needed]`), while full outputs remain in `Agent.messages` and the session log.
+  - Wired `build_prompt_messages()` into both `Agent.run()` (for provider calls and prompt token estimation) and `compute_context_budget()` (so `/context` reflects the shrunk history).
+- Implemented session-scoped duplicate-read detection in `Agent` (`src/butter/agent/loop.py`):
+  - `_resolve_read_key()`, `_maybe_duplicate_read()`, and `_record_read_cache()` track `(resolved_path, start_line, end_line) -> (mtime_ns, assistant_turn)`.
+  - Re-reading the exact same range while active in context with unchanged `mtime_ns` returns `"[read_file] '<path>' (lines ...) is unchanged since your last read earlier in this session."`.
+  - Sensitive files (`is_sensitive_path()`), modified files (`mtime_ns` changed), and already-demoted reads always re-execute normally.
+- Added unit and integration tests in `tests/test_tool_demotion_and_dup_reads.py` verifying demotion stubs, session-log preservation, measurable `/context` shrinkage, duplicate-read `"unchanged"` detection, mtime invalidation, `.env` prompt preservation, and `cli.main()` `/context`.
+- Verification & Test Coverage:
+  - `pytest`: **412 passed, 2 skipped** (overall **94%**; `permissions/` **100%**, `tools/` **95.9%**, `agent/` **95.8%** — close to the 95% floor; next session touching `agent/` must add tests to keep it above 95%).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 35 source files.
+
+### What works now
+- Old tool results (>4 turns) are demoted to one-line stubs in provider prompts and `/context` without losing full history in session logs, and unchanged duplicate `read_file` calls return a concise `"unchanged since your last read"` stub.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.7: Compaction (model summary + mechanical fallback).
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx`, and adding a `read_file -> edit_file -> read_file` duplicate-read invalidation test.
+
 
 
 
