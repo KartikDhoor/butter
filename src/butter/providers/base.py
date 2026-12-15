@@ -45,6 +45,30 @@ class ProviderError(Exception):
     """Base exception for provider failures."""
 
 
+class ProviderUnavailable(ProviderError):
+    """Raised when the provider endpoint is unreachable or down."""
+
+
+class ModelNotFound(ProviderError):
+    """Raised when the requested model does not exist on the provider."""
+
+
+class AuthError(ProviderError):
+    """Raised on authentication/authorization failure (HTTP 401/403)."""
+
+
+class RateLimited(ProviderError):
+    """Raised when the provider rate-limits requests (HTTP 429)."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class ContextOverflow(ProviderError):
+    """Raised when the prompt exceeds the provider/model context window."""
+
+
 class ResponsesExhaustedError(ProviderError):
     """Raised when a fake/scripted provider runs out of scripted responses."""
 

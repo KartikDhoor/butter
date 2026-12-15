@@ -28,8 +28,8 @@ from butter.permissions import (
     WorkspaceGuard,
     prompt_user_permission,
 )
-from butter.providers import PRESET_ALIASES, PRESETS, lookup_preset
-from butter.providers.base import Provider
+from butter.providers import PRESET_ALIASES, PRESETS, OpenAICompatProvider, lookup_preset
+from butter.providers.base import Provider, ProviderError
 from butter.providers.ollama import (
     OllamaConnectionError,
     OllamaModelNotFoundError,
@@ -60,6 +60,16 @@ def create_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"butter {__version__}",
         help="Show Butter version and exit.",
+    )
+    parser.add_argument(
+        "--provider",
+        default=None,
+        help="Provider backend ('ollama' or 'openai'; default: ollama).",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Custom OpenAI-compatible base URL (e.g. http://localhost:11434/v1).",
     )
     parser.add_argument(
         "--model",
@@ -178,6 +188,8 @@ def build_agent(
     audit_logger: AuditLogger | None = None,
     mode: PermissionMode = "ask",
     rules_loader: RulesLoader | None = None,
+    provider_name: str = "ollama",
+    base_url: str | None = None,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -198,18 +210,28 @@ def build_agent(
         prompt_fn=prompt_fn,
         audit_logger=active_logger,
     )
-    preset = lookup_preset(model, provider.name if provider is not None else "ollama")
-    active_provider = (
-        provider
-        if provider is not None
-        else OllamaProvider(
+    resolved_provider_name = provider.name if provider is not None else provider_name
+    preset = lookup_preset(model, resolved_provider_name)
+    if provider is not None:
+        active_provider: Provider = provider
+    elif provider_name.strip().lower() in ("openai", "custom", "lmstudio", "vllm"):
+        active_provider = OpenAICompatProvider(
+            model=model,
+            base_url=base_url or "http://localhost:11434/v1",
+            name=provider_name,
+            num_ctx=preset.num_ctx,
+            temperature=preset.temperature,
+            max_output=preset.max_output,
+            short_descriptions=preset.short_descriptions,
+        )
+    else:
+        active_provider = OllamaProvider(
             model=model,
             num_ctx=preset.num_ctx,
             temperature=preset.temperature,
             keep_alive=preset.keep_alive,
             short_descriptions=preset.short_descriptions,
         )
-    )
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
     )
@@ -245,7 +267,7 @@ def run_single_task(agent: Agent, task: str) -> int:
         cancel_event.set()
         renderer.on_cancel()
         return 130
-    except (OllamaConnectionError, OllamaModelNotFoundError) as exc:
+    except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
         print(f"\n{exc}", file=sys.stderr)
         return 1
     except Exception as exc:
@@ -618,7 +640,7 @@ def run_interactive_chat(
             renderer.on_cancel()
             store.save(session_id, agent.messages)
             continue
-        except (OllamaConnectionError, OllamaModelNotFoundError) as exc:
+        except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
             print(f"\n{exc}\n", file=sys.stderr)
         except Exception as exc:
             print(f"\nError: {exc}\n", file=sys.stderr)
@@ -633,6 +655,8 @@ def main(argv: list[str] | None = None) -> int:
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
     flags: dict[str, Any] = {}
+    if args.provider is not None:
+        flags["provider"] = args.provider
     if args.model is not None:
         flags["model"] = args.model
     if args.mode is not None:
@@ -644,6 +668,8 @@ def main(argv: list[str] | None = None) -> int:
         workspace_path=ws_path,
         mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
         rules_loader=rules_loader,
+        provider_name=loaded_cfg.config.provider,
+        base_url=args.base_url,
     )
 
     if args.task and args.task.strip().lower() != "chat":

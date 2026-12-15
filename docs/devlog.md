@@ -1336,6 +1336,33 @@
 - Proceed to Session 3.9: OpenAI-compatible adapter (streaming, fragment assembly, typed errors).
 - Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx` (likely resolved by 3.8, pending item 1), calibration multiplier skew on static zones, unrequested `edit_file` on 3B, `read_file -> edit_file -> read_file` cache invalidation test, missing trailing newline in permission-panel diffs, and manual `/undo` verification.
 
+## Session 3.9 [HW] — 2026-12-12
+**Goal:** OpenAI-compatible adapter: streaming, fragment assembly, typed errors — works against a local OpenAI-compatible endpoint (Part 4 Section 3, Session 3.9; Part 2 Section 9; Part 3 Sections 11.3 & 17.1).
+
+### What happened
+- Added Part 3 Section 17.1 typed provider exceptions to `src/butter/providers/base.py` (exported in `src/butter/providers/__init__.py`): `ProviderUnavailable`, `ModelNotFound`, `AuthError`, `RateLimited`, and `ContextOverflow`.
+- Implemented `OpenAICompatProvider` and `_map_openai_error()` in `src/butter/providers/openai_compat.py`:
+  - Uses `openai.OpenAI(base_url=..., api_key=...)` with `stream=True` and `stream_options={"include_usage": True}`.
+  - Accumulates streaming text deltas (`on_delta`) and `Usage`, assembles multi-chunk `delta.tool_calls` fragments by call `index`, parses assembled JSON with `_parse_json_lenient()`, and supports unreliable-model fallback extraction when `tool_calling == "unreliable"` (observed needed on Ollama `/v1` with 3B).
+  - Maps OpenAI SDK / HTTP status errors to `AuthError`, `RateLimited`, `ModelNotFound`, `ContextOverflow`, and `ProviderUnavailable`.
+- Wired `--provider` and `--base-url` CLI flags into `src/butter/cli.py` (`create_parser()`, `build_agent()`, `main()`), and caught `ProviderError` in `run_single_task()` / `run_interactive_chat()`.
+- Added unit and `cli.main()` tests in `tests/test_openai_compat.py` (streaming + `Usage`, multi-chunk parallel tool-call fragment assembly, cancellation, all typed error mappings, `list_models()`, `cli.main()` `--provider openai --base-url`, and API-key/URL-credential redaction in `/config` and `AuthError`).
+- Added `_mask_url_credentials()` in `src/butter/providers/openai_compat.py` so any userinfo in `base_url` is masked (`***@host`) before appearing in typed `ProviderError` messages; verified `api_key` is never logged, printed by `/config`, or stored in session files.
+- **Live `[HW]` check (`OpenAICompatProvider` -> `http://localhost:11434/v1`, `qwen2.5-coder:3b`):**
+  - Pre-fallback run: `PROVIDER= OpenAICompatProvider FINISH= done CALLS= 0 TEXT= '```json\n{\n  "name": "read_file",\n  "arguments": {\n    "path": "ok.txt"\n  }\n}\n```'` (confirmed Part 2 Section 9 / Part 3 Section 11.4 caveat on Ollama `/v1`).
+  - Post-fallback re-run: `PROVIDER= OpenAICompatProvider FINISH= done CALLS= 1 TEXT= 'I see the content of `ok.txt` is:\n\n```\nv1 endpoint ok\n```'` (completed end-to-end against `http://localhost:11434/v1`).
+- Verification & Test Coverage:
+  - `pytest`: **428 passed, 2 skipped** (`permissions/` **324/324 = 100.00%**, `tools/` **1411/1476 = 95.60%** — thin margin above the 95% floor, `agent/` **687/705 = 97.45%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 37 source files.
+
+### What works now
+- `OpenAICompatProvider` streams completions, assembles fragmented tool calls, maps SDK/HTTP failures to typed `ProviderError` subclasses, and works against local OpenAI-compatible `/v1` endpoints via `--provider openai --base-url ...`.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.10: API key lookup (`env`, `keyring`, `config`) + masking.
+- Carried forward: Rich bracket escaping for `[y]`/`[n]`/`[a]`/`[x]`, suppressing/deferring model narration before permission prompt, wiring `[e]` explain, resumed-session history trimming, bare `/rule` usage message, `AGENTS.md`/`.clinerules/` untrusted-content flag, unifying `/rules` + `/context` on `TokenEstimator`, confirming `/context` window `W` vs live `num_ctx` (likely resolved by 3.8), calibration multiplier skew on static zones, unrequested `edit_file` on 3B, `read_file -> edit_file -> read_file` cache invalidation test, missing trailing newline in permission-panel diffs, manual `/undo` verification, cloud-preset-on-local-Ollama warning, and 3B `edit_file`/`search_files` accuracy with stripped property descriptions.
+
 
 
 

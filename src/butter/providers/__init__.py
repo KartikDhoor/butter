@@ -1,10 +1,15 @@
 """Butter model providers package."""
 
 from butter.providers.base import (
+    AuthError,
     Capabilities,
     ChatResponse,
+    ContextOverflow,
+    ModelNotFound,
     Provider,
     ProviderError,
+    ProviderUnavailable,
+    RateLimited,
     ResponsesExhaustedError,
     ToolSpec,
     Usage,
@@ -15,20 +20,27 @@ from butter.providers.ollama import (
     OllamaModelNotFoundError,
     OllamaProvider,
 )
+from butter.providers.openai_compat import OpenAICompatProvider
 from butter.providers.presets import PRESET_ALIASES, PRESETS, ModelPreset, lookup_preset
 
 __all__ = [
+    "AuthError",
     "Capabilities",
     "ChatResponse",
+    "ContextOverflow",
     "FakeProvider",
+    "ModelNotFound",
     "ModelPreset",
     "OllamaConnectionError",
     "OllamaModelNotFoundError",
     "OllamaProvider",
+    "OpenAICompatProvider",
     "PRESETS",
     "PRESET_ALIASES",
     "Provider",
     "ProviderError",
+    "ProviderUnavailable",
+    "RateLimited",
     "RecordedCall",
     "ResponsesExhaustedError",
     "ToolSpec",

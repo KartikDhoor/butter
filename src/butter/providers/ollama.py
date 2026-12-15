@@ -241,7 +241,8 @@ class OllamaProvider:
             finish_reason=finish_reason,
         )
 
-    def _extract_fallback_tool_calls(self, text: str) -> tuple[list[ToolCall], str]:
+    @staticmethod
+    def _extract_fallback_tool_calls(text: str) -> tuple[list[ToolCall], str]:
         """Extract tool calls embedded in text (Part 3 Section 9.3).
 
         Supports both markdown code blocks (```json ... ```) and bare JSON
