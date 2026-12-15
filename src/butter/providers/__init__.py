@@ -15,6 +15,7 @@ from butter.providers.base import (
     Usage,
 )
 from butter.providers.fake import FakeProvider, RecordedCall
+from butter.providers.keys import ResolvedKey, resolve_api_key
 from butter.providers.ollama import (
     OllamaConnectionError,
     OllamaModelNotFoundError,
@@ -42,8 +43,10 @@ __all__ = [
     "ProviderUnavailable",
     "RateLimited",
     "RecordedCall",
+    "ResolvedKey",
     "ResponsesExhaustedError",
     "ToolSpec",
     "Usage",
     "lookup_preset",
+    "resolve_api_key",
 ]

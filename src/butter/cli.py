@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import threading
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
@@ -28,7 +30,13 @@ from butter.permissions import (
     WorkspaceGuard,
     prompt_user_permission,
 )
-from butter.providers import PRESET_ALIASES, PRESETS, OpenAICompatProvider, lookup_preset
+from butter.providers import (
+    PRESET_ALIASES,
+    PRESETS,
+    OpenAICompatProvider,
+    lookup_preset,
+    resolve_api_key,
+)
 from butter.providers.base import Provider, ProviderError
 from butter.providers.ollama import (
     OllamaConnectionError,
@@ -37,6 +45,7 @@ from butter.providers.ollama import (
 )
 from butter.rules import RulesLoader, format_rules_report
 from butter.session import AuditLogger, SessionCorruptionError, SessionStore
+from butter.session.audit import mask_secrets, mask_value
 from butter.tools import (
     BackupStore,
     EditFileTool,
@@ -70,6 +79,11 @@ def create_parser() -> argparse.ArgumentParser:
         "--base-url",
         default=None,
         help="Custom OpenAI-compatible base URL (e.g. http://localhost:11434/v1).",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Show raw tool-call JSON and error tracebacks (secrets are masked).",
     )
     parser.add_argument(
         "--model",
@@ -126,8 +140,15 @@ def format_tool_activity(call: ToolCall, result: ToolResult) -> str:
 class TerminalStreamRenderer:
     """Coordinates token-by-token streaming and clean tool activity interleaving."""
 
-    def __init__(self, stdout: Any = None) -> None:
+    def __init__(
+        self,
+        stdout: Any = None,
+        verbose: bool = False,
+        extra_secrets: tuple[str, ...] = (),
+    ) -> None:
         self.stdout = stdout if stdout is not None else sys.stdout
+        self.verbose = verbose
+        self.extra_secrets = extra_secrets
         self.streamed_any_text = False
         self.cursor_at_start_of_line = True
 
@@ -141,12 +162,22 @@ class TerminalStreamRenderer:
 
     def on_tool_activity(self, call: ToolCall, result: ToolResult) -> None:
         """Display tool activity cleanly without colliding with streamed tokens."""
+        if self.verbose:
+            raw = mask_value(
+                {"id": call.id, "name": call.name, "arguments": call.arguments},
+                self.extra_secrets,
+            )
+            self.stdout.write(
+                f"[verbose] raw tool call: {json.dumps(raw, ensure_ascii=False)}\n"
+            )
+            self.stdout.flush()
+
         if not self.cursor_at_start_of_line:
             self.stdout.write("\n")
             self.stdout.flush()
             self.cursor_at_start_of_line = True
 
-        formatted = format_tool_activity(call, result)
+        formatted = mask_secrets(format_tool_activity(call, result), self.extra_secrets)
         self.stdout.write(f"{formatted}\n")
         self.stdout.flush()
         self.cursor_at_start_of_line = True
@@ -215,10 +246,16 @@ def build_agent(
     if provider is not None:
         active_provider: Provider = provider
     elif provider_name.strip().lower() in ("openai", "custom", "lmstudio", "vllm"):
+        resolved_key = resolve_api_key(provider_name)
+        if resolved_key.api_key:
+            active_logger.register_secret(resolved_key.api_key)
+        if resolved_key.warning:
+            print(f"[provider] WARNING: {resolved_key.warning}", file=sys.stderr)
         active_provider = OpenAICompatProvider(
             model=model,
             base_url=base_url or "http://localhost:11434/v1",
             name=provider_name,
+            api_key=resolved_key.api_key or "ollama",
             num_ctx=preset.num_ctx,
             temperature=preset.temperature,
             max_output=preset.max_output,
@@ -248,9 +285,18 @@ def build_agent(
     )
 
 
-def run_single_task(agent: Agent, task: str) -> int:
+def _provider_secrets(agent: Agent) -> tuple[str, ...]:
+    """Return secret values held by the provider that must be masked in CLI output."""
+    key = getattr(agent.provider, "api_key", None)
+    if isinstance(key, str) and key and key != "ollama":
+        return (key,)
+    return ()
+
+
+def run_single_task(agent: Agent, task: str, verbose: bool = False) -> int:
     """Run a single task non-interactively with streaming output."""
-    renderer = TerminalStreamRenderer()
+    secrets = _provider_secrets(agent)
+    renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=secrets)
     cancel_event = threading.Event()
     try:
         result = agent.run(
@@ -268,10 +314,14 @@ def run_single_task(agent: Agent, task: str) -> int:
         renderer.on_cancel()
         return 130
     except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
-        print(f"\n{exc}", file=sys.stderr)
+        print(f"\n{mask_secrets(str(exc), secrets)}", file=sys.stderr)
+        if verbose:
+            print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"\nError: {exc}", file=sys.stderr)
+        print(f"\nError: {mask_secrets(str(exc), secrets)}", file=sys.stderr)
+        if verbose:
+            print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
         return 1
 
 
@@ -489,8 +539,10 @@ def run_interactive_chat(
     input_fn: Callable[[str], str] | None = None,
     loaded_config: LoadedConfig | None = None,
     rules_loader: RulesLoader | None = None,
+    verbose: bool = False,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
+    secrets = _provider_secrets(agent)
     store = session_store or SessionStore(workspace=agent.workspace_root)
     active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
     read_input = input_fn if input_fn is not None else input
@@ -615,7 +667,7 @@ def run_interactive_chat(
             continue
 
         try:
-            renderer = TerminalStreamRenderer()
+            renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=secrets)
             cancel_event = threading.Event()
             # Ensure system prompt is present when resuming
             if agent.messages and agent.messages[0].role != "system":
@@ -641,9 +693,13 @@ def run_interactive_chat(
             store.save(session_id, agent.messages)
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
-            print(f"\n{exc}\n", file=sys.stderr)
+            print(f"\n{mask_secrets(str(exc), secrets)}\n", file=sys.stderr)
+            if verbose:
+                print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
         except Exception as exc:
-            print(f"\nError: {exc}\n", file=sys.stderr)
+            print(f"\nError: {mask_secrets(str(exc), secrets)}\n", file=sys.stderr)
+            if verbose:
+                print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
 
     return 0
 
@@ -673,13 +729,14 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.task and args.task.strip().lower() != "chat":
-        return run_single_task(agent, args.task)
+        return run_single_task(agent, args.task, verbose=args.verbose)
 
     return run_interactive_chat(
         agent,
         new_session=args.new,
         loaded_config=loaded_cfg,
         rules_loader=rules_loader,
+        verbose=args.verbose,
     )
 
 

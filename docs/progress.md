@@ -61,7 +61,8 @@
 - [x] **Session 3.7 (2026-12-12):** Context compaction (70% history trigger, model summary + mechanical fallback, `/compact`)
 - [x] **Session 3.8 [HW] (2026-12-12):** Model presets (`7B`, `3B`, `1.5B`, `llama3.2`, `default-cloud`, `default-local`), compact tool descriptions, and `/preset` command
 - [x] **Session 3.9 [HW] (2026-12-12):** OpenAI-compatible adapter (`OpenAICompatProvider`: streaming, fragment assembly, typed errors, `--provider` / `--base-url`)
-- [ ] Sessions 3.10 to 3.14
+- [x] **Session 3.10 (2026-12-16):** API key lookup (`env`, `keyring`, config.toml) + masking in logs, `/config`, and `--verbose`
+- [ ] Sessions 3.11 to 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

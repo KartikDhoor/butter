@@ -1372,3 +1372,46 @@
 
 
 
+## Session 3.10 — 2026-12-16
+**Goal:** API key lookup (env, keyring, config) + masking — Key never appears in logs or `--verbose` (Part 4 Section 3, Session 3.10; Part 2 Sections 5, 9.3, 15; Part 3 Sections 15.4, 16, 17.2, 19).
+
+### What happened
+- Implemented `src/butter/providers/keys.py` (exported from `src/butter/providers/__init__.py`): `ResolvedKey` and `resolve_api_key()` resolve a provider key in Part 2 Section 9.3 order:
+  1. Environment variable (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, or a config `api_key_env` override).
+  2. Optional OS keyring (`keyring.get_password("butter", <provider>)`); missing package or keyring errors fall through.
+  3. `~/.butter/config.toml` `[providers.<provider>] api_key` (returns a least-secure warning and, on POSIX, warns when file permissions are wider than `0600`).
+  - `api_key` stays out of `ButterConfig` and `/config`; `/provider` prompting/storage remains Session 3.12.
+- Wired key resolution into `build_agent()` (`src/butter/cli.py`) for the OpenAI-compatible branch (`openai`/`custom`/`lmstudio`/`vllm`): the resolved key is passed to `OpenAICompatProvider(api_key=...)` (falling back to `"ollama"` for local keyless endpoints), registered with `AuditLogger.register_secret()` so every log write masks it, and config-source warnings print to stderr.
+- Added `--verbose` (Part 2 Section 5 flags) to `create_parser()` and threaded it through `run_single_task()`, `run_interactive_chat()`, and `TerminalStreamRenderer`:
+  - `--verbose` prints raw tool-call JSON (`[verbose] raw tool call: ...`) and error tracebacks.
+  - All verbose output, tool lines, provider error messages, and tracebacks are masked with `mask_secrets(..., provider_secrets)`.
+- Hardened `format_config_table()` (`src/butter/config.py`) to pass resolved values through `mask_value()` before display, so key-like values cannot appear in `/config`.
+- Added `tests/test_api_keys.py`: lookup-order/warning unit tests, keyring-error fallback, `format_config_table()` masking, three `cli.main()` integration tests (env, keyring, and config-file keys) that run a tool call under `--verbose` and assert the planted key is absent from stdout/stderr, `/config`, and every `.butter/log` file, and one `cli.main()` test where the provider raises a 401 error that echoes the planted key and an `Authorization: Bearer <token>` string (both absent from stdout, stderr, and every log file).
+- Fixed `src/butter/permissions/prompt_ui.py` to load optional Rich modules through `importlib.import_module` instead of two `# type: ignore[import-not-found]` comments, so `mypy src/butter` passes in both the project `.venv` (with Rich installed) and system Python (without Rich).
+- **Live manual check (local Ollama `/v1`, `qwen2.5-coder:3b`, planted `OPENAI_API_KEY="live-planted-secret-98765"`):**
+  - Command: `butter --provider openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:3b --workspace .tmp_s310_check --new --verbose chat`, prompt `Read ok.txt and say what it says.`
+  - Observed verbatim:
+    - `[verbose] raw tool call: {"id": "text_call_0", "name": "read_file", "arguments": {"path": "ok.txt"}}`
+    - `[tool] read_file(path='ok.txt')` / `-> ok (1 lines, 20 chars)`
+    - `The file `ok.txt` contains the following content: ... v1 endpoint ok`
+  - `grep -r "live-planted-secret-98765" .tmp_s310_check/.butter` -> `NO_KEY_IN_LOGS`; grep of combined output -> `0` matches.
+  - Note: the local `/v1` endpoint accepts any key; this check proves lookup, verbose display, and masking, not cloud authentication (Session 3.11).
+- **Notes / gaps:**
+  - Masking matches exact registered secret strings (`AuditLogger.register_secret()` / `mask_secrets(..., extra_secrets)`) plus the existing regex patterns (`sk-`, `AIza`, `ghp_`, `AKIA`, `Bearer`, key/secret/token assignments); arbitrary unregistered keys that match no pattern are not masked.
+  - The live check does not prove masking by itself: the planted key never entered the tool call, output, or logs in that run. Masking is proven by the automated `cli.main()` tests that inject the key into tool arguments and provider error text.
+  - The `config.toml` file-permission warning (wider than `0600`) is POSIX-only; on Windows that check is skipped.
+  - Gemini, Groq, and OpenRouter key lookup paths are unit-tested for env var resolution only; their provider construction and end-to-end key paths are untested until Session 3.11.
+  - `build_agent()` still selects `OpenAICompatProvider` only for `openai`/`custom`/`lmstudio`/`vllm`; `--provider gemini|groq|openrouter` provider selection and base URLs belong to Session 3.11/3.12. `resolve_api_key` already maps their env vars.
+  - `/provider` key prompt + "offer to store it" is not implemented (Session 3.12 scope).
+- Verification & Test Coverage:
+  - `pytest`: **436 passed, 2 skipped** (`permissions/` **327/327 = 100.00%**, `tools/` **1411/1476 = 95.60%**, `agent/` **687/705 = 97.45%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 38 source files in both the project `.venv` and system Python.
+
+### What works now
+- Cloud provider keys resolve from environment, OS keyring, or `~/.butter/config.toml` in that order; the resolved key is used by the OpenAI-compatible provider, registered as a secret with the audit logger, and masked in logs, `/config`, error messages, and `--verbose` tool-call output.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.11: Gemini free-tier integration: same task, same rules.
+- Not done in 3.10 (roadmap does not put them here): Rich bracket escaping in the permission panel; suppressing model narration before the permission prompt; `[e]` explain; resumed-session old-history/tool-calling issue and rebuilding `messages[0]`; bare `/rule` usage message; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; confirming `/context` window vs `num_ctx`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; cloud-preset-on-local-Ollama warning; compact tool description accuracy on 3B; `/provider` key prompting/storage; chat history saving messages verbatim (session files are not audit logs).
+- Retry/backoff on `RateLimited` and `ContextOverflow` stays in Session 3.12.

@@ -7,9 +7,10 @@ choices ([y] allow once, [n] deny, [a] always allow if permitted, [x] deny & sto
 
 from __future__ import annotations
 
+import importlib
 import sys
 from collections.abc import Callable
-from typing import TextIO
+from typing import Any, TextIO
 
 from butter.core import Risk
 from butter.permissions.engine import NeedsAsk, PromptChoice
@@ -58,8 +59,10 @@ def render_permission_panel(
     choices_text = format_choices_line(ask.options)
 
     try:
-        from rich.console import Console  # type: ignore[import-not-found]
-        from rich.panel import Panel  # type: ignore[import-not-found]
+        rich_console: Any = importlib.import_module("rich.console")
+        rich_panel: Any = importlib.import_module("rich.panel")
+        Console = rich_console.Console
+        Panel = rich_panel.Panel
 
         color = RISK_COLORS.get(ask.risk, "yellow")
         body = (

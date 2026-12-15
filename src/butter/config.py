@@ -18,6 +18,8 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
+from butter.session.audit import mask_value
+
 
 @dataclass
 class ButterConfig:
@@ -141,7 +143,7 @@ def load_config(
 
 def format_config_table(loaded: LoadedConfig) -> str:
     """Format resolved config values and their sources for /config."""
-    data = asdict(loaded.config)
+    data = mask_value(asdict(loaded.config))
     key_w = max(len(k) for k in data)
     val_w = max(len(str(v)) for v in data.values())
     lines = [
