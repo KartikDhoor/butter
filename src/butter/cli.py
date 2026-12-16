@@ -31,10 +31,17 @@ from butter.permissions import (
     prompt_user_permission,
 )
 from butter.providers import (
+    DEFAULT_LOCAL_OPENAI_BASE_URL,
     PRESET_ALIASES,
     PRESETS,
+    AuthError,
     OpenAICompatProvider,
+    default_base_url,
+    default_model,
+    is_openai_compat_provider,
+    key_env_var,
     lookup_preset,
+    requires_api_key,
     resolve_api_key,
 )
 from butter.providers.base import Provider, ProviderError
@@ -73,7 +80,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=None,
-        help="Provider backend ('ollama' or 'openai'; default: ollama).",
+        help="Provider backend ('ollama', 'gemini', or 'openai'; default: ollama).",
     )
     parser.add_argument(
         "--base-url",
@@ -245,15 +252,27 @@ def build_agent(
     preset = lookup_preset(model, resolved_provider_name)
     if provider is not None:
         active_provider: Provider = provider
-    elif provider_name.strip().lower() in ("openai", "custom", "lmstudio", "vllm"):
+    elif is_openai_compat_provider(provider_name):
+        pname = provider_name.strip().lower()
         resolved_key = resolve_api_key(provider_name)
         if resolved_key.api_key:
             active_logger.register_secret(resolved_key.api_key)
         if resolved_key.warning:
             print(f"[provider] WARNING: {resolved_key.warning}", file=sys.stderr)
+        if requires_api_key(pname) and not resolved_key.api_key:
+            env_var = key_env_var(pname)
+            raise AuthError(
+                f"No API key found for provider '{pname}'. Set {env_var}, "
+                "store it in the OS keyring under service 'butter', or add "
+                f"api_key under [providers.{pname}] in ~/.butter/config.toml."
+            )
         active_provider = OpenAICompatProvider(
             model=model,
-            base_url=base_url or "http://localhost:11434/v1",
+            base_url=(
+                base_url
+                or default_base_url(pname)
+                or DEFAULT_LOCAL_OPENAI_BASE_URL
+            ),
             name=provider_name,
             api_key=resolved_key.api_key or "ollama",
             num_ctx=preset.num_ctx,
@@ -718,15 +737,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode is not None:
         flags["mode"] = args.mode
     loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
+    provider_name = loaded_cfg.config.provider
+    if loaded_cfg.sources.get("model") == "default":
+        provider_default_model = default_model(provider_name)
+        if provider_default_model:
+            loaded_cfg.config.model = provider_default_model
+            loaded_cfg.sources["model"] = (
+                f"provider default ({provider_name.strip().lower()})"
+            )
     rules_loader = RulesLoader(workspace_root=ws_path)
-    agent = build_agent(
-        model=loaded_cfg.config.model,
-        workspace_path=ws_path,
-        mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
-        rules_loader=rules_loader,
-        provider_name=loaded_cfg.config.provider,
-        base_url=args.base_url,
-    )
+    try:
+        agent = build_agent(
+            model=loaded_cfg.config.model,
+            workspace_path=ws_path,
+            mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
+            rules_loader=rules_loader,
+            provider_name=provider_name,
+            base_url=args.base_url,
+        )
+    except ProviderError as exc:
+        print(f"Error: {mask_secrets(str(exc))}", file=sys.stderr)
+        return 1
 
     if args.task and args.task.strip().lower() != "chat":
         return run_single_task(agent, args.task, verbose=args.verbose)

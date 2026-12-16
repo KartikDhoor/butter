@@ -24,6 +24,12 @@ PROVIDER_KEY_ENV: dict[str, str] = {
 }
 
 
+def key_env_var(provider: str) -> str:
+    """Return the environment variable name checked for `provider` by default."""
+    name = provider.strip().lower()
+    return PROVIDER_KEY_ENV.get(name, f"{name.upper().replace('-', '_')}_API_KEY")
+
+
 @dataclass(frozen=True)
 class ResolvedKey:
     """Result of an API key lookup, including which source won."""
@@ -80,7 +86,7 @@ def resolve_api_key(
     env_var = (
         str(configured_env)
         if isinstance(configured_env, str) and configured_env.strip()
-        else PROVIDER_KEY_ENV.get(name, f"{name.upper()}_API_KEY")
+        else key_env_var(name)
     )
     env_map = env if env is not None else os.environ
     env_value = env_map.get(env_var)

@@ -29,22 +29,28 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    extra_content: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert ToolCall to a serializable dictionary."""
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "arguments": self.arguments,
         }
+        if self.extra_content is not None:
+            data["extra_content"] = self.extra_content
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ToolCall:
         """Construct ToolCall from a dictionary."""
+        raw_extra = data.get("extra_content")
         return cls(
             id=data["id"],
             name=data["name"],
             arguments=dict(data.get("arguments", {})),
+            extra_content=dict(raw_extra) if isinstance(raw_extra, dict) else None,
         )
 
 

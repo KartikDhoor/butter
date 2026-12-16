@@ -64,6 +64,9 @@ warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "live: opt-in tests that call real model providers (Ollama or Gemini) and need real credentials",
+]
 norecursedirs = ["fixtures", "sample_repo"]
 pythonpath = ["src"]
 addopts = "--cov=butter --cov-report=term-missing"

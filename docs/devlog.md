@@ -1415,3 +1415,76 @@
 - Proceed to Session 3.11: Gemini free-tier integration: same task, same rules.
 - Not done in 3.10 (roadmap does not put them here): Rich bracket escaping in the permission panel; suppressing model narration before the permission prompt; `[e]` explain; resumed-session old-history/tool-calling issue and rebuilding `messages[0]`; bare `/rule` usage message; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; confirming `/context` window vs `num_ctx`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; cloud-preset-on-local-Ollama warning; compact tool description accuracy on 3B; `/provider` key prompting/storage; chat history saving messages verbatim (session files are not audit logs).
 - Retry/backoff on `RateLimited` and `ContextOverflow` stays in Session 3.12.
+
+
+
+## Session 3.11 [HW] — 2026-12-16
+**Goal:** \[HW\] Gemini free-tier integration: same task, same rules — Provider-parity test passes; results recorded (Part 4 Section 3, Session 3.11; Part 2 Sections 9.1, 9.2, 9.3, 17; Part 3 Sections 11.3, 11.5, 22; Part 5 Sections 8.1 & 11).
+
+### What happened
+- Added `src/butter/providers/cloud.py` (exported from `src/butter/providers/__init__.py`): provider defaults from Part 2 Section 9.1 — `GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"`, `GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"` (Flash-Lite-class free-tier default per Part 5 Section 8.1), plus `is_openai_compat_provider()`, `default_base_url()`, `default_model()`, and `requires_api_key()`.
+- Added `key_env_var()` in `src/butter/providers/keys.py` (used by `resolve_api_key()`), normalizing hyphens to underscores for fallback env var names.
+- Wired `--provider gemini` in `build_agent()` (`src/butter/cli.py`): selects `OpenAICompatProvider` with the Gemini base URL, resolves the key through Session 3.10 order (`GEMINI_API_KEY` -> keyring -> `~/.butter/config.toml`), registers the key with `AuditLogger.register_secret()` for masking in logs, `/config`, errors, and `--verbose`, and raises `AuthError` with a clear message (naming `GEMINI_API_KEY` and the other key sources) when the key is missing.
+- In `main()`, when `--provider gemini` is used and the model was not set by config/flag, the model defaults to `gemini-3.5-flash-lite` and `/config` reports its source as `provider default (gemini)`. `ProviderError` from `build_agent()` is printed cleanly (masked) with exit code 1 instead of a traceback. Explicit `--model` and `--base-url` still override the defaults.
+- Added `tests/test_provider_parity.py` and a `live` pytest marker in `pyproject.toml`:
+  - `cli.main()` tests for Gemini default model/base URL, planted-key masking in `--verbose`, `/config`, and logs, missing-key exit code 1, and `--model`/`--base-url` overrides.
+  - Deterministic parity test: local Ollama agent and Gemini agent built from the same workspace/rules/tools have identical rendered rules and identical visible tool names.
+  - Opt-in `@pytest.mark.live` provider-parity test that runs validation Task 3 on `qwen2.5-coder:7b` (Ollama) and `gemini-3.5-flash-lite`, asserts same rules/tools, and prints a results table for `docs/benchmarks.md`.
+- **Live `[HW]` check: PASS, recorded 2026-12-16 (on the target machine; table in `docs/benchmarks.md`).** Results and earlier failures, in order:
+  1. First live run failed with a **400 error** on the request that replays the tool result. The cause was **hypothesised** as the dropped `extra_content` / `thought_signature` on replay (see Fix 2 above). This is **unconfirmed**: the old error mapping hid the provider error body, so the actual 400 message body was never seen.
+  2. The next run hit a **transient 503 error** on the first request. This is a server-side error; no retry exists yet.
+  3. A **manual check passed**: the agent called `list_files`, then `read_file`, then gave an answer.
+  4. The **live parity run passed**: `local-7b` (`qwen2.5-coder:7b`) 3 explain_config PASS, score 1.0, 2 turns, 1 call, 98.76s; `gemini` (`gemini-3.5-flash-lite`) 3 explain_config PASS, score 1.0, 3 turns, 2 calls, 16.98s.
+  - The 400 root cause stays **unconfirmed**. The live run passed after the error-mapping fix and the `extra_content` fix, but no 400 error body was captured to prove the cause. A future 400 will now show the masked provider message body.
+- **Follow-up fix after a failed live run (Gemini 400 on the tool-result replay request):**
+  - **Reported failure:** the live parity run failed on the Gemini side with `ProviderError: Bad request ... Error code: 400` on the second request, which replays the assistant tool call and the tool result. The old error mapping showed only the SDK summary, not the provider's JSON `error.message`.
+  - **Hypothesis:** Gemini 3.x returns `extra_content.google.thought_signature` on each streamed tool call; `OpenAICompatProvider` dropped it when replaying the assistant `tool_calls`, and Google rejects that replay with a 400 missing `thought_signature`.
+  - **Confirmation status:** this environment has no Gemini key, so the live error body could not be captured here. The error-mapping fix below now shows `error.message` on the next live run; run the live test again to confirm the exact body before treating the hypothesis as proven.
+  - **Fix 1 (`_map_openai_error`, `src/butter/providers/openai_compat.py`):** extract the provider's JSON `error.message` from the SDK exception body (also handle `error` string, `message`, or raw string body; fall back to `str(exc)`) and pass it through `mask_secrets(..., extra_secrets=(api_key,))` before showing it. All typed error branches use this masked detail. URL userinfo is still masked as before.
+  - **Fix 2 (`extra_content` preservation):** added `ToolCall.extra_content: dict[str, Any] | None = None` in `src/butter/core.py` (serialized only when not `None`, and restored by `from_dict` for session save/load). `OpenAICompatProvider.chat()` captures `extra_content` from streamed tool-call deltas (direct attribute or `model_extra` fallback), stores a copy on the assembled `ToolCall`, and `_format_messages()` re-serializes it unchanged under the tool-call object. When no `extra_content` exists, the field is omitted and no signature is invented. Demotion (`build_prompt_messages`) leaves assistant messages untouched; compaction keeps retained assistant messages and their tool calls unchanged.
+  - **Tests added (`tests/test_provider_parity.py`):** 400 error shows the provider body but masks a planted key; a streamed tool call with `extra_content` is stored and replayed unchanged in the next request payload; a streamed tool call without `extra_content` omits the field; demotion keeps `extra_content`; compaction keeps it on retained turns; session save/load round-trips it.
+- **Notes / gaps:**
+  - `groq`/`openrouter` provider selection and base URLs remain unimplemented (not in the 3.11 roadmap row; carried forward).
+  - `openai` keeps its previous behavior of falling back to the `ollama` placeholder key when no key is present; only `gemini` currently enforces a required key.
+  - No retry/backoff on `RateLimited` yet (Session 3.12).
+- Verification & Test Coverage (after the follow-up fix):
+  - `pytest`: **447 passed, 3 skipped** (1 skipped is the new live marker test; 2 pre-existing skips) (`permissions/` **327/327 = 100.00%**, `tools/` **1411/1476 = 95.60%**, `agent/` **687/705 = 97.45%**).
+  - `ruff check .`: All checks passed.
+  - `mypy src/butter`: Success: no issues found in 39 source files.
+
+### What works now
+- `butter --provider gemini` routes to the Gemini OpenAI-compatible endpoint with a Flash-Lite default model, resolves and masks `GEMINI_API_KEY` (env, keyring, or config.toml), fails cleanly when the key is missing, and shares the same rules and tool set as local runs; a deterministic parity test and an opt-in live parity test exist. Provider errors show the masked provider message body, and streamed tool-call `extra_content` (including `thought_signature`) is preserved on replay.
+
+## How to see it working (cmd.exe)
+1. Open `cmd.exe`.
+2. Activate the venv: `call D:\butter\.venv\Scripts\activate.bat`
+3. Set your key in this shell only (never paste it into chat or a doc): `set GEMINI_API_KEY=<your-gemini-key>`
+4. Enter the sandbox: `cd /d D:\butter-sandbox`
+5. Create sandbox files:
+   - `if not exist .butter\rules mkdir .butter\rules`
+   - `echo - Answer in one short sentence.> .butter\rules\demo.md`
+   - `echo hello from butter> demo.txt`
+6. Start Butter on Gemini: `butter --new --workspace D:\butter-sandbox --provider gemini`
+   - Expected: `Butter v0.1.0 | model: gemini-3.5-flash-lite | rules: <n> | workspace: D:/butter-sandbox` then `butter>`.
+7. Type `Read demo.txt and say what it contains.`
+   - Expected: a `read_file` tool line, then a streamed answer mentioning `hello from butter`. Press `n` on any edit you did not request.
+   - Do not chat after switching to a cloud preset; start fresh with `--new` instead.
+8. Type `/config`
+   - Expected: `provider` = `gemini` (source `flag`), `model` = `gemini-3.5-flash-lite` (source `provider default (gemini)`); no key value appears.
+9. Type `exit` (not `/exit`).
+10. Optional live parity check (needs Ollama with `qwen2.5-coder:7b` running and `GEMINI_API_KEY` set): `python -m pytest -m live tests\test_provider_parity.py -s`
+    - Expected: `1 passed` and a printed table with `local-7b` and `gemini` rows for Task 3.
+11. Cleanup sandbox files:
+    - `del /q D:\butter-sandbox\demo.txt`
+    - `rmdir /s /q D:\butter-sandbox\.butter\rules`
+    - Optional (removes Butter session/log/backup data for the sandbox): `rmdir /s /q D:\butter-sandbox\.butter`
+12. Type `exit`.
+
+### Follow-ups for Next Session
+- Proceed to Session 3.12: Mid-session switching (`/provider`, `/model`) + 429 backoff.
+- Live result recorded: the live Gemini parity check passed and the table is in `docs/benchmarks.md`; the 3.11 "Done when" condition is met. The 400 root cause is still unconfirmed.
+- `/config` shows `num_ctx` 8192 (source `default`) for a Gemini session while the cloud preset is 32000: check whether the preset reaches the provider and `/context`.
+- Retry transient **503** errors along with **429** in Session 3.12.
+- **Blocking follow-up before 3.12 (small fix commit):** Rich bracket escaping in the permission panel breaks 5 tests under `.venv` (with `rich` installed). Escaping `[y]`/`[n]`/`[x]` in the panel fixes it. Under `.venv`: 5 failed, 442 passed, 3 skipped; `permissions/` coverage is 324/327 (99.08%). The earlier 3.5 to 3.11 verification counts match system `python` (no `rich`); only the 3.10 entry notes that mypy was also run in `.venv`.
+- The live parity test runs the slow local 7B model before Gemini: consider a way to run Gemini alone.
+- Carried forward (not in 3.11): Rich bracket escaping in the permission panel; suppressing model narration before the permission prompt; `[e]` explain; resumed-session old-history/tool-calling issue and rebuilding `messages[0]`; bare `/rule` usage message; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; confirming `/context` window vs `num_ctx`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; cloud-preset-on-local-Ollama warning; compact tool description accuracy on 3B; `/provider` key prompting/storage; chat history saving messages verbatim (session files are not audit logs); `groq`/`openrouter` provider selection/base URLs; OpenAI key-required check; retry/backoff on `RateLimited` and `ContextOverflow` (3.12).

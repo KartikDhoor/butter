@@ -7,6 +7,7 @@ endpoints (Ollama /v1, LM Studio, vLLM).
 
 from __future__ import annotations
 
+import copy
 import json
 import threading
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from butter.providers.base import (
 )
 from butter.providers.ollama import OllamaProvider, _parse_json_lenient
 from butter.providers.presets import lookup_preset
+from butter.session.audit import mask_secrets
 
 
 def _mask_url_credentials(url: str) -> str:
@@ -56,37 +58,60 @@ def _mask_url_credentials(url: str) -> str:
     return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 
-def _map_openai_error(exc: Exception, base_url: str, model: str) -> ProviderError:
+def _extract_error_message(exc: Exception) -> str:
+    """Extract the provider's error message body (JSON error.message) when present."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            message = err.get("message")
+            if isinstance(message, str) and message:
+                return message
+        elif isinstance(err, str) and err:
+            return err
+        message = body.get("message")
+        if isinstance(message, str) and message:
+            return message
+    elif isinstance(body, str) and body.strip():
+        return body
+    return str(exc)
+
+
+def _map_openai_error(
+    exc: Exception, base_url: str, model: str, api_key: str = ""
+) -> ProviderError:
     """Convert an OpenAI SDK exception into a Butter typed ProviderError."""
     safe_url = _mask_url_credentials(base_url)
+    extra_secrets = (api_key,) if api_key else ()
+    detail = mask_secrets(_extract_error_message(exc), extra_secrets=extra_secrets)
     if isinstance(exc, (AuthenticationError, PermissionDeniedError)):
-        return AuthError(f"Authentication failed for {safe_url}: {exc}")
+        return AuthError(f"Authentication failed for {safe_url}: {detail}")
     if isinstance(exc, RateLimitError):
-        return RateLimited(f"Rate limited by {safe_url}: {exc}")
+        return RateLimited(f"Rate limited by {safe_url}: {detail}")
     if isinstance(exc, NotFoundError):
-        return ModelNotFound(f"Model or endpoint not found at {safe_url} (model={model}): {exc}")
+        return ModelNotFound(f"Model or endpoint not found at {safe_url} (model={model}): {detail}")
     if isinstance(exc, BadRequestError):
-        msg_lower = str(exc).lower()
+        msg_lower = f"{exc} {detail}".lower()
         if any(
             kw in msg_lower
             for kw in ("context length", "maximum context", "too many tokens", "max_tokens")
         ):
-            return ContextOverflow(f"Context window exceeded for {model}: {exc}")
-        return ProviderError(f"Bad request to {safe_url}: {exc}")
+            return ContextOverflow(f"Context window exceeded for {model}: {detail}")
+        return ProviderError(f"Bad request to {safe_url}: {detail}")
     if isinstance(exc, (APIConnectionError, APITimeoutError)):
-        return ProviderUnavailable(f"Cannot reach OpenAI-compatible endpoint {safe_url}: {exc}")
+        return ProviderUnavailable(f"Cannot reach OpenAI-compatible endpoint {safe_url}: {detail}")
     if isinstance(exc, APIStatusError):
         status = getattr(exc, "status_code", None)
         if status in (401, 403):
-            return AuthError(f"Authentication failed ({status}) for {safe_url}: {exc}")
+            return AuthError(f"Authentication failed ({status}) for {safe_url}: {detail}")
         if status == 404:
-            return ModelNotFound(f"Model '{model}' not found ({status}) at {safe_url}: {exc}")
+            return ModelNotFound(f"Model '{model}' not found ({status}) at {safe_url}: {detail}")
         if status == 429:
-            return RateLimited(f"Rate limited ({status}) by {safe_url}: {exc}")
+            return RateLimited(f"Rate limited ({status}) by {safe_url}: {detail}")
         if status is not None and status >= 500:
-            return ProviderUnavailable(f"Provider error ({status}) from {safe_url}: {exc}")
-        return ProviderError(f"API error ({status}) from {safe_url}: {exc}")
-    return ProviderError(f"Unexpected provider error from {safe_url}: {exc}")
+            return ProviderUnavailable(f"Provider error ({status}) from {safe_url}: {detail}")
+        return ProviderError(f"API error ({status}) from {safe_url}: {detail}")
+    return ProviderError(f"Unexpected provider error from {safe_url}: {detail}")
 
 
 class OpenAICompatProvider:
@@ -141,21 +166,26 @@ class OpenAICompatProvider:
                     {
                         "role": "assistant",
                         "content": m.content or "",
-                        "tool_calls": [
-                            {
-                                "id": tc.id,
-                                "type": "function",
-                                "function": {
-                                    "name": tc.name,
-                                    "arguments": json.dumps(tc.arguments),
-                                },
-                            }
-                            for tc in m.tool_calls
-                        ],
+                        "tool_calls": [self._format_tool_call(tc) for tc in m.tool_calls],
                     }
                 )
             else:
                 formatted.append({"role": m.role, "content": m.content})
+        return formatted
+
+    @staticmethod
+    def _format_tool_call(tc: ToolCall) -> dict[str, Any]:
+        """Serialize one tool call, preserving provider extra_content unchanged."""
+        formatted: dict[str, Any] = {
+            "id": tc.id,
+            "type": "function",
+            "function": {
+                "name": tc.name,
+                "arguments": json.dumps(tc.arguments),
+            },
+        }
+        if tc.extra_content is not None:
+            formatted["extra_content"] = copy.deepcopy(tc.extra_content)
         return formatted
 
     def _format_tools(self, tools: list[Any]) -> list[dict[str, Any]]:
@@ -248,11 +278,18 @@ class OpenAICompatProvider:
                     idx = int(getattr(dc, "index", 0) or 0)
                     slot = fragments.setdefault(
                         idx,
-                        {"id": "", "name": "", "args": []},
+                        {"id": "", "name": "", "args": [], "extra_content": None},
                     )
                     dc_id = getattr(dc, "id", None)
                     if isinstance(dc_id, str) and dc_id:
                         slot["id"] = dc_id
+                    extra = getattr(dc, "extra_content", None)
+                    if extra is None:
+                        model_extra = getattr(dc, "model_extra", None)
+                        if isinstance(model_extra, dict):
+                            extra = model_extra.get("extra_content")
+                    if isinstance(extra, dict):
+                        slot["extra_content"] = copy.deepcopy(extra)
                     fn = getattr(dc, "function", None)
                     if fn is not None:
                         fn_name = getattr(fn, "name", None)
@@ -262,7 +299,7 @@ class OpenAICompatProvider:
                         if isinstance(fn_args, str) and fn_args:
                             slot["args"].append(fn_args)
         except Exception as exc:
-            raise _map_openai_error(exc, self.base_url, self.model) from exc
+            raise _map_openai_error(exc, self.base_url, self.model, self.api_key) from exc
 
         assembled_calls: list[ToolCall] = []
         for idx in sorted(fragments):
@@ -281,6 +318,7 @@ class OpenAICompatProvider:
                     id=slot["id"] or f"openai_call_{idx}",
                     name=slot["name"],
                     arguments=parsed_args,
+                    extra_content=slot["extra_content"],
                 )
             )
 
@@ -307,7 +345,7 @@ class OpenAICompatProvider:
             resp = self._client.models.list()
             return [m.id for m in resp.data if getattr(m, "id", None)]
         except Exception as exc:
-            raise _map_openai_error(exc, self.base_url, self.model) from exc
+            raise _map_openai_error(exc, self.base_url, self.model, self.api_key) from exc
 
     def capabilities(self) -> Capabilities:
         """Return provider capabilities based on the resolved preset."""

@@ -62,7 +62,8 @@
 - [x] **Session 3.8 [HW] (2026-12-12):** Model presets (`7B`, `3B`, `1.5B`, `llama3.2`, `default-cloud`, `default-local`), compact tool descriptions, and `/preset` command
 - [x] **Session 3.9 [HW] (2026-12-12):** OpenAI-compatible adapter (`OpenAICompatProvider`: streaming, fragment assembly, typed errors, `--provider` / `--base-url`)
 - [x] **Session 3.10 (2026-12-16):** API key lookup (`env`, `keyring`, config.toml) + masking in logs, `/config`, and `--verbose`
-- [ ] Sessions 3.11 to 3.14
+- [x] **Session 3.11 [HW] (2026-12-16):** Gemini free-tier integration (`--provider gemini`, Gemini base URL, `gemini-3.5-flash-lite` default model, key resolution/masking, missing-key error) + deterministic provider-parity test and live parity run PASS (local-7b 98.76s, gemini 16.98s; `docs/benchmarks.md`)
+- [ ] Sessions 3.12 to 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

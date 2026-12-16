@@ -174,4 +174,23 @@ Ran 3 representative tasks via `python -m butter --model qwen2.5-coder:3b --work
 
 **7B Total:** **1.0/4** (259.32s wall time). Task 9 passed end-to-end, while Tasks 5, 6, and 8 remain open for Phase 3 default small-model rules (e.g. `python -m pytest` on Windows) and Gemini Flash parity.
 
+---
+
+## Provider Parity — Session 3.11 (live run 2026-12-16)
+
+**Status:** live run passed on the target machine (Ollama running with `qwen2.5-coder:7b`, `GEMINI_API_KEY` set).
+
+**Command (cmd.exe, Ollama running with `qwen2.5-coder:7b`, `GEMINI_API_KEY` set):**
+
+```
+python -m pytest -m live tests\test_provider_parity.py -s
+```
+
+Task 3 (`explain_config`: "Read config.py and explain each setting.") on the same fixture workspace, same rules, same tools:
+
+| Date | Provider | Model | Task | Status | Score | Turns | Calls | Wall (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-12-16 | local-7b | qwen2.5-coder:7b | 3 explain_config | PASS | 1.0 | 2 | 1 | 98.76s | Live parity run |
+| 2026-12-16 | gemini | gemini-3.5-flash-lite | 3 explain_config | PASS | 1.0 | 3 | 2 | 16.98s | Live parity run |
+
 
