@@ -1582,3 +1582,76 @@ Tool calls produced by Ollama have no `extra_content` (thought signature). If a 
 - **Not done (not in roadmap 3.12):** `ContextOverflow` force-compaction-then-retry-once (Part 3 Section 17.2); `groq`/`openrouter` provider selection/base URLs; OpenAI key-required check; suppressing model narration before permission prompt; `[e]` explain; resumed-session old-history/tool-calling and rebuilding `messages[0]`; bare `/rule` usage; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; compact tool description accuracy on 3B; chat history saving messages verbatim.
 - **Done in 3.12 (removed from open list):** `/context` window vs `num_ctx`; cloud-preset-on-local-Ollama warning; `/provider` key prompting/storage; retry/backoff on `RateLimited` (429) and transient 503.
 - **Next:** Session 3.13 — `--offline` and `--no-web` enforcement.
+
+## Session 3.13 [HW] — 2026-12-16
+
+**Roadmap:** Part 4, Phase 3, Session 3.13 — Goal: "`--offline` and `--no-web` enforcement"; Done when: "Offline + cloud provider exits with code 2". Phase 3 ends at Session 3.14, so this does not close the Phase 3 gate. Still needed for the Phase 3 gate: Session 3.14 [HW] full 10-task suite minus web tasks on 7B and Gemini, tune presets, record the 7B score, and file the top 3 failures.
+**Related spec:** Part 2 Section 3 (F1 CLI flags `--offline`/`--no-web`, AC-F1-3), Section 6 (T7/T8 AC: offline/no-web removes network tools from the model tool list), Section 9.5 (AC-F6-5: offline refuses a non-local provider); Part 3 Section 4.1 (`cli.py` exit code 2 for configuration or offline-policy refusal), Section 8.2 (`ToolRegistry.for_model(mode, offline)`).
+
+### What changed
+- **CLI flags:** `--offline` and `--no-web` are now parsed (`store_true`, default `None` so config/env values still apply when the flag is absent) and passed through the layered config as flags. `/config` shows `offline` / `no_web` with source `flag`.
+- **Offline refusal:** when `offline` is true and the provider is not local (`ollama` is the only accepted local provider; `custom` is refused even on localhost), `cli.main()` prints `Offline mode: provider '<name>' is non-local and is refused. Use the local 'ollama' provider or remove --offline.` to stderr and returns exit code 2 before building an agent or checking API keys. This also applies when `offline` comes from config or `BUTTER_OFFLINE`.
+- **Offline host check:** `--ollama-url` is now a CLI flag (layered with `BUTTER_OLLAMA_URL` and config `ollama_url`) and is passed to `OllamaProvider`. Under `--offline`, the effective `ollama_url` host must be `localhost`, `127.0.0.1`, or `::1`; any other host is refused with exit code 2 and a message naming the host: `Offline mode: Ollama URL host '<host>' is non-local and is refused. Use localhost, 127.0.0.1, or ::1, or remove --offline.`
+- **Network tools hidden and blocked:** `Agent._visible_tools()` now calls `registry.for_model(mode, offline=self.config.offline or self.config.no_web)` so `Risk.NETWORK` tools are never sent to the model. If a model still emits a network tool call, the agent loop blocks it with `Network tool '<name>' is disabled in this session (--offline|--no-web).` without executing the tool.
+- **Banners:** interactive startup prints `Offline mode: network tools disabled, local provider only.` for `--offline`, or `No-web mode: network tools disabled.` for `--no-web`.
+- **No tools/ code changed.** `tools/` coverage stays at 1411/1476 = 95.60% (floor 95.5%). Uncovered `tools/` lines before this session: `backups.py` 163, 210->213, 235->230; `base.py` 143; `executor.py` 94->90, 96->95, 124; `read_tools.py` 43->45, 47-48, 57-58, 133-134, 153-154, 233-234, 345-346, 377-378; `repair.py` 155->160, 157->160, 231-232, 239->218, 243-244, 253->218, 256->218, 267->218, 268->218; `shell.py` 126-127, 131, 181-190, 193-194, 264, 289, 300; `validator.py` 107, 130.
+- **New settings:** `--ollama-url` is a new CLI flag in this session; `BUTTER_OLLAMA_URL` and config `ollama_url` already existed from Session 3.1. `--offline` and `--no-web` are new boolean flags; no secret-bearing settings were added, and all new flags are tested through `cli.main()`.
+
+### Live [HW] check — qwen2.5-coder:3b with --offline and --no-web
+Workspace had one file `demo.txt` with `alpha=1` / `beta=2`. Verbatim output:
+
+```text
+=== OFFLINE ===
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 1 | workspace: D:/butter/live_ws_313
+Offline mode: network tools disabled, local provider only.
+[session] Started new session 20261216_174509_7fedfa.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> 
+[tool] read_file(path='demo.txt')
+       -> ok (2 lines, 26 chars)
+The contents of demo.txt are: alpha=1, beta=2.
+butter> Goodbye!
+=== NO-WEB ===
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 1 | workspace: D:/butter/live_ws_313
+No-web mode: network tools disabled.
+[session] Started new session 20261216_174528_839ade.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> 
+[tool] read_file(path='demo.txt')
+       -> ok (2 lines, 26 chars)
+The file `demo.txt` contains the following contents:
+
+```
+alpha=1
+beta=2
+```
+butter> Goodbye!
+```
+
+### Live Gemini check — run by the user (key omitted)
+- `--offline --provider gemini` printed the refusal and stopped before any key prompt.
+- `--no-web --provider gemini` printed `No-web mode: network tools disabled.`, then `list_files` and `read_file` worked and the answer was `alpha=1 and beta=2`.
+- Exit code 2 is verified by the `cli.main()` tests; the live `%ERRORLEVEL%` print was not captured.
+
+### Verification in activated `.venv`
+- `pytest` with coverage: **484 passed, 3 skipped, 0 failed** (31.74s).
+- `ruff check .`: All checks passed.
+- `mypy src/butter`: Success: no issues found in 39 source files.
+- Combined statement+branch coverage: `permissions/` **329/329 = 100.00%**, `tools/` **1411/1476 = 95.60%**, `agent/` **741/760 = 97.50%**.
+- New tests: `tests/test_offline_no_web.py` (16 tests) cover `cli.main()` exit code 2 for offline with cloud providers and via env, remote `ollama_url` refused by flag/env/config with the host named, localhost / 127.0.0.1 / ::1 allowed under offline, custom refused even on localhost, offline allowed with Ollama + banner + `/config` source, no-web allowed with cloud provider and Ollama + banners, network tool hidden/blocked for offline and no-web, offline read + unknown tool path, and network tool visible/callable when online.
+
+### How to see it working (cmd.exe)
+1. `call D:\butter\.venv\Scripts\activate.bat`
+2. `cd /d D:\butter-sandbox`
+3. Create a sandbox file: `echo alpha=1 > D:\butter-sandbox\demo.txt` and `echo beta=2 >> D:\butter-sandbox\demo.txt`
+4. Offline cloud refusal: `butter --offline --provider gemini --workspace D:\butter-sandbox chat` Expect exit code 2 and `Offline mode: provider 'gemini' is non-local and is refused. Use the local 'ollama' provider or remove --offline.` (check with `echo %ERRORLEVEL%` in cmd.exe; it should print `2`). No key prompt.
+5. Offline local session: `butter --new --workspace D:\butter-sandbox --offline` Expect `Offline mode: network tools disabled, local provider only.` Type `Read demo.txt and state its contents in one sentence.` Expect `[tool] read_file(path='demo.txt')` and an answer with `alpha=1` and `beta=2`. Type `/config` and expect `offline` `True` with source `flag`. Do not chat after switching to a cloud preset. Type `exit` (not `/exit`).
+6. No-web session: `butter --new --workspace D:\butter-sandbox --no-web` Expect `No-web mode: network tools disabled.` Type `exit`.
+7. Cleanup sandbox files: `del /q D:\butter-sandbox\demo.txt`; optional: `rmdir /s /q D:\butter-sandbox\.butter`.
+8. Press `n` on any edit you did not request.
+
+### Follow-ups
+- **Not done (not in roadmap 3.13):** `custom` is refused under `--offline` even on localhost (follow-up: allow localhost custom URLs if desired); `ContextOverflow` force-compaction-then-retry-once (Part 3 Section 17.2) remains listed; Gemini signed-tool-call mixed-history test remains listed (live run worked once, not proven safe); `groq`/`openrouter` provider selection/base URLs; OpenAI key-required check; and the other prior follow-ups (narration, `[e]`, resumed history, `/rule` usage, AGENTS/.clinerules untrusted flag, rules/context unify, calibration, diff newline, 3B `edit_file`, `/undo`, compact descriptions, verbatim history).
+- **Next:** Session 3.14 — [HW] full 10-task suite minus web tasks; tune presets; Phase 3 gate.

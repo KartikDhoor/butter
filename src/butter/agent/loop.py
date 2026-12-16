@@ -20,7 +20,7 @@ from butter.agent.budget import (
     compact_messages,
 )
 from butter.agent.prompts import build_system_prompt
-from butter.core import Message, ToolCall, ToolResult
+from butter.core import Message, Risk, ToolCall, ToolResult
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
 
@@ -44,6 +44,8 @@ class AgentConfig:
     retry_max_retries: int = 3
     retry_base_delay: float = 20.0
     retry_max_delay: float = 120.0
+    offline: bool = False
+    no_web: bool = False
 
 
 @dataclass
@@ -149,7 +151,10 @@ class Agent:
 
     def _visible_tools(self) -> list[Any]:
         """Return tools permitted for exposure to the model in the active mode."""
-        tools = self.executor.registry.list_tools()
+        policy_mode = getattr(self.executor.policy, "mode", "ask")
+        mode = policy_mode if isinstance(policy_mode, str) else "ask"
+        online_off = self.config.offline or self.config.no_web
+        tools = list(self.executor.registry.for_model(mode=mode, offline=online_off))
         filter_fn = getattr(self.executor.policy, "filter_tools", None)
         if callable(filter_fn):
             return list(filter_fn(tools))
@@ -443,8 +448,24 @@ class Agent:
                         )
                 result = self._maybe_duplicate_read(call)
                 if result is None:
-                    result = self.executor.run(call)
-                    self._record_read_cache(call, result)
+                    tool_obj = self.executor.registry.get(call.name)
+                    network_disabled = self.config.offline or self.config.no_web
+                    if (
+                        network_disabled
+                        and tool_obj is not None
+                        and getattr(tool_obj, "risk", None) == Risk.NETWORK
+                    ):
+                        mode_label = "--offline" if self.config.offline else "--no-web"
+                        result = ToolResult(
+                            ok=False,
+                            output=(
+                                f"Network tool '{call.name}' is disabled in this session "
+                                f"({mode_label})."
+                            ),
+                        )
+                    else:
+                        result = self.executor.run(call)
+                        self._record_read_cache(call, result)
 
                 if on_tool_activity is not None:
                     on_tool_activity(call, result)

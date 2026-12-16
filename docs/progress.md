@@ -64,7 +64,8 @@
 - [x] **Session 3.10 (2026-12-16):** API key lookup (`env`, `keyring`, config.toml) + masking in logs, `/config`, and `--verbose`
 - [x] **Session 3.11 [HW] (2026-12-16):** Gemini free-tier integration (`--provider gemini`, Gemini base URL, `gemini-3.5-flash-lite` default model, key resolution/masking, missing-key error) + deterministic provider-parity test and live parity run PASS (local-7b 98.76s, gemini 16.98s; `docs/benchmarks.md`)
 - [x] **Session 3.12 [HW] (2026-12-16):** Mid-session `/provider` and `/model` switching (rebuilds preset and `/context` window, preserves history and grants; key prompt + optional config.toml storage), `/config` preset sync, 429/503 retry with `Retry-After` and visible notices, cloud-preset-on-local-Ollama warning, live 3B switch check
-- [ ] Sessions 3.13 to 3.14
+- [x] **Session 3.13 [HW] (2026-12-16):** `--offline` and `--no-web` flags, offline refusal of non-local providers and non-local Ollama hosts with exit code 2, network-tool hiding and blocking, startup banners, and live 3B check
+- [ ] Session 3.14
 
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12

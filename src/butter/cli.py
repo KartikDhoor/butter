@@ -14,6 +14,7 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
+from urllib.parse import urlparse
 
 from butter import __version__
 from butter.agent import (
@@ -90,6 +91,23 @@ def create_parser() -> argparse.ArgumentParser:
         "--base-url",
         default=None,
         help="Custom OpenAI-compatible base URL (e.g. http://localhost:11434/v1).",
+    )
+    parser.add_argument(
+        "--ollama-url",
+        default=None,
+        help="Ollama base URL (default: http://localhost:11434).",
+    )
+    parser.add_argument(
+        "--no-web",
+        action="store_true",
+        default=None,
+        help="Disable network tools for this session.",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        default=None,
+        help="Disable network tools and refuse any non-local provider.",
     )
     parser.add_argument(
         "--verbose",
@@ -227,6 +245,7 @@ def build_provider(
     base_url: str | None = None,
     audit_logger: AuditLogger | None = None,
     api_key_override: str | None = None,
+    ollama_url: str | None = None,
 ) -> Provider:
     """Construct a provider adapter for `provider_name` and `model`."""
     pname = provider_name.strip().lower()
@@ -261,6 +280,7 @@ def build_provider(
         )
     return OllamaProvider(
         model=model,
+        base_url=ollama_url or "http://localhost:11434",
         num_ctx=preset.num_ctx,
         temperature=preset.temperature,
         keep_alive=preset.keep_alive,
@@ -279,6 +299,9 @@ def build_agent(
     rules_loader: RulesLoader | None = None,
     provider_name: str = "ollama",
     base_url: str | None = None,
+    offline: bool = False,
+    no_web: bool = False,
+    ollama_url: str | None = None,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -302,7 +325,11 @@ def build_agent(
     resolved_provider_name = provider.name if provider is not None else provider_name
     preset = lookup_preset(model, resolved_provider_name)
     active_provider: Provider = provider if provider is not None else build_provider(
-        provider_name, model, base_url=base_url, audit_logger=active_logger
+        provider_name,
+        model,
+        base_url=base_url,
+        audit_logger=active_logger,
+        ollama_url=ollama_url,
     )
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
@@ -314,6 +341,8 @@ def build_agent(
             context_window_tokens=preset.num_ctx,
             short_descriptions=preset.short_descriptions,
             preset_name=preset.name,
+            offline=offline,
+            no_web=no_web,
         ),
         workspace_root=guard.root,
         rules_loader=active_rules,
@@ -927,6 +956,10 @@ def run_interactive_chat(
     if loaded_config is not None and loaded_config.sources.get("num_ctx") == "default":
         loaded_config.config.num_ctx = agent.config.context_window_tokens
         loaded_config.sources["num_ctx"] = f"preset ({agent.config.preset_name})"
+    if agent.config.offline:
+        print("Offline mode: network tools disabled, local provider only.")
+    elif agent.config.no_web:
+        print("No-web mode: network tools disabled.")
     print(f"[session] {session_status}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
@@ -1055,6 +1088,17 @@ def run_interactive_chat(
     return 0
 
 
+def _url_host(value: str) -> str:
+    """Return the lowercase hostname from a URL, or '' when missing."""
+    raw = value.strip()
+    parsed = urlparse(raw)
+    host = parsed.hostname
+    if host is None:
+        parsed = urlparse("//" + raw)
+        host = parsed.hostname
+    return host.lower() if host else ""
+
+
 def main(argv: list[str] | None = None) -> int:
     """Main CLI entry point."""
     parser = create_parser()
@@ -1068,8 +1112,31 @@ def main(argv: list[str] | None = None) -> int:
         flags["model"] = args.model
     if args.mode is not None:
         flags["mode"] = args.mode
+    if args.offline is not None:
+        flags["offline"] = args.offline
+    if args.no_web is not None:
+        flags["no_web"] = args.no_web
+    if args.ollama_url is not None:
+        flags["ollama_url"] = args.ollama_url
     loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
     provider_name = loaded_cfg.config.provider
+    if loaded_cfg.config.offline and provider_name.strip().lower() != "ollama":
+        print(
+            f"Offline mode: provider '{provider_name}' is non-local and is refused. "
+            "Use the local 'ollama' provider or remove --offline.",
+            file=sys.stderr,
+        )
+        return 2
+    if loaded_cfg.config.offline:
+        local_url_host = _url_host(loaded_cfg.config.ollama_url)
+        if local_url_host not in {"localhost", "127.0.0.1", "::1"}:
+            shown_host = local_url_host or loaded_cfg.config.ollama_url
+            print(
+                f"Offline mode: Ollama URL host '{shown_host}' is non-local and is "
+                "refused. Use localhost, 127.0.0.1, or ::1, or remove --offline.",
+                file=sys.stderr,
+            )
+            return 2
     if loaded_cfg.sources.get("model") == "default":
         provider_default_model = default_model(provider_name)
         if provider_default_model:
@@ -1086,6 +1153,9 @@ def main(argv: list[str] | None = None) -> int:
             rules_loader=rules_loader,
             provider_name=provider_name,
             base_url=args.base_url,
+            offline=loaded_cfg.config.offline,
+            no_web=loaded_cfg.config.no_web,
+            ollama_url=loaded_cfg.config.ollama_url,
         )
     except ProviderError as exc:
         print(f"Error: {mask_secrets(str(exc))}", file=sys.stderr)
