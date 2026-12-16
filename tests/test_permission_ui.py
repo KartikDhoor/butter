@@ -8,6 +8,8 @@ import types
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from butter.agent import Agent, AgentConfig
 from butter.cli import build_agent
 from butter.core import Message, Risk, ToolCall, ToolResult
@@ -87,7 +89,9 @@ def test_prompt_user_permission_sensitive_file_omits_and_rejects_always_option()
     text = out.getvalue()
     assert choice == "n"
     assert "Sensitive file access requires explicit approval: .env" in text
-    assert "| Choices: [y] allow once  [n] deny  [x] deny and stop" in text
+    assert "[y] allow once" in text
+    assert "[n] deny" in text
+    assert "[x] deny and stop" in text
     assert "disabled for this sensitive action" in text
     assert "Invalid choice 'invalid'" in text
 
@@ -138,12 +142,15 @@ def test_render_permission_panel_uses_rich_when_available(monkeypatch: Any) -> N
     rich_mod = types.ModuleType("rich")
     rich_console = types.ModuleType("rich.console")
     rich_panel = types.ModuleType("rich.panel")
+    rich_markup = types.ModuleType("rich.markup")
     rich_console.Console = FakeConsole  # type: ignore[attr-defined]
     rich_panel.Panel = FakePanel  # type: ignore[attr-defined]
+    rich_markup.escape = lambda text: text.replace("[", "\\[")  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "rich", rich_mod)
     monkeypatch.setitem(sys.modules, "rich.console", rich_console)
     monkeypatch.setitem(sys.modules, "rich.panel", rich_panel)
+    monkeypatch.setitem(sys.modules, "rich.markup", rich_markup)
 
     ask = NeedsAsk(tool_name="dummy_write", risk=Risk.WRITE, preview="dummy_write(path='x.py')")
     out = io.StringIO()
@@ -153,6 +160,73 @@ def test_render_permission_panel_uses_rich_when_available(monkeypatch: Any) -> N
     assert printed[0].title == "Permission Required (WRITE)"
     assert printed[0].border_style == "yellow"
     assert "dummy_write" in printed[0].body
+
+
+def test_render_permission_panel_plain_fallback_shows_choice_labels(monkeypatch: Any) -> None:
+    monkeypatch.setitem(sys.modules, "rich.console", None)
+    monkeypatch.setitem(sys.modules, "rich.panel", None)
+    monkeypatch.setitem(sys.modules, "rich.markup", None)
+
+    rich_ask = NeedsAsk(
+        tool_name="dummy_write",
+        risk=Risk.WRITE,
+        preview="dummy_write(path='a.py')",
+        options=("y", "n", "a", "e", "x"),
+    )
+    out = io.StringIO()
+    render_permission_panel(rich_ask, output=out)
+    text = out.getvalue()
+    assert "| Choices: [y] allow once  [n] deny  [a] always allow  [x] deny and stop" in text
+
+    sensitive_ask = NeedsAsk(
+        tool_name="read_file",
+        risk=Risk.READ,
+        preview="read_file(path='.env')",
+        options=("y", "n", "e", "x"),
+        warning="Sensitive file access requires explicit approval: .env",
+    )
+    out_sensitive = io.StringIO()
+    render_permission_panel(sensitive_ask, output=out_sensitive)
+    text_sensitive = out_sensitive.getvalue()
+    assert "| Choices: [y] allow once  [n] deny  [x] deny and stop" in text_sensitive
+    assert "[a] always allow" not in text_sensitive
+
+
+def test_render_permission_panel_rich_shows_choice_labels_literally() -> None:
+    pytest.importorskip("rich")
+
+    ask = NeedsAsk(
+        tool_name="dummy_write",
+        risk=Risk.WRITE,
+        preview="dummy_write(path='[x].py')",
+        options=("y", "n", "a", "e", "x"),
+        warning="Reason with [markup] brackets.",
+    )
+    out = io.StringIO()
+    render_permission_panel(ask, output=out)
+    text = out.getvalue()
+    assert "Permission Required (WRITE)" in text
+    assert "[y] allow once" in text
+    assert "[n] deny" in text
+    assert "[a] always allow" in text
+    assert "[x] deny and stop" in text
+    assert "dummy_write(path='[x].py')" in text
+    assert "Reason with [markup] brackets." in text
+
+    sensitive_ask = NeedsAsk(
+        tool_name="read_file",
+        risk=Risk.READ,
+        preview="read_file(path='.env')",
+        options=("y", "n", "e", "x"),
+        warning="Sensitive file access requires explicit approval: .env",
+    )
+    out_sensitive = io.StringIO()
+    render_permission_panel(sensitive_ask, output=out_sensitive)
+    text_sensitive = out_sensitive.getvalue()
+    assert "[y] allow once" in text_sensitive
+    assert "[n] deny" in text_sensitive
+    assert "[x] deny and stop" in text_sensitive
+    assert "[a] always allow" not in text_sensitive
 
 
 # ---------------------------------------------------------------------------

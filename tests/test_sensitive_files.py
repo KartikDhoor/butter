@@ -81,7 +81,11 @@ def test_reading_env_forces_warning_prompt_without_always_option(
     assert seen_asks[0].warning is not None
     assert ".env" in seen_asks[0].warning
     assert "a" not in seen_asks[0].options
-    assert "| Choices: [y] allow once  [n] deny  [x] deny and stop" in out.getvalue()
+    text = out.getvalue()
+    assert "[y] allow once" in text
+    assert "[n] deny" in text
+    assert "[x] deny and stop" in text
+    assert "[a] always allow" not in text
 
 
 def test_explicit_override_allows_once_without_persisting_grant(tmp_path: Path) -> None:

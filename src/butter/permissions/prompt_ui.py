@@ -61,16 +61,18 @@ def render_permission_panel(
     try:
         rich_console: Any = importlib.import_module("rich.console")
         rich_panel: Any = importlib.import_module("rich.panel")
+        rich_markup: Any = importlib.import_module("rich.markup")
         Console = rich_console.Console
         Panel = rich_panel.Panel
+        escape = rich_markup.escape
 
         color = RISK_COLORS.get(ask.risk, "yellow")
         body = (
-            f"[bold]Tool:[/bold] {ask.tool_name}\n"
+            f"[bold]Tool:[/bold] {escape(ask.tool_name)}\n"
             f"[bold]Risk:[/bold] [{color}]{ask.risk.value}[/{color}]\n"
-            f"[bold]Preview:[/bold] {ask.preview}\n"
-            f"[bold]Reason:[/bold] {reason_text}\n\n"
-            f"{choices_text}"
+            f"[bold]Preview:[/bold] {escape(ask.preview)}\n"
+            f"[bold]Reason:[/bold] {escape(reason_text)}\n\n"
+            f"{escape(choices_text)}"
         )
         console = Console(file=out, highlight=False)
         console.print(
