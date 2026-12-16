@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +21,7 @@ from butter.agent.budget import (
 )
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, ToolCall, ToolResult
-from butter.providers.base import Provider
+from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
 
 
@@ -40,6 +41,9 @@ class AgentConfig:
     short_descriptions: bool = True
     preset_name: str = "qwen2.5-coder:3b"
     system_prompt_override: str | None = None
+    retry_max_retries: int = 3
+    retry_base_delay: float = 20.0
+    retry_max_delay: float = 120.0
 
 
 @dataclass
@@ -220,6 +224,55 @@ class Agent:
             ),
         )
 
+    def _chat_with_retry(
+        self,
+        messages: list[Message],
+        tools: list[Any],
+        on_delta: Callable[[str], None] | None,
+        cancel_event: threading.Event | None,
+        on_notice: Callable[[str], None] | None,
+    ) -> Any | None:
+        """Call provider.chat, retrying 429/transient 503 with bounded backoff.
+
+        Returns None when cancellation happens during a wait.
+        """
+        attempt = 0
+        while True:
+            try:
+                return self.provider.chat(
+                    messages=messages,
+                    tools=tools,
+                    on_delta=on_delta,
+                    cancel=cancel_event,
+                )
+            except (RateLimited, ProviderUnavailable) as exc:
+                retryable = getattr(exc, "retryable", True)
+                if not retryable or attempt >= self.config.retry_max_retries:
+                    raise
+                attempt += 1
+                retry_after = getattr(exc, "retry_after", None)
+                if isinstance(retry_after, (int, float)) and retry_after >= 0:
+                    delay = float(retry_after)
+                else:
+                    delay = min(
+                        self.config.retry_base_delay * (2 ** (attempt - 1)),
+                        self.config.retry_max_delay,
+                    )
+                if on_notice is not None:
+                    if isinstance(exc, RateLimited):
+                        label = "Rate limited by provider"
+                    else:
+                        label = "Provider temporarily unavailable"
+                    on_notice(
+                        f"{label}. Waiting {delay:g} s "
+                        f"(attempt {attempt}/{self.config.retry_max_retries})."
+                    )
+                if cancel_event is not None:
+                    if cancel_event.wait(delay):
+                        return None
+                else:
+                    time.sleep(delay)
+
     def _record_read_cache(self, call: ToolCall, result: ToolResult) -> None:
         """Cache mtime and assistant turn index for a successful read_file call."""
         if not result.ok:
@@ -301,12 +354,21 @@ class Agent:
                 prompt_messages, tools=tools, model=model_name
             )
             stream_filter = _ToolCallStreamBuffer(on_delta) if on_delta is not None else None
-            chat_response = self.provider.chat(
+            chat_response = self._chat_with_retry(
                 messages=prompt_messages,
                 tools=tools,
                 on_delta=stream_filter.on_delta if stream_filter is not None else None,
-                cancel=cancel_event,
+                cancel_event=cancel_event,
+                on_notice=on_notice,
             )
+            if chat_response is None:
+                return AgentResult(
+                    text="Cancelled.",
+                    finish_reason="cancelled",
+                    turns=turn,
+                    messages=list(self.messages),
+                    tool_calls_count=total_tool_calls,
+                )
             if chat_response.usage is not None and chat_response.usage.prompt_tokens > 0:
                 self.token_estimator.calibrate(
                     model=model_name,

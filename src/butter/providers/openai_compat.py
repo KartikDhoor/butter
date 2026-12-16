@@ -58,6 +58,25 @@ def _mask_url_credentials(url: str) -> str:
     return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 
+def _parse_retry_after(exc: Exception) -> float | None:
+    """Read a numeric Retry-After response header (seconds) when present."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("retry-after")
+    except Exception:
+        return None
+    if raw is None:
+        return None
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, value)
+
+
 def _extract_error_message(exc: Exception) -> str:
     """Extract the provider's error message body (JSON error.message) when present."""
     body = getattr(exc, "body", None)
@@ -87,7 +106,10 @@ def _map_openai_error(
     if isinstance(exc, (AuthenticationError, PermissionDeniedError)):
         return AuthError(f"Authentication failed for {safe_url}: {detail}")
     if isinstance(exc, RateLimitError):
-        return RateLimited(f"Rate limited by {safe_url}: {detail}")
+        return RateLimited(
+            f"Rate limited by {safe_url}: {detail}",
+            retry_after=_parse_retry_after(exc),
+        )
     if isinstance(exc, NotFoundError):
         return ModelNotFound(f"Model or endpoint not found at {safe_url} (model={model}): {detail}")
     if isinstance(exc, BadRequestError):
@@ -107,9 +129,15 @@ def _map_openai_error(
         if status == 404:
             return ModelNotFound(f"Model '{model}' not found ({status}) at {safe_url}: {detail}")
         if status == 429:
-            return RateLimited(f"Rate limited ({status}) by {safe_url}: {detail}")
+            return RateLimited(
+                f"Rate limited ({status}) by {safe_url}: {detail}",
+                retry_after=_parse_retry_after(exc),
+            )
         if status is not None and status >= 500:
-            return ProviderUnavailable(f"Provider error ({status}) from {safe_url}: {detail}")
+            return ProviderUnavailable(
+                f"Provider error ({status}) from {safe_url}: {detail}",
+                retry_after=_parse_retry_after(exc),
+            )
         return ProviderError(f"API error ({status}) from {safe_url}: {detail}")
     return ProviderError(f"Unexpected provider error from {safe_url}: {detail}")
 

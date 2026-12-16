@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import importlib
 import json
+import os
 import sys
 import threading
+import tomllib
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -217,6 +221,53 @@ def print_tool_activity(call: ToolCall, result: ToolResult) -> None:
     print(format_tool_activity(call, result))
 
 
+def build_provider(
+    provider_name: str,
+    model: str,
+    base_url: str | None = None,
+    audit_logger: AuditLogger | None = None,
+    api_key_override: str | None = None,
+) -> Provider:
+    """Construct a provider adapter for `provider_name` and `model`."""
+    pname = provider_name.strip().lower()
+    preset = lookup_preset(model, pname)
+    if is_openai_compat_provider(pname):
+        resolved_key = resolve_api_key(pname)
+        api_key = api_key_override or resolved_key.api_key
+        if api_key and audit_logger is not None:
+            audit_logger.register_secret(api_key)
+        if resolved_key.warning and api_key_override is None:
+            print(f"[provider] WARNING: {resolved_key.warning}", file=sys.stderr)
+        if requires_api_key(pname) and not api_key:
+            env_var = key_env_var(pname)
+            raise AuthError(
+                f"No API key found for provider '{pname}'. Set {env_var}, "
+                "store it in the OS keyring under service 'butter', or add "
+                f"api_key under [providers.{pname}] in ~/.butter/config.toml."
+            )
+        return OpenAICompatProvider(
+            model=model,
+            base_url=(
+                base_url
+                or default_base_url(pname)
+                or DEFAULT_LOCAL_OPENAI_BASE_URL
+            ),
+            name=pname,
+            api_key=api_key or "ollama",
+            num_ctx=preset.num_ctx,
+            temperature=preset.temperature,
+            max_output=preset.max_output,
+            short_descriptions=preset.short_descriptions,
+        )
+    return OllamaProvider(
+        model=model,
+        num_ctx=preset.num_ctx,
+        temperature=preset.temperature,
+        keep_alive=preset.keep_alive,
+        short_descriptions=preset.short_descriptions,
+    )
+
+
 def build_agent(
     model: str = DEFAULT_MODEL,
     workspace_path: Path | None = None,
@@ -250,44 +301,9 @@ def build_agent(
     )
     resolved_provider_name = provider.name if provider is not None else provider_name
     preset = lookup_preset(model, resolved_provider_name)
-    if provider is not None:
-        active_provider: Provider = provider
-    elif is_openai_compat_provider(provider_name):
-        pname = provider_name.strip().lower()
-        resolved_key = resolve_api_key(provider_name)
-        if resolved_key.api_key:
-            active_logger.register_secret(resolved_key.api_key)
-        if resolved_key.warning:
-            print(f"[provider] WARNING: {resolved_key.warning}", file=sys.stderr)
-        if requires_api_key(pname) and not resolved_key.api_key:
-            env_var = key_env_var(pname)
-            raise AuthError(
-                f"No API key found for provider '{pname}'. Set {env_var}, "
-                "store it in the OS keyring under service 'butter', or add "
-                f"api_key under [providers.{pname}] in ~/.butter/config.toml."
-            )
-        active_provider = OpenAICompatProvider(
-            model=model,
-            base_url=(
-                base_url
-                or default_base_url(pname)
-                or DEFAULT_LOCAL_OPENAI_BASE_URL
-            ),
-            name=provider_name,
-            api_key=resolved_key.api_key or "ollama",
-            num_ctx=preset.num_ctx,
-            temperature=preset.temperature,
-            max_output=preset.max_output,
-            short_descriptions=preset.short_descriptions,
-        )
-    else:
-        active_provider = OllamaProvider(
-            model=model,
-            num_ctx=preset.num_ctx,
-            temperature=preset.temperature,
-            keep_alive=preset.keep_alive,
-            short_descriptions=preset.short_descriptions,
-        )
+    active_provider: Provider = provider if provider is not None else build_provider(
+        provider_name, model, base_url=base_url, audit_logger=active_logger
+    )
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
     )
@@ -534,6 +550,12 @@ def handle_preset_command(
         agent.provider.temperature = preset.temperature
     if hasattr(agent.provider, "short_descriptions"):
         agent.provider.short_descriptions = preset.short_descriptions
+    if preset.name == "default-cloud" and getattr(agent.provider, "name", "") == "ollama":
+        out.write(
+            "[preset] WARNING: cloud preset sets num_ctx=32000 on local Ollama; "
+            "a large context uses more memory and can be slow. "
+            "Use a smaller preset or a cloud provider.\n"
+        )
     if agent.messages and agent.messages[0].role == "system":
         agent.messages[0] = Message(role="system", content=agent.build_system_prompt())
 
@@ -550,6 +572,289 @@ def handle_preset_command(
     return True
 
 
+SUPPORTED_PROVIDERS: tuple[str, ...] = (
+    "ollama",
+    "gemini",
+    "openai",
+    "custom",
+    "lmstudio",
+    "vllm",
+)
+
+
+def store_provider_key(
+    provider_name: str,
+    api_key: str,
+    global_config_dir: Path | None = None,
+) -> Path:
+    """Write a provider API key into ~/.butter/config.toml (least-secure store)."""
+    config_dir = (
+        global_config_dir if global_config_dir is not None else (Path.home() / ".butter")
+    )
+    config_dir.mkdir(parents=True, exist_ok=True)
+    toml_path = config_dir / "config.toml"
+    data: dict[str, Any] = {}
+    if toml_path.is_file():
+        with toml_path.open("rb") as f:
+            loaded = tomllib.load(f)
+        if isinstance(loaded, dict):
+            data = loaded
+    providers = data.get("providers")
+    if not isinstance(providers, dict):
+        providers = {}
+        data["providers"] = providers
+    pname = provider_name.strip().lower()
+    section = providers.get(pname)
+    if not isinstance(section, dict):
+        section = {}
+        providers[pname] = section
+    section["api_key"] = api_key
+    tomli_w: Any = importlib.import_module("tomli_w")
+    with toml_path.open("wb") as f:
+        tomli_w.dump(data, f)
+    if os.name != "nt":
+        try:
+            os.chmod(toml_path, 0o600)
+        except OSError:
+            pass
+    return toml_path
+
+
+def _sync_loaded_config(
+    loaded_config: LoadedConfig | None,
+    agent: Agent,
+    provider_source: str | None = None,
+    model_source: str | None = None,
+    num_ctx_source: str | None = None,
+) -> None:
+    """Keep /config values in sync with the active agent after switches."""
+    if loaded_config is None:
+        return
+    cfg = loaded_config.config
+    provider_value = getattr(agent.provider, "name", cfg.provider)
+    cfg.provider = str(provider_value)
+    if provider_source:
+        loaded_config.sources["provider"] = provider_source
+    model_value = getattr(agent.provider, "model", None)
+    if isinstance(model_value, str) and model_value:
+        cfg.model = model_value
+    if model_source:
+        loaded_config.sources["model"] = model_source
+    cfg.num_ctx = agent.config.context_window_tokens
+    if num_ctx_source:
+        loaded_config.sources["num_ctx"] = num_ctx_source
+
+
+def _prompt_provider_key(
+    provider_name: str,
+    input_fn: Callable[[str], str],
+    key_input_fn: Callable[[str], str],
+    output: TextIO,
+) -> str | None:
+    """Ask for a missing key without echoing it, and offer to store it."""
+    env_var = key_env_var(provider_name)
+    try:
+        entered = key_input_fn(f"{env_var} for provider '{provider_name}': ").strip()
+    except (KeyboardInterrupt, EOFError):
+        return None
+    if not entered:
+        output.write(f"[provider] No key entered for '{provider_name}'.\n")
+        output.flush()
+        return None
+    try:
+        store_answer = input_fn(
+            "Store this key in plaintext in ~/.butter/config.toml? "
+            "Keyring is not used. [y/N]: "
+        ).strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        store_answer = "n"
+    if store_answer in ("y", "yes"):
+        try:
+            path = store_provider_key(provider_name, entered)
+            output.write(f"[provider] Stored key for '{provider_name}' in {path}.\n")
+        except (OSError, ValueError, ImportError) as exc:
+            output.write(f"[provider] Could not store key: {exc}\n")
+    output.flush()
+    return entered
+
+
+def _switch_provider(
+    agent: Agent,
+    provider_name: str,
+    model: str,
+    base_url: str | None,
+    output: TextIO,
+    input_fn: Callable[[str], str],
+    key_input_fn: Callable[[str], str],
+    loaded_config: LoadedConfig | None,
+    source_command: str,
+) -> bool:
+    """Rebuild the provider, preset, and system prompt while keeping history and grants."""
+    pname = provider_name.strip().lower()
+    current_provider = str(getattr(agent.provider, "name", "")).lower()
+    current_key = getattr(agent.provider, "api_key", None)
+    api_key_override: str | None = None
+    if pname == current_provider and isinstance(current_key, str) and current_key:
+        if current_key != "ollama":
+            api_key_override = current_key
+    audit_logger = agent.executor.audit_logger
+    try:
+        if (
+            is_openai_compat_provider(pname)
+            and requires_api_key(pname)
+            and api_key_override is None
+        ):
+            resolved = resolve_api_key(pname)
+            if not resolved.api_key:
+                api_key_override = _prompt_provider_key(
+                    pname, input_fn, key_input_fn, output
+                )
+                if api_key_override is None:
+                    output.write(
+                        f"[provider] Switch cancelled: no API key for '{pname}'.\n"
+                    )
+                    output.flush()
+                    return False
+        new_provider = build_provider(
+            pname,
+            model,
+            base_url=base_url,
+            audit_logger=audit_logger,
+            api_key_override=api_key_override,
+        )
+    except ProviderError as exc:
+        extra = (api_key_override,) if api_key_override else ()
+        output.write(f"[provider] Error: {mask_secrets(str(exc), extra)}\n")
+        output.flush()
+        return False
+    preset = lookup_preset(model, pname)
+    history_count = len(agent.messages)
+    agent.provider = new_provider
+    agent.config.preset_name = preset.name
+    agent.config.context_window_tokens = preset.num_ctx
+    agent.config.short_descriptions = preset.short_descriptions
+    if agent.messages and agent.messages[0].role == "system":
+        agent.messages[0] = Message(role="system", content=agent.build_system_prompt())
+    grants = getattr(agent.executor.policy, "grants", None)
+    grant_count = len(grants) if isinstance(grants, dict) else 0
+    provider_source = (
+        f"switch ({source_command})" if pname != current_provider else None
+    )
+    _sync_loaded_config(
+        loaded_config,
+        agent,
+        provider_source=provider_source,
+        model_source=f"switch ({source_command})",
+        num_ctx_source=f"preset ({preset.name})",
+    )
+    output.write(
+        f"[provider] Switched to '{pname}' (model={model}, preset={preset.name}, "
+        f"num_ctx={preset.num_ctx}); history: {history_count} messages, "
+        f"grants: {grant_count}.\n"
+    )
+    output.flush()
+    return True
+
+
+def handle_provider_command(
+    agent: Agent,
+    arg_str: str,
+    output: TextIO | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    key_input_fn: Callable[[str], str] | None = None,
+    loaded_config: LoadedConfig | None = None,
+) -> bool:
+    """Display or switch the active provider mid-session."""
+    out = output if output is not None else sys.stdout
+    read_input = input_fn if input_fn is not None else input
+    read_key = key_input_fn if key_input_fn is not None else getpass.getpass
+    parts = arg_str.strip().split()
+    current_name = str(getattr(agent.provider, "name", "ollama")).lower()
+    current_model = str(getattr(agent.provider, "model", ""))
+    if not parts:
+        out.write(
+            f"[provider] Active: {current_name} (model={current_model})\n"
+            f"[provider] Available: {', '.join(SUPPORTED_PROVIDERS)}\n"
+        )
+        out.flush()
+        return True
+    pname = parts[0].lower()
+    if pname not in SUPPORTED_PROVIDERS:
+        out.write(
+            f"[provider] Unknown provider '{parts[0]}'. "
+            f"Available: {', '.join(SUPPORTED_PROVIDERS)}.\n"
+        )
+        out.flush()
+        return False
+    if len(parts) >= 2:
+        target_model = parts[1]
+    elif pname != current_name:
+        target_model = default_model(pname) or (
+            DEFAULT_MODEL if pname == "ollama" else current_model
+        )
+    else:
+        target_model = current_model
+    base_url: str | None = None
+    if pname == current_name:
+        current_base = getattr(agent.provider, "base_url", None)
+        default_base = default_base_url(pname)
+        if isinstance(current_base, str) and current_base:
+            if default_base and current_base == default_base.rstrip("/"):
+                base_url = None
+            else:
+                base_url = current_base
+    return _switch_provider(
+        agent,
+        pname,
+        target_model,
+        base_url,
+        out,
+        read_input,
+        read_key,
+        loaded_config,
+        "/provider",
+    )
+
+
+def handle_model_command(
+    agent: Agent,
+    arg_str: str,
+    output: TextIO | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    key_input_fn: Callable[[str], str] | None = None,
+    loaded_config: LoadedConfig | None = None,
+) -> bool:
+    """Switch the active model for the current provider mid-session."""
+    out = output if output is not None else sys.stdout
+    model = arg_str.strip()
+    if not model:
+        out.write("[model] Usage: /model <name>\n")
+        out.flush()
+        return False
+    read_input = input_fn if input_fn is not None else input
+    read_key = key_input_fn if key_input_fn is not None else getpass.getpass
+    pname = str(getattr(agent.provider, "name", "ollama")).lower()
+    base_url: str | None = None
+    current_base = getattr(agent.provider, "base_url", None)
+    if isinstance(current_base, str) and current_base:
+        default_base = default_base_url(pname)
+        if default_base and current_base == default_base.rstrip("/"):
+            base_url = None
+        else:
+            base_url = current_base
+    return _switch_provider(
+        agent,
+        pname,
+        model,
+        base_url,
+        out,
+        read_input,
+        read_key,
+        loaded_config,
+        "/model",
+    )
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -559,9 +864,9 @@ def run_interactive_chat(
     loaded_config: LoadedConfig | None = None,
     rules_loader: RulesLoader | None = None,
     verbose: bool = False,
+    key_input_fn: Callable[[str], str] | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
-    secrets = _provider_secrets(agent)
     store = session_store or SessionStore(workspace=agent.workspace_root)
     active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
     read_input = input_fn if input_fn is not None else input
@@ -619,6 +924,9 @@ def run_interactive_chat(
         )
     for warn in startup_rules_report.warnings:
         print(f"[rules] WARNING: {warn}")
+    if loaded_config is not None and loaded_config.sources.get("num_ctx") == "default":
+        loaded_config.config.num_ctx = agent.config.context_window_tokens
+        loaded_config.sources["num_ctx"] = f"preset ({agent.config.preset_name})"
     print(f"[session] {session_status}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
@@ -648,6 +956,26 @@ def run_interactive_chat(
             handle_grants_command(agent, user_input[7:])
             continue
 
+        if user_input.lower() == "/provider" or user_input.lower().startswith("/provider "):
+            handle_provider_command(
+                agent,
+                user_input[9:],
+                input_fn=read_input,
+                key_input_fn=key_input_fn,
+                loaded_config=loaded_config,
+            )
+            continue
+
+        if user_input.lower() == "/model" or user_input.lower().startswith("/model "):
+            handle_model_command(
+                agent,
+                user_input[6:],
+                input_fn=read_input,
+                key_input_fn=key_input_fn,
+                loaded_config=loaded_config,
+            )
+            continue
+
         if user_input.lower() == "/config":
             active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
             handle_config_command(active_cfg)
@@ -663,6 +991,9 @@ def run_interactive_chat(
 
         if user_input.lower() == "/preset" or user_input.lower().startswith("/preset "):
             handle_preset_command(agent, user_input[7:])
+            if loaded_config is not None:
+                loaded_config.config.num_ctx = agent.config.context_window_tokens
+                loaded_config.sources["num_ctx"] = f"preset ({agent.config.preset_name})"
             continue
 
         if user_input.lower() == "/compact":
@@ -686,7 +1017,8 @@ def run_interactive_chat(
             continue
 
         try:
-            renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=secrets)
+            turn_secrets = _provider_secrets(agent)
+            renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=turn_secrets)
             cancel_event = threading.Event()
             # Ensure system prompt is present when resuming
             if agent.messages and agent.messages[0].role != "system":
@@ -712,13 +1044,13 @@ def run_interactive_chat(
             store.save(session_id, agent.messages)
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
-            print(f"\n{mask_secrets(str(exc), secrets)}\n", file=sys.stderr)
+            print(f"\n{mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
             if verbose:
-                print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
+                print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
         except Exception as exc:
-            print(f"\nError: {mask_secrets(str(exc), secrets)}\n", file=sys.stderr)
+            print(f"\nError: {mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
             if verbose:
-                print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
+                print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
 
     return 0
 

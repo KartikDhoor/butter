@@ -48,6 +48,16 @@ class ProviderError(Exception):
 class ProviderUnavailable(ProviderError):
     """Raised when the provider endpoint is unreachable or down."""
 
+    def __init__(
+        self,
+        message: str,
+        retry_after: float | None = None,
+        retryable: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.retryable = retryable
+
 
 class ModelNotFound(ProviderError):
     """Raised when the requested model does not exist on the provider."""

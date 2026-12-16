@@ -23,13 +23,11 @@ Update docs/progress.md and docs/devlog.md. Show the diff. Add a "How to see it 
 - Bare `/rule` usage message.
 - `AGENTS.md`/`.clinerules/` untrusted-content flag.
 - Unifying `/rules` + `/context` on `TokenEstimator`.
-- Confirming `/context` window vs `num_ctx`.
 - Calibration multiplier on static zones.
 - Permission-panel diff missing trailing newline.
 - 3B unrequested `edit_file`.
 - Manual `/undo`.
-- Cloud-preset-on-local-Ollama warning.
 - Compact tool description accuracy on 3B.
-- `/provider` key prompting/storage.
 - Chat history saving messages verbatim (session files are not audit logs).
-- Retry/backoff on `RateLimited` and `ContextOverflow` stays in Session 3.12.
+- `ContextOverflow`: force compaction then retry once (Part 3 Section 17.2) — not done in Session 3.12.
+- Gemini signed-tool-call handoff: test live switching Gemini -> Ollama -> Gemini with real tool calls; unsigned local tool calls may be rejected by Gemini.

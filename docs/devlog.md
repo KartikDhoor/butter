@@ -1489,17 +1489,96 @@
 - The live parity test runs the slow local 7B model before Gemini: consider a way to run Gemini alone.
 - Carried forward (not in 3.11): suppressing model narration before the permission prompt; `[e]` explain; resumed-session old-history/tool-calling issue and rebuilding `messages[0]`; bare `/rule` usage message; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; confirming `/context` window vs `num_ctx`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; cloud-preset-on-local-Ollama warning; compact tool description accuracy on 3B; `/provider` key prompting/storage; chat history saving messages verbatim (session files are not audit logs); `groq`/`openrouter` provider selection/base URLs; OpenAI key-required check; retry/backoff on `RateLimited` and `ContextOverflow` (3.12).
 
-
-## Fix — 2026-12-16: Escape Rich markup in permission panel (Part 2 Section 7.2)
-- **Root cause:** `render_permission_panel()` in `src/butter/permissions/prompt_ui.py` put the choice text (`[y] allow once  [n] deny ...`) into the Rich `Panel` body as markup. Rich parsed `[y]`, `[n]`, `[a]` and `[x]` as markup tags and dropped them, so the labels lost their brackets under `.venv` (with `rich` installed). The plain fallback was fine. Two tests also asserted the plain-panel `| Choices: ...` line, which the Rich box never prints, so 5 tests failed under `.venv`.
-- **Fix:** `render_permission_panel()` now loads `rich.markup` and passes the tool name, preview, reason/warning, and choice text through `rich.markup.escape()` before building the panel body. Styling markup (`[bold]`, risk color) stays the same. Permission logic is unchanged.
-- **Tests:** `tests/test_permission_ui.py` and `tests/test_sensitive_files.py` now assert the visible labels (`[y] allow once`, `[n] deny`, `[x] deny and stop`, and no `[a] always allow` for sensitive files) instead of the plain `| Choices:` line. Added a plain-fallback test (Rich imports blocked) and a real-Rich render test (skips when Rich is not installed) that check the labels and bracket-containing preview/warning text show literally. The fake-Rich wiring test now stubs `rich.markup`.
-- **Invariants:** rule 7 now says to run pytest with coverage, `ruff check .`, and `mypy src/butter` inside the activated `.venv`. Removed the Rich bracket follow-up from the open list.
-- Verification in activated `.venv`: `pytest` **449 passed, 3 skipped**; `ruff check .` All checks passed; `mypy src/butter` Success: no issues found in 39 source files. Combined statement+branch coverage: `permissions/` **329/329 = 100.00
-
 ## Fix — 2026-12-16: Escape Rich markup in permission panel (Part 2 Section 7.2)
 - **Root cause:** `render_permission_panel()` in `src/butter/permissions/prompt_ui.py` put the choice text (`[y] allow once  [n] deny ...`) into the Rich `Panel` body as markup. Rich parsed `[y]`, `[n]`, `[a]` and `[x]` as markup tags and dropped them, so the labels lost their brackets under `.venv` (with `rich` installed). The plain fallback was fine. Two tests also asserted the plain-panel `| Choices: ...` line, which the Rich box never prints, so 5 tests failed under `.venv`.
 - **Fix:** `render_permission_panel()` now loads `rich.markup` and passes the tool name, preview, reason/warning, and choice text through `rich.markup.escape()` before building the panel body. Styling markup (`[bold]`, risk color) stays the same. Permission logic is unchanged.
 - **Tests:** `tests/test_permission_ui.py` and `tests/test_sensitive_files.py` now assert the visible labels (`[y] allow once`, `[n] deny`, `[x] deny and stop`, and no `[a] always allow` for sensitive files) instead of the plain `| Choices:` line. Added a plain-fallback test (Rich imports blocked) and a real-Rich render test (skips when Rich is not installed) that check the labels and bracket-containing preview/warning text show literally. The fake-Rich wiring test now stubs `rich.markup`.
 - **Invariants:** rule 7 now says to run pytest with coverage, `ruff check .`, and `mypy src/butter` inside the activated `.venv`. Removed the Rich bracket follow-up from the open list.
 - Verification in activated `.venv`: `pytest` **449 passed, 3 skipped**; `ruff check .` All checks passed; `mypy src/butter` Success: no issues found in 39 source files. Combined statement+branch coverage: `permissions/` **329/329 = 100.00%** (2 new statements from the escape call), `tools/` **1411/1476 = 95.60%**, `agent/` **687/705 = 97.45%**.
+
+
+## Session 3.12 [HW] — 2026-12-16
+
+**Roadmap:** Part 4, Phase 3, Session 3.12 — Goal: "Mid-session switching (/provider, /model) + 429 backoff"; Done when: "History and grants survive the switch". Phase 3 runs through Session 3.14, so this session does not close the Phase 3 gate.
+**Related spec:** Part 2 Section 9 (F6 Provider System, 9.1-9.5), Section 16 (Slash Commands: `/provider`, `/model`), Section 17 (Error Messages: API rate limit); Part 3 Section 11.3 (OpenAI-compatible adapter 429/5xx retry), Section 11.5 (Presets), Section 17.2 (loop handles RateLimited backoff).
+
+### What changed
+- **Retry/backoff in the agent loop (not only the provider):** `Agent._chat_with_retry()` retries `RateLimited` (429) and transient `ProviderUnavailable` (503/5xx) up to `retry_max_retries` (default 3), with exponential backoff from `retry_base_delay` (20 s) capped by `retry_max_delay` (120 s). When `Retry-After` is present (parsed in `providers/openai_compat.py`, carried on `RateLimited.retry_after` and `ProviderUnavailable.retry_after`), it is honoured. Each wait prints a visible notice through `on_notice` (for example "Rate limited by provider. Waiting 20 s (attempt 1/3)."). Waits use `cancel_event.wait(delay)` so they are cancellable; Ctrl+C still cancels cleanly. Non-retryable errors (400, auth, `retryable=False`) are not retried. Exhausted retries re-raise the typed error.
+- **Mid-session `/provider <name>` and `/model <name>`:** both rebuild the provider adapter and preset, update `agent.config` (`preset_name`, `context_window_tokens`, `short_descriptions`), rebuild `messages[0]` system prompt, and keep `agent.messages` history and `agent.executor.policy` grants unchanged. `/provider` accepts `ollama`, `gemini`, `openai`, `custom`, `lmstudio`, `vllm`; `/provider` with no argument shows status. `/model` requires a model name.
+- **Key handling on `/provider`:** when a key-required provider (currently `gemini`) has no key, `/provider` prompts with hidden input (`getpass.getpass`), offers to store it in `~/.butter/config.toml` under `[providers.<name>] api_key` (permission 0600 on POSIX), and registers the key as a secret in the audit logger. **Keyring is not used for this storage path.** The prompt says the store is plaintext in `~/.butter/config.toml` and that keyring is not used, and the default answer is **no** (`[y/N]`). Entered keys are masked in switch errors. Added a `cli.main()` test with a planted key: the key is not in stdout/stderr or log files, and `/config` never shows it.
+- **`/config` vs preset (`num_ctx` 8192 vs 32000):** confirmed the provider and `/context` already received the preset value (Gemini: 32000 from `default-cloud`); `/config` showed the raw config default 8192 because it read `loaded_cfg.config.num_ctx`. `run_interactive_chat` now syncs `num_ctx` (and `/provider`/`/model` sync provider/model) into the loaded config with source `preset (<name>)` / `switch (/provider)` / `switch (/model)`. The `cli.main()` Gemini test asserts provider `num_ctx=32000`, `/context` shows `window=32000 tok`, and `/config` shows `num_ctx 32000` source `preset (default-cloud)`.
+- **Cloud preset on local Ollama:** `/preset cloud` on an Ollama provider now prints `[preset] WARNING: cloud preset sets num_ctx=32000 on local Ollama; a large context uses more memory and can be slow. Use a smaller preset or a cloud provider.` The switch still applies.
+- **History handoff tests:** Gemini signed tool calls (`extra_content`) are kept unchanged when switching providers and are replayed unchanged by the OpenAI-compatible adapter. Ollama formatting drops `extra_content` (native API has no field). Unsigned Ollama tool calls replayed to Gemini omit `extra_content` (no signature invented). Deterministic format tests cover both directions.
+- **Cleanup in this commit:** also removes the duplicated, truncated `Fix — 2026-12-16: Escape Rich markup in permission panel` entry left by the previous commit.
+
+### Live [HW] check — qwen2.5-coder:3b and mid-session /model switch
+Not a roadmap [HW] session, run per invariant 8 because switching changes model behavior. Workspace had one file `demo.txt` containing `alpha=1` / `beta=2`. Verbatim output:
+
+```text
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 1 | workspace: D:/butter/live_ws_tmp
+[session] Started new session 20261216_171044_0eff2d.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> 
+[tool] read_file(path='demo.txt')
+       -> ok (2 lines, 26 chars)
+The contents of demo.txt are:
+alpha=1
+beta=2
+butter> [provider] Switched to 'ollama' (model=qwen2.5-coder:7b, preset=qwen2.5-coder:7b, num_ctx=8192); history: 5 messages, grants: 0.
+butter> 
+[tool] read_file(path='demo.txt')
+       -> ok (1 lines, 95 chars)
+The contents of demo.txt are still:
+alpha=1
+beta=2
+butter> Goodbye!
+```
+
+(The second `read_file` returned the duplicate-read unchanged stub, as designed.)
+
+### Live Gemini switching check — run by the user (key omitted)
+The assistant did **not** run live Gemini tests. The user ran them with the key in their own shell only. Result (key omitted):
+- Ollama `read_file` -> `/provider gemini` (5 messages, 32000, **no key prompt** because `GEMINI_API_KEY` was already set) -> Gemini `list_files` answered with **no 400** -> `/config` and `/context` showed `num_ctx 32000` and `window=32000` -> `/provider ollama` (9 messages, 6144) -> answered.
+- The file read showed `alpha=` only because of the cmd redirect mistake (`echo alpha=1> demo.txt` is a handle redirect in cmd.exe; use a space: `echo alpha=1 > demo.txt`).
+- Result for the handoff risk: **worked in one live run, not proven safe.**
+
+Command used by the user in cmd.exe (corrected spacing for the sandbox file):
+```bat
+set GEMINI_API_KEY=<your key>
+call D:\butter\.venv\Scripts\activate.bat
+cd /d D:\butter-sandbox
+echo alpha=1 > demo.txt
+echo beta=2 >> demo.txt
+butter --new --workspace D:\butter-sandbox --provider gemini chat
+```
+Cleanup: `del /q D:\butter-sandbox\demo.txt` and optionally `rmdir /s /q D:\butter-sandbox\.butter`.
+
+### Handoff risk and proposal
+Tool calls produced by Ollama have no `extra_content` (thought signature). If a session starts on Ollama, makes tool calls, then switches to Gemini mid-session, Gemini may reject the replayed unsigned tool call with 400. **The user's live run worked in one live run, not proven safe**; signatures must not be invented. Proposal if a 400 appears in later runs: either (a) on switch to Gemini, replace prior unsigned tool-call/tool-result pairs with a one-line summary text turn, or (b) warn the user before switching and offer `/clear`. Keep the current replay unchanged until a failure is confirmed.
+
+### Verification in activated `.venv`
+- `pytest` with coverage: **468 passed, 3 skipped, 0 failed** (33.47s).
+- `ruff check .`: All checks passed.
+- `mypy src/butter`: Success: no issues found in 39 source files.
+- Combined statement+branch coverage: `permissions/` **329/329 = 100.00%**, `tools/` **1411/1476 = 95.60%**, `agent/` **729/748 = 97.46%**.
+- New tests: `tests/test_switching_and_retry.py` (19 tests) cover 429/503 retries through `Agent.run`, Retry-After parsing, bounded retries, non-retryable errors, cancellation and Ctrl+C, OpenAI mapping, `/provider` and `/model` switching with history/grants/preset/config sync, missing-key prompt/cancel/error masking, `cli.main()` key storage without leaks, Gemini startup `/config` + `/context` 32000, cloud-preset warning, and Gemini/Ollama history formatting.
+
+### How to see it working (cmd.exe)
+1. `call D:\butter\.venv\Scripts\activate.bat`
+2. `cd /d D:\butter-sandbox`
+3. Create a sandbox file: `echo alpha=1 > D:\butter-sandbox\demo.txt` and `echo beta=2 >> D:\butter-sandbox\demo.txt`
+4. `butter --new --workspace D:\butter-sandbox`
+5. Type `Read demo.txt and state its contents in one sentence.` Expect `[tool] read_file(path='demo.txt')` then an answer with `alpha=1` and `beta=2`.
+6. Type `/model qwen2.5-coder:7b`. Expect `[provider] Switched to 'ollama' (model=qwen2.5-coder:7b, preset=qwen2.5-coder:7b, num_ctx=8192); history: ... messages, grants: ...`.
+7. Type `/config`. Expect `model` source `switch (/model)` and `num_ctx 8192` source `preset (qwen2.5-coder:7b)`.
+8. Type `/context`. Expect `window=8192 tok`.
+9. Optional key-path check: type `/provider gemini` (with `GEMINI_API_KEY` unset). Expect a hidden `GEMINI_API_KEY for provider 'gemini':` prompt and `Store this key in plaintext in ~/.butter/config.toml? Keyring is not used. [y/N]:`. Press Enter (the default is no) unless you want to save the key as plaintext. Type `/config` to see `gemini-3.5-flash-lite` and `num_ctx 32000` source `preset (default-cloud)`. Do not chat after switching to a cloud preset; type `/provider ollama` to switch back, or `exit`.
+10. Type `exit` (not `/exit`).
+11. Cleanup sandbox files: `del /q D:\butter-sandbox\demo.txt`; optional: `rmdir /s /q D:\butter-sandbox\.butter`.
+12. Press `n` on any edit you did not request.
+
+### Follow-ups
+- **Not done (not in roadmap 3.12):** `ContextOverflow` force-compaction-then-retry-once (Part 3 Section 17.2); `groq`/`openrouter` provider selection/base URLs; OpenAI key-required check; suppressing model narration before permission prompt; `[e]` explain; resumed-session old-history/tool-calling and rebuilding `messages[0]`; bare `/rule` usage; `AGENTS.md`/`.clinerules/` untrusted-content flag; unifying `/rules` + `/context` on `TokenEstimator`; calibration multiplier on static zones; permission-panel diff missing trailing newline; 3B unrequested `edit_file`; manual `/undo`; compact tool description accuracy on 3B; chat history saving messages verbatim.
+- **Done in 3.12 (removed from open list):** `/context` window vs `num_ctx`; cloud-preset-on-local-Ollama warning; `/provider` key prompting/storage; retry/backoff on `RateLimited` (429) and transient 503.
+- **Next:** Session 3.13 — `--offline` and `--no-web` enforcement.
