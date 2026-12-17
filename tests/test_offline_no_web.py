@@ -277,6 +277,7 @@ def test_agent_hides_and_blocks_network_tools(
     )
     kwargs: dict[str, Any] = {flag_name: True}
     agent = build_agent(workspace_path=tmp_path, provider=provider, **kwargs)
+    agent.executor.registry.unregister("web_search")
     agent.executor.registry.register(network_tool)
 
     visible_names = [tool.name for tool in agent._visible_tools()]
@@ -355,6 +356,7 @@ def test_agent_network_tool_visible_and_callable_when_online(tmp_path: Path) -> 
         provider=provider,
         prompt_fn=lambda _: "y",
     )
+    agent.executor.registry.unregister("web_search")
     agent.executor.registry.register(network_tool)
     assert "web_search" in [tool.name for tool in agent._visible_tools()]
     result = agent.run("search the web")

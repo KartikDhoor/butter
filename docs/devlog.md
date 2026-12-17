@@ -2160,6 +2160,281 @@ status=200 bytes=5396 time=1.04s
 - Keep the backend behind `SearchBackend`; a keyed backend can be added later without touching the tool or agent.
 - Revisit ADR-12 if DuckDuckGo Lite changes markup or rate-limits requests.
 
+## Session 4.2 — 2026-12-17
+
+**Roadmap:** Part 4, Phase 4, Session 4.2 — Goal: "web_search tool with permission preview of the exact query"; Done when: "Query is shown before anything leaves the machine".
+
+**Related spec:** Part 2 T7 (`web_search`: `Risk.NETWORK`, query preview, numbered results with 200-character snippets, `--offline`/`--no-web` hides the tool, always prompt, backend failure); Part 2 Section 7.1-7.2 (network tools always prompt; preview shows the query; never blanket network grants); Part 2 Section 14 (`[web] search_backend`); Part 3 Section 8.2 (registry filters `NETWORK` tools when offline); Part 3 Section 9 (executor and permission pipeline); ADR-12.
+
+**Prerequisite from ADR-12: burst test (2026-12-17, 15 queries, 1.5s spacing, user agent `Mozilla/5.0 (Windows NT 10.0; Win64; x64)`)**
+Verbatim output:
+
+~~~~text
+== DuckDuckGo Lite burst test: 15 queries, 1.5s spacing ==
+01 query='python pathlib' status=200 bytes=23759 results=10 challenge=False time=1.13s
+02 query='python dataclasses' status=200 bytes=23990 results=10 challenge=False time=0.80s
+03 query='python httpx timeout' status=200 bytes=23551 results=10 challenge=False time=0.94s
+04 query='pytest fixtures' status=202 bytes=15243 results=0 challenge=True time=0.17s
+05 query='git rebase vs merge' status=202 bytes=15233 results=0 challenge=True time=0.20s
+06 query='sqlite json1' status=202 bytes=15225 results=0 challenge=True time=0.18s
+07 query='javascript fetch api' status=202 bytes=15247 results=0 challenge=True time=0.19s
+08 query='css grid layout' status=202 bytes=15243 results=0 challenge=True time=0.20s
+09 query='docker compose volumes' status=202 bytes=15245 results=0 challenge=True time=0.20s
+10 query='powershell redirect stderr' status=202 bytes=15247 results=0 challenge=True time=0.18s
+11 query='bash set -euo pipefail' status=202 bytes=15232 results=0 challenge=True time=0.18s
+12 query='python argparse subcommands' status=202 bytes=15249 results=0 challenge=True time=0.21s
+13 query='windows task scheduler' status=202 bytes=15239 results=0 challenge=True time=0.27s
+14 query='json schema validation' status=202 bytes=15245 results=0 challenge=True time=0.27s
+15 query='markdown tables syntax' status=202 bytes=15239 results=0 challenge=True time=0.21s
+~~~~
+
+**Stop result:** DuckDuckGo Lite returned HTTP 200 with 10 results for queries 1-3, then HTTP 202 bot challenge pages with 0 results for queries 4-15. The ADR-12 decision was not supported. Implementation stopped before writing code and waited for the user decision.
+
+**Decision (user, after the stop):**
+- Supersede ADR-12 with ADR-13 (`docs/adr/ADR-13-search-backends.md`). ADR-12 status is now "Superseded by ADR-13"; its text is kept and the burst-test result (12 of 15 queries returned HTTP 202 challenge pages) is added.
+- Keyed backends in 4.2: Tavily and Exa.
+- SearXNG is ON HOLD: no code in 4.2. Recorded in ADR-13 as a deferred option (needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it), reachable later through `SearchBackend` and a future `[web] searxng_url` setting. Added an unchecked follow-up in `docs/progress.md` under Phase 4.
+- Default backend: none. If no backend is configured, `web_search` returns a clear error naming the settings to add. No search leaves the machine without a configured backend.
+- `DuckDuckGoLiteBackend` stays in code, is not the default, and is documented as unreliable (blocked after 3 queries). Its tests stay.
+
+**Official API docs read for ADR-13 (no fields guessed):**
+- Tavily endpoint: <https://docs.tavily.com/documentation/api-reference/endpoint/search> — `POST https://api.tavily.com/search`, `Authorization: Bearer <key>`, body `query` plus optional `max_results`; response `results[].title`, `url`, `content`; documented errors 400/401/422/429/432/433/434/500; 429 may include `Retry-After`.
+- Tavily headers: <https://docs.tavily.com/documentation/api-headers>.
+- Exa endpoint: <https://exa.ai/docs/reference/search> — `POST https://api.exa.ai/search`, `x-api-key: <key>` (Bearer also allowed), body `query`, `numResults`, `type` (the docs cURL example uses `"auto"`; the implementation sends `"lite"` for cost, see below), `contents.highlights: true`; response `results[].title`, `url`, `highlights[]`, `text`; documented errors 400/401/402/403/429/500/503.
+- Exa quickstart: <https://exa.ai/docs/search/quickstart>.
+
+**Implementation:**
+- `src/butter/search_backend.py`: added `TavilyBackend` and `ExaBackend` behind `SearchBackend`; added shared `_post_json`, `_raise_for_status`, `_decode_json`, `_clean_snippet`, `_clamp_limit` helpers. Default backend is none: `create_search_backend(None/"")` raises a clear setup error naming `[web] search_backend`, `BUTTER_TAVILY_API_KEY` / `BUTTER_EXA_API_KEY`, and `[web] tavily_api_key` / `exa_api_key`. Missing or blank keys fail before any request. Status mapping: 401/403 bad key (names env/config key, never the key), 402 out of credits, 429 rate limit (includes `Retry-After` seconds when present), 432 `Tavily plan usage limit reached (HTTP 432).`, 433 `Tavily pay-as-you-go limit reached (HTTP 433).`, 5xx server error, other non-200 rejected request (434 stays generic `Tavily rejected the request (HTTP 434).`), plus timeout, network failure (type name only), malformed JSON, and JSON with a missing/non-list `results`. Error messages never include the key. Exa request body sends `type: "lite"` with `query`, `numResults`, and `contents.highlights: true` only (cost: the free tier is counted in Lite searches; `lite` rejects other parameters). Snippets are normalized and capped at 200 characters. `DuckDuckGoLiteBackend` remains available as `duckduckgo-lite` and is no longer the default. Note on retry: the existing 429/503 retry loop is inside the provider chat path and does not apply to synchronous tool backends, so 429 returns a clear error with `Retry-After` when supplied.
+- `src/butter/config.py`: added `search_backend`, `tavily_api_key`, `exa_api_key` fields; `[web]` section keys are read from TOML/JSON layers (flat keys still work); env `BUTTER_SEARCH_BACKEND`, `BUTTER_TAVILY_API_KEY`, `BUTTER_EXA_API_KEY` use the existing layer precedence. `[web]` project/global overrides keep source labels.
+- `src/butter/session/audit.py`: `tavily_api_key` and `exa_api_key` are treated as sensitive field names, so `/config` shows `***REDACTED***`.
+- `src/butter/tools/web_search.py`: new `WebSearchTool` (`name="web_search"`, `Risk.NETWORK`, always prompts, `query` required, `max_results` default 5/max 8). `preview()` shows the backend name and the exact query (`backend: ...` / `query: ...`). Returns a numbered list with title, URL, and 200-character snippet; empty query rejected; no configured backend or missing key returns a clear error; backend failures suggest configuring another backend. `secrets` property exposes configured keys for CLI masking.
+- `src/butter/tools/__init__.py`: export `WebSearchTool`.
+- `src/butter/cli.py`: `build_agent()` accepts and passes `[web]` settings, registers `WebSearchTool` in the default stack, registers search keys as audit/CLI secrets, and `main()` passes loaded config values. `_provider_secrets()` now includes tool secrets for terminal masking. `--offline` / `--no-web` hide `web_search` through `registry.for_model()` and the agent loop still blocks any direct network tool call.
+- `--offline`/`--no-web` and permission engine behavior were not weakened: `web_search` is hidden from the model under both flags, blocked in the agent loop with the existing message, and always asks with options `[y] [n] [x]` (no `[a]` blanket network grant).
+
+**Tests:**
+- Added `tests/test_web_search.py` (36 tests): Tavily/Exa request headers and payloads (Exa body asserts `type: "lite"`), response parsing, snippet cap and clamping, factory/no-backend/missing-key errors, HTTP 401/402/403/429/400/432/433/434/5xx mapping (432/433 specific limit messages, 434 generic, planted key not in messages), Retry-After, timeout, network failure, malformed JSON/shape, tool preview/formatting/errors/secrets, permission pipeline prompt/deny/no blanket grant, real Tavily and Exa backends on an `httpx.MockTransport` request counter through the permission pipeline (counter 0 after prompt `n`, 1 after `y`), offline/no-web hiding and blocking, `[web]` TOML/JSON config, and `cli.main()` leak tests with planted non-pattern keys for `BUTTER_TAVILY_API_KEY` and `[web] exa_api_key` (stdout/stderr/logs checked, `/config` redacted). All tests use `httpx.MockTransport` or saved/fake responses; no live network in tests.
+- Added `tests/test_tools_coverage_edges.py` (6 tests) for existing `tools/` coverage gaps (path fallback, OSError branches, wildcard search, invalid repairs, compact non-dict schema).
+- Updated `tests/test_search_backend.py` factory test for no-default behavior and keyed backend creation; DuckDuckGo Lite tests kept. Updated `tests/test_offline_no_web.py` to unregister the real `web_search` before registering its dummy stub.
+
+**Checks (`.venv`):**
+- `python -m pytest -q`: **551 passed, 3 skipped, 0 failed** (42.11s)
+- `ruff check .`: All checks passed.
+- `mypy src/butter`: Success, no issues in 41 source files.
+- Combined statement+branch coverage: `permissions/` **329/329 = 100.00%** (stmt 239/239, branches 90/90); `tools/` **1484/1530 = 96.99%** (stmt 1105/1130, branches 379/400); `agent/` **758/780 = 97.18%** (stmt 560/570, branches 198/210). `search_backend.py`: **277/277 = 100.00%** (stmt 201/201, branches 76/76). Floors met: permissions 100%, tools >= 96.5% for this session (floor 95.5%), agent >= 96%.
+
+**Live [HW] check — qwen2.5-coder:3b (1 run seen):**
+- Command used (Git Bash; no `[web]` backend configured, no Tavily/Exa keys set): `printf 'Use the web_search tool to search the web for python pathlib documentation.\ny\nexit\n' | .venv/Scripts/butter.exe --new --workspace D:/butter-sandbox --model qwen2.5-coder:3b chat 2>&1`
+- Verbatim output:
+
+~~~~text
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 3 | workspace: D:/butter-sandbox
+[rules] Loaded compatibility rules from .clinerules/, AGENTS.md (create .butter/rules/ to override).
+[session] Started new session 20261217_174225_5934b8.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> 
+[tool] web_search(query='python pathlib documentation', max_results=10)
+       -> [error] Schema validation error for tool 'web_search': Value 10 is greater than maximum 
+┌─────────────────────── Permission Required (NETWORK) ───────────────────────┐
+│ Tool: web_search                                                            │
+│ Risk: network                                                               │
+│ Preview: web_search:                                                        │
+│   backend: none (not configured)                                            │
+│   query: python pathlib documentation                                       │
+│ Reason: Confirmation required for network tool.                             │
+│                                                                             │
+│ [y] allow once  [n] deny  [x] deny and stop                                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+Allow? [y/n/x]: 
+[tool] web_search(max_results=8, query='python pathlib documentation')
+       -> [error] web_search is not ready: web_search has no search backend configured. Add search
+It seems like the `web_search` tool is not configured to use a search backend. To proceed, you need to configure one of the available backends, such as Tavily or Exa. You can do this by editing your Butter configuration file (`~/.butter/config.toml`) and setting up the appropriate API key.
+
+Here's how you can add Tavily as a search backend:
+
+1. Open your `~/.butter/config.toml` file in a text editor.
+2. Add or update the `[web]` section to include the Tavily configuration:
+   ```toml
+   [web]
+   search_backend = "tavily"
+   tavily_api_key = "<your-tavily-api-key>"
+   ```
+3. Save the changes and restart Butter if it's running.
+
+Once configured, you should be able to use the `web_search` tool without encountering the schema validation error.
+butter> Goodbye!
+~~~~
+
+- Result: the 3B model saw `web_search`, first called it with `max_results=10` (rejected by the schema max 8), then called it with `max_results=8`; the permission preview showed `backend: none (not configured)` and the exact query `python pathlib documentation`; after `y`, the tool returned the no-backend setup error. No network request was made. Note for follow-up: 3B tried `max_results=10`, above the Part 2 T7 max of 8.
+- No Tavily or Exa live run was done by the assistant; commands for the user are below and in the final response.
+
+**User live [HW] check — qwen2.5-coder:3b, Exa backend (user-provided cmd.exe output, 1 run seen, 2026-12-17):**
+- Command used (cmd.exe in `D:\butter-sandbox`, `BUTTER_SEARCH_BACKEND=exa`, keys in the shell only): `(echo /config& echo Use the web_search tool to search the web for python pathlib documentation.& echo y& echo exit) | butter --new --workspace D:\butter-sandbox --model qwen2.5-coder:3b chat > hw_42_exa.txt 2>&1` then `type hw_42_exa.txt`.
+- Verbatim output:
+
+~~~~text
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 3 | workspace: D:/butter-sandbox
+[rules] Loaded compatibility rules from .clinerules/, AGENTS.md (create .butter/rules/ to override).
+[session] Started new session 20261217_175934_e58745.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> Key             Value                   Source
+--------------  ----------------------  --------------------
+provider        ollama                  default
+model           qwen2.5-coder:3b        flag
+mode            ask                     default
+num_ctx         6144                    preset (qwen2.5-coder:3b)
+max_turns       15                      default
+temperature     0.2                     default
+keep_alive      10m                     default
+ollama_url      http://localhost:11434  default
+offline         False                   default
+no_web          False                   default
+search_backend  exa                     env (BUTTER_SEARCH_BACKEND)
+tavily_api_key  ***REDACTED***          env (BUTTER_TAVILY_API_KEY)
+exa_api_key     ***REDACTED***          env (BUTTER_EXA_API_KEY)
+butter> +----------------------- Permission Required (NETWORK) -----------------------+
+| Tool: web_search                                                            |
+| Risk: network                                                               |
+| Preview: web_search:                                                        |
+|   backend: exa                                                              |
+|   query: python pathlib documentation                                       |
+| Reason: Confirmation required for network tool.                             |
+|                                                                             |
+| [y] allow once  [n] deny  [x] deny and stop                                 |
++-----------------------------------------------------------------------------+
+Allow? [y/n/x]:
+[tool] web_search(query='python pathlib documentation', max_results=1)
+       -> ok (3 lines, 329 chars)
++------------------------ Permission Required (WRITE) ------------------------+
+| Tool: write_file                                                            |
+| Risk: write                                                                 |
+| Preview: New file utils.py (7 lines):                                       |
+| from pathlib import Path                                                    |
+|                                                                             |
+| # Example usage of pathlib module                                           |
+| if __name__ == '__main__':                                                  |
+|     path = Path('example.txt')                                              |
+|     print(path.exists())                                                     |
+|     path.write_text('Hello, World!')                                         |
+| Reason: Confirmation required for write tool.                               |
+|                                                                             |
+| [y] allow once  [n] deny  [a] always allow  [x] deny and stop               |
++-----------------------------------------------------------------------------+
+Allow? [y/n/a/x]: Invalid choice 'exit'. Enter one of [a/n/x/y].
+Allow? [y/n/a/x]:
+[tool] write_file(path='utils.py', content="from pathlib import Path\n\n# Example usage of pathlib module\nif __name__ == '__main__':\n    path = Path('example.txt')\n    print(path.exists())\n    path.write_text('Hello, World!')\n")
+       -> [error] Permission denied for tool 'write_file': user-denied
+It seems that you don't have permission to write files in the current directory. To proceed, you can try running the command with administrative privileges or change the directory to one where you have write permissions. Here's how you can do it:
+
+1. **Run as Administrator**: Right-click on your computer and select "Properties". Go to the "Security" tab, click "Advanced", then "Change User Account Control settings". Set it to "Never notify" or "Low" if you're comfortable with that level of security.
+
+2. **Change Directory**: Navigate to a directory where you have write permissions using the `cd` command in your terminal. For example:
+   ```bash
+   cd D:/butter-sandbox/utils
+   ```
+
+3. **Try Writing Again**: Once you've changed directories, try running the `write_file` command again.
+
+If you're still facing issues, please provide more details about your environment and permissions settings.
+butter>
+Exiting Butter.
+~~~~
+
+- Result: `/config` showed `search_backend exa` (`env (BUTTER_SEARCH_BACKEND)`) and both `tavily_api_key` / `exa_api_key` as `***REDACTED***`. The permission preview showed `backend: exa` and the exact query `python pathlib documentation` before anything ran. After `y`, the Exa request ran and `web_search` returned `ok (3 lines, 329 chars)`. The 3B model then requested an unrequested `write_file` of `utils.py`; the user denied it (`user-denied`) and no file was written. This is the existing 3B unrequested-`edit_file` follow-up, now seen with `write_file`. The 3B model misinterpreted the denial as a filesystem-permission problem in its final answer.
+- Note: the output tail has the full tool result (`ok (3 lines, 329 chars)`) but not the result text itself; the Exa query completed and returned results.
+
+**User live [HW] check, Exa backend, type lite (user-provided cmd.exe output, 1 run seen, 2026-12-17):**
+- Command used (cmd.exe in `D:\butter-sandbox`, `BUTTER_SEARCH_BACKEND=exa`, keys in the shell only): `(echo /config& echo Use the web_search tool to search the web for python pathlib documentation.& echo y& echo exit) | butter --new --workspace D:\butter-sandbox --model qwen2.5-coder:3b chat > hw_42_exa.txt 2>&1` then `type hw_42_exa.txt`.
+- Verbatim output:
+
+~~~~text
+Butter v0.1.0 | model: qwen2.5-coder:3b | rules: 3 | workspace: D:/butter-sandbox
+[rules] Loaded compatibility rules from .clinerules/, AGENTS.md (create .butter/rules/ to override).
+[session] Started new session 20261217_181645_867965.
+Type a prompt to begin, or 'exit' / Ctrl+C to quit.
+
+butter> Key             Value                   Source
+--------------  ----------------------  --------------------
+provider        ollama                  default
+model           qwen2.5-coder:3b        flag
+mode            ask                     default
+num_ctx         6144                    preset (qwen2.5-coder:3b)
+max_turns       15                      default
+temperature     0.2                     default
+keep_alive      10m                     default
+ollama_url      http://localhost:11434  default
+offline         False                   default
+no_web          False                   default
+search_backend  exa                     env (BUTTER_SEARCH_BACKEND)
+tavily_api_key  ***REDACTED***          env (BUTTER_TAVILY_API_KEY)
+exa_api_key     ***REDACTED***          env (BUTTER_EXA_API_KEY)
+butter> 
+[tool] web_search(query='python pathlib documentation', max_results=10)
+       -> [error] Schema validation error for tool 'web_search': Value 10 is greater than maximum 
++----------------------- Permission Required (NETWORK) -----------------------+
+| Tool: web_search                                                            |
+| Risk: network                                                               |
+| Preview: web_search:                                                        |
+|   backend: exa                                                              |
+|   query: python pathlib documentation                                       |
+| Reason: Confirmation required for network tool.                             |
+|                                                                             |
+| [y] allow once  [n] deny  [x] deny and stop                                 |
++-----------------------------------------------------------------------------+
+Allow? [y/n/x]: 
+[tool] web_search(max_results=8, query='python pathlib documentation')
+       -> ok (24 lines, 2527 chars)
+The web search returned 8 results for "python pathlib documentation". Here are the first few:
+
+1. **[pathlib ù Object-oriented filesystem paths ù Python 3.15.3 documentation](https://docs.python.org/3/library/pathlib.html)**
+   - Provides classes to represent abstract paths and concrete paths with operations that have semantic meaning.
+
+2. **[Lib/pathlib/__init__.py](https://github.com/python/cpython/blob/main/Lib/pathlib/__init__.py)**
+   - Contains the source code for the `pathlib` module, which provides object-oriented filesystem path classes.
+
+3. **[File and Directory Access ù Python 3.15.3 documentation](https://docs.python.org/3/library/filesys.html)**
+   - Describes how to access files and directories using Python's built-in modules.
+
+4. **[Unified Filesystem Operations with Python's Pathlib Module - Philipp K. Janert, Ph.D.](https://janert.me/blog/2026/unified-filesystem-operations-with-pythons-pathlib-module/)**
+   - Explains how to use the `pathlib` module for unified filesystem operations.
+
+These resources should provide a good starting point for understanding the `pathlib` module in Python.
+butter> Goodbye!
+~~~~
+
+- Result: `/config` showed `search_backend exa` (`env (BUTTER_SEARCH_BACKEND)`) and both `tavily_api_key` and `exa_api_key` as `***REDACTED***`. The first call `max_results=10` was rejected by the schema (no prompt, no request). The NETWORK permission panel showed `backend: exa` and the exact query `python pathlib documentation` before the request. The retry with `max_results=8` returned `ok (24 lines, 2527 chars)`. No unrequested tool calls this run. The `ù` in titles is probably a code-page display artifact of the redirected file (not investigated; the file has byte `0x97` where the title separator is).
+
+**Open follow-ups in `docs/session-invariants.md`:**
+- Done in 4.2: none of the listed open follow-ups (the roadmap puts no listed open follow-up in 4.2).
+- Not done: permission narration suppression, `[e]` explain, resumed-session old-history/tool-calling and rebuilding `messages[0]`, bare `/rule` usage, `AGENTS.md`/`.clinerules/` untrusted flag, unifying `/rules` + `/context` on `TokenEstimator`, calibration multiplier on static zones, permission-panel trailing newline, 3B unrequested `edit_file`, manual `/undo`, compact tool description accuracy on 3B, chat history saving messages verbatim, `ContextOverflow` force-compaction-retry, Gemini signed-tool-call live test, and all other invariant follow-ups.
+- New follow-up (deferred, not in 4.2): SearXNG backend (self-hosted instance with `json` enabled in `settings.yml`; needs future `[web] searxng_url`; upstream engines can still block it). Added unchecked in `docs/progress.md` under Phase 4.
+
+**How to see it working (cmd.exe)**
+1. `call D:\butter\.venv\Scripts\activate.bat`
+2. `cd /d D:\butter-sandbox`
+3. No backend configured (manual default check): `butter --new --workspace D:\butter-sandbox --model qwen2.5-coder:3b chat`
+4. Type `Use the web_search tool to search the web for python pathlib documentation.` Expected: a NETWORK permission panel with `backend: none (not configured)` and `query: python pathlib documentation` before anything runs. Press `y`; expected: `web_search is not ready: web_search has no search backend configured...` (no network request). Press `n` to deny if you do not want the check. Type `exit` (not `/exit`). Press `n` on any edit you did not request. If you switch to a cloud preset, do not chat after switching.
+5. Search backends in 4.2 are keyed; no live Tavily/Exa query was run by the assistant. To run one query per backend in your cmd.exe (keys stay in your shell only; do not save the key in a file):
+   ```
+   call D:\butter\.venv\Scripts\activate.bat
+   cd /d D:\butter-sandbox
+   set BUTTER_SEARCH_BACKEND=tavily
+   set BUTTER_TAVILY_API_KEY=<your Tavily key>
+   (echo Use the web_search tool to search the web for python pathlib documentation. & echo y & echo exit) | butter --new --workspace D:\butter-sandbox --model qwen2.5-coder:3b chat > hw_42_tavily.txt 2>&1
+   type hw_42_tavily.txt
+   ```
+   ```
+   call D:\butter\.venv\Scripts\activate.bat
+   cd /d D:\butter-sandbox
+   set BUTTER_SEARCH_BACKEND=exa
+   set BUTTER_EXA_API_KEY=<your Exa key>
+   (echo Use the web_search tool to search the web for python pathlib documentation. & echo y & echo exit) | butter --new --workspace D:\butter-sandbox --model qwen2.5-coder:3b chat > hw_42_exa.txt 2>&1
+   type hw_42_exa.txt
+   ```
+   Expected: permission panel shows `backend: tavily` or `backend: exa` and the exact query before the request; then numbered title/URL/snippet results. Cleanup output files: `del /q D:\butter-sandbox\hw_42_tavily.txt D:\butter-sandbox\hw_42_exa.txt`. No manual sandbox test files are needed for this session; `.butter` sessions/logs are created by Butter.
+
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [x] **Session 3.1 (2026-12-06):** Config schema + layered loader (defaults, global, project, env, flags) and `/config` command
 - [x] **Session 3.2 (2026-12-12):** Rules loader (discovery, front matter, precedence, budget report, mtime cache) and `/rules` / `/rule` commands

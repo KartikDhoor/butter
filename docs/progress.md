@@ -75,8 +75,10 @@
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 ## Phase 4: Web Tools and Session Memory (12 sessions)
-- [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md`
-- [ ] Sessions 4.2 to 4.12
+- [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md` (later superseded by ADR-13 after the 4.2 burst test: 12 of 15 queries returned HTTP 202 challenge pages)
+- [x] Session 4.2 (2026-12-17): `web_search` tool with exact-query/backend permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; keyed Tavily and Exa backends behind `SearchBackend`, `[web] search_backend` + key config/env with masking, no default backend, clear errors; live 3B checks (assistant: no-backend preview, 1 run; user: Exa backend query with type "lite" returned ok, 1 run; first max_results=10 rejected by schema, retry with max_results=8 returned ok); ADR-13 in `docs/adr/ADR-13-search-backends.md`
+- [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2)
+- [ ] Sessions 4.3 to 4.12
 
 ## Phase 5: TUI and MCP (18 sessions)
 - [ ] Sessions 5.1 to 5.18

@@ -38,6 +38,8 @@ _SENSITIVE_FIELD_NAMES: frozenset[str] = frozenset(
     {
         "api_key",
         "apikey",
+        "tavily_api_key",
+        "exa_api_key",
         "secret",
         "secret_key",
         "token",

@@ -35,6 +35,9 @@ class ButterConfig:
     ollama_url: str = "http://localhost:11434"
     offline: bool = False
     no_web: bool = False
+    search_backend: str = ""
+    tavily_api_key: str = ""
+    exa_api_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,7 +59,32 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "ollama_url": str,
     "offline": bool,
     "no_web": bool,
+    "search_backend": str,
+    "tavily_api_key": str,
+    "exa_api_key": str,
 }
+
+_WEB_FIELDS: tuple[str, ...] = (
+    "search_backend",
+    "tavily_api_key",
+    "exa_api_key",
+)
+
+
+def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
+    """Collect flat keys and `[web]` section keys from one config layer."""
+    values = {
+        key: raw
+        for key, raw in data.items()
+        if key in _FIELD_TYPES and raw is not None
+    }
+    web = data.get("web")
+    if isinstance(web, dict):
+        for key in _WEB_FIELDS:
+            raw = web.get(key)
+            if raw is not None:
+                values[key] = raw
+    return values
 
 
 def _coerce_value(key: str, raw: Any) -> Any:
@@ -110,18 +138,16 @@ def load_config(
     # 2. Global config
     g_dir = global_config_dir if global_config_dir is not None else (Path.home() / ".butter")
     g_data, g_path = _read_config_file(g_dir)
-    for key, raw in g_data.items():
-        if key in _FIELD_TYPES and raw is not None:
-            values[key] = _coerce_value(key, raw)
-            sources[key] = f"global ({g_path})"
+    for key, raw in _layer_values(g_data).items():
+        values[key] = _coerce_value(key, raw)
+        sources[key] = f"global ({g_path})"
 
     # 3. Project config
     if workspace_root is not None:
         p_data, p_path = _read_config_file(workspace_root / ".butter")
-        for key, raw in p_data.items():
-            if key in _FIELD_TYPES and raw is not None:
-                values[key] = _coerce_value(key, raw)
-                sources[key] = f"project ({p_path})"
+        for key, raw in _layer_values(p_data).items():
+            values[key] = _coerce_value(key, raw)
+            sources[key] = f"project ({p_path})"
 
     # 4. Environment variables (BUTTER_<KEY>)
     env_map = env if env is not None else os.environ

@@ -11,8 +11,10 @@ from butter import search_backend
 from butter.search_backend import (
     DDG_LITE_URL,
     DuckDuckGoLiteBackend,
+    ExaBackend,
     SearchBackendError,
     SearchResult,
+    TavilyBackend,
     create_search_backend,
 )
 
@@ -172,7 +174,16 @@ def test_search_raises_when_no_results_parse() -> None:
 
 
 def test_create_search_backend_known_and_unknown() -> None:
-    assert isinstance(create_search_backend(), DuckDuckGoLiteBackend)
     assert isinstance(create_search_backend(" DUCKDUCKGO-LITE "), DuckDuckGoLiteBackend)
+    assert isinstance(create_search_backend("tavily", tavily_api_key="tvly-test"), TavilyBackend)
+    assert isinstance(create_search_backend("exa", exa_api_key="exa-test"), ExaBackend)
+    with pytest.raises(SearchBackendError, match="no search backend configured"):
+        create_search_backend()
+    with pytest.raises(SearchBackendError, match="no search backend configured"):
+        create_search_backend("  ")
+    with pytest.raises(SearchBackendError, match="BUTTER_TAVILY_API_KEY"):
+        create_search_backend("tavily")
+    with pytest.raises(SearchBackendError, match="BUTTER_EXA_API_KEY"):
+        create_search_backend("exa")
     with pytest.raises(ValueError, match="Unknown search backend"):
         create_search_backend("missing-backend")

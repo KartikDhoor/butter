@@ -24,6 +24,7 @@ from butter.tools.validator import (
     validate_arguments,
     validate_schema,
 )
+from butter.tools.web_search import WebSearchTool
 
 __all__ = [
     "AuditEntry",
@@ -45,6 +46,7 @@ __all__ = [
     "ToolExecutor",
     "ToolNotFoundError",
     "ToolRegistry",
+    "WebSearchTool",
     "WriteFileTool",
     "create_default_registry",
     "find_error_hint",

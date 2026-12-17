@@ -25,7 +25,7 @@ Update docs/progress.md and docs/devlog.md. Show the diff. Add a "How to see it 
 - Unifying `/rules` + `/context` on `TokenEstimator`.
 - Calibration multiplier on static zones.
 - Permission-panel diff missing trailing newline.
-- 3B unrequested `edit_file`.
+- 3B unrequested `edit_file` / `write_file` (seen in the 4.2 Exa live run: unrequested `write_file` of `utils.py`, denied by the user).
 - Manual `/undo`.
 - Compact tool description accuracy on 3B.
 - Chat history saving messages verbatim (session files are not audit logs).

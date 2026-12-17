@@ -1,6 +1,6 @@
 # ADR-12: Default no-key search backend — DuckDuckGo Lite
 
-- Status: Accepted
+- Status: Superseded by ADR-13
 - Date: 2026-12-17
 - Session: 4.1
 - Spec: Part 2 T7 (`web_search`), Part 3 Section 24.3 ("Search backend: which no-key backend is stable enough in practice? Needs a one-evening experiment in Phase 4 before committing.")
@@ -25,7 +25,13 @@ unless noted. Raw output is in `docs/devlog.md`, Session 4.1.
 | DuckDuckGo Instant Answer API (`https://api.duckduckgo.com/?q=...&format=json&no_html=1`) | GET | HTTP 200 JSON, empty heading, 0 related topics for a general query. Not a general web search index. |
 | Mojeek HTML (`https://www.mojeek.com/search?q=...`) | GET | HTTP 403 with a short user agent; HTTP 200 with a `Captcha` page and no results with the full user agent. |
 
-## Decision
+## Burst-test result (2026-12-17, Session 4.2)
+
+A 15-query burst test with 1.5s spacing returned HTTP 200 with 10 results for
+queries 1-3, then HTTP 202 bot challenge pages with 0 results for queries 4-15
+(12 of 15 queries). The verbatim output is in `docs/devlog.md`, Session 4.2.
+
+## Decision (superseded by ADR-13)
 
 Use the DuckDuckGo Lite HTML endpoint as the v1.0 default no-key backend.
 

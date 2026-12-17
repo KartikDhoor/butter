@@ -1,15 +1,15 @@
-"""Pluggable search backend interface and default no-key backend (Session 4.1).
+"""Pluggable search backend interface and backends (Sessions 4.1 and 4.2).
 
-Implements Part 2 T7 (web_search backend isolation) and Part 3 Section 24.3
-(open technical question on the no-key search backend). The backend decision is
-recorded in docs/adr/ADR-12-search-backend.md.
+Implements Part 2 T7 (web_search backend isolation) and Part 3 Section 24.3.
+The current backend decision is recorded in
+docs/adr/ADR-13-search-backends.md.
 """
 
 from __future__ import annotations
 
 import html
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -19,6 +19,8 @@ DEFAULT_MAX_RESULTS = 5
 MAX_RESULTS_LIMIT = 8
 SNIPPET_LIMIT = 200
 DDG_LITE_URL = "https://lite.duckduckgo.com/lite/"
+TAVILY_URL = "https://api.tavily.com/search"
+EXA_URL = "https://api.exa.ai/search"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 
 
@@ -58,8 +60,108 @@ def _decode_result_url(href: str) -> str:
     return raw
 
 
+def _clamp_limit(max_results: int) -> int:
+    """Clamp requested result count to the supported 1..8 range."""
+    return max(1, min(max_results, MAX_RESULTS_LIMIT))
+
+
+def _clean_snippet(text: Any) -> str:
+    """Normalize whitespace and cap a snippet at 200 characters."""
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())[:SNIPPET_LIMIT]
+
+
+def _post_json(
+    client: httpx.Client | None,
+    *,
+    backend_name: str,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+) -> httpx.Response:
+    """POST JSON to a search backend and turn network failures into clear errors."""
+    try:
+        if client is None:
+            with httpx.Client(timeout=timeout, follow_redirects=True) as active:
+                return active.post(url, json=payload, headers=headers)
+        return client.post(url, json=payload, headers=headers)
+    except httpx.TimeoutException as exc:
+        raise SearchBackendError(
+            f"{backend_name} search request timed out. Check your network and try again."
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise SearchBackendError(
+            f"{backend_name} search request failed ({type(exc).__name__})."
+        ) from exc
+
+
+def _raise_for_status(
+    response: httpx.Response,
+    *,
+    backend_name: str,
+    env_var: str,
+    config_key: str,
+) -> None:
+    """Map HTTP status codes to clear search backend errors."""
+    status = response.status_code
+    if status == 200:
+        return
+    if status in (401, 403):
+        raise SearchBackendError(
+            f"{backend_name} rejected the API key (HTTP {status}). "
+            f"Check {env_var} or {config_key} under [web] in ~/.butter/config.toml."
+        )
+    if status == 402:
+        raise SearchBackendError(
+            f"{backend_name} account is out of credits (HTTP 402). Check your account balance."
+        )
+    if status == 429:
+        retry_after = response.headers.get("Retry-After")
+        hint = f" Retry after {retry_after} seconds." if retry_after else ""
+        raise SearchBackendError(
+            f"{backend_name} rate limit exceeded (HTTP 429).{hint} Try again later."
+        )
+    if status == 432:
+        raise SearchBackendError(
+            f"Tavily plan usage limit reached (HTTP {status}). "
+            "Check your plan usage or upgrade."
+        )
+    if status == 433:
+        raise SearchBackendError(
+            f"Tavily pay-as-you-go limit reached (HTTP {status}). "
+            "Check your account billing or upgrade."
+        )
+    if 500 <= status <= 599:
+        raise SearchBackendError(
+            f"{backend_name} server error (HTTP {status}). Try again later."
+        )
+    raise SearchBackendError(
+        f"{backend_name} rejected the request (HTTP {status})."
+    )
+
+
+def _decode_json(response: httpx.Response, backend_name: str) -> dict[str, Any]:
+    """Parse a JSON object response or raise a clear malformed-JSON error."""
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise SearchBackendError(
+            f"{backend_name} returned malformed JSON."
+        ) from exc
+    if not isinstance(data, dict):
+        raise SearchBackendError(f"{backend_name} returned malformed JSON (expected an object).")
+    results = data.get("results")
+    if not isinstance(results, list):
+        raise SearchBackendError(
+            f"{backend_name} returned malformed JSON (missing results list)."
+        )
+    return data
+
+
 class DuckDuckGoLiteBackend:
-    """No-key backend that parses the DuckDuckGo Lite HTML search page."""
+    """Unreliable no-key backend that parses DuckDuckGo Lite HTML results."""
 
     name = "duckduckgo-lite"
 
@@ -72,7 +174,7 @@ class DuckDuckGoLiteBackend:
         clean_query = query.strip()
         if not clean_query:
             raise ValueError("search query must not be empty")
-        limit = max(1, min(max_results, MAX_RESULTS_LIMIT))
+        limit = _clamp_limit(max_results)
         headers = {"User-Agent": USER_AGENT}
         try:
             if self._client is None:
@@ -129,17 +231,177 @@ class DuckDuckGoLiteBackend:
         return results
 
 
-_BACKENDS: dict[str, type[DuckDuckGoLiteBackend]] = {
-    "default": DuckDuckGoLiteBackend,
+class TavilyBackend:
+    """Keyed search backend using the Tavily Search API."""
+
+    name = "tavily"
+    env_var = "BUTTER_TAVILY_API_KEY"
+    config_key = "tavily_api_key"
+
+    def __init__(
+        self,
+        api_key: str,
+        client: httpx.Client | None = None,
+        timeout: float = 20.0,
+    ) -> None:
+        key = api_key.strip()
+        if not key:
+            raise SearchBackendError(
+                "Tavily search backend requires an API key. Set BUTTER_TAVILY_API_KEY "
+                "or add tavily_api_key under [web] in ~/.butter/config.toml."
+            )
+        self._api_key = key
+        self._client = client
+        self._timeout = timeout
+
+    def search(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[SearchResult]:
+        """Search Tavily and map results[].title/url/content to SearchResult."""
+        clean_query = query.strip()
+        if not clean_query:
+            raise ValueError("search query must not be empty")
+        limit = _clamp_limit(max_results)
+        payload = {"query": clean_query, "max_results": limit}
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        response = _post_json(
+            self._client,
+            backend_name="Tavily",
+            url=TAVILY_URL,
+            payload=payload,
+            headers=headers,
+            timeout=self._timeout,
+        )
+        _raise_for_status(
+            response,
+            backend_name="Tavily",
+            env_var=self.env_var,
+            config_key=self.config_key,
+        )
+        data = _decode_json(response, "Tavily")
+        results: list[SearchResult] = []
+        for item in data["results"][:limit]:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            if not isinstance(url, str):
+                continue
+            title = item.get("title")
+            results.append(
+                SearchResult(
+                    title=title if isinstance(title, str) else "",
+                    url=url,
+                    snippet=_clean_snippet(item.get("content")),
+                )
+            )
+        return results
+
+
+class ExaBackend:
+    """Keyed search backend using the Exa Search API."""
+
+    name = "exa"
+    env_var = "BUTTER_EXA_API_KEY"
+    config_key = "exa_api_key"
+
+    def __init__(
+        self,
+        api_key: str,
+        client: httpx.Client | None = None,
+        timeout: float = 20.0,
+    ) -> None:
+        key = api_key.strip()
+        if not key:
+            raise SearchBackendError(
+                "Exa search backend requires an API key. Set BUTTER_EXA_API_KEY "
+                "or add exa_api_key under [web] in ~/.butter/config.toml."
+            )
+        self._api_key = key
+        self._client = client
+        self._timeout = timeout
+
+    def search(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[SearchResult]:
+        """Search Exa and map results[].title/url/highlights (or text) to SearchResult."""
+        clean_query = query.strip()
+        if not clean_query:
+            raise ValueError("search query must not be empty")
+        limit = _clamp_limit(max_results)
+        payload: dict[str, Any] = {
+            "query": clean_query,
+            "numResults": limit,
+            "type": "lite",
+            "contents": {"highlights": True},
+        }
+        headers = {
+            "x-api-key": self._api_key,
+            "Content-Type": "application/json",
+        }
+        response = _post_json(
+            self._client,
+            backend_name="Exa",
+            url=EXA_URL,
+            payload=payload,
+            headers=headers,
+            timeout=self._timeout,
+        )
+        _raise_for_status(
+            response,
+            backend_name="Exa",
+            env_var=self.env_var,
+            config_key=self.config_key,
+        )
+        data = _decode_json(response, "Exa")
+        results: list[SearchResult] = []
+        for item in data["results"][:limit]:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            if not isinstance(url, str):
+                continue
+            title = item.get("title")
+            highlights = item.get("highlights")
+            snippet_text: Any = item.get("text")
+            if isinstance(highlights, list) and highlights:
+                snippet_text = " ".join(h for h in highlights if isinstance(h, str))
+            results.append(
+                SearchResult(
+                    title=title if isinstance(title, str) else "",
+                    url=url,
+                    snippet=_clean_snippet(snippet_text),
+                )
+            )
+        return results
+
+
+_BACKENDS: dict[str, type[DuckDuckGoLiteBackend] | type[TavilyBackend] | type[ExaBackend]] = {
     "duckduckgo-lite": DuckDuckGoLiteBackend,
+    "tavily": TavilyBackend,
+    "exa": ExaBackend,
 }
 
 
-def create_search_backend(name: str = "default") -> SearchBackend:
-    """Create a search backend by configured name."""
+def create_search_backend(
+    name: str | None = None,
+    *,
+    tavily_api_key: str = "",
+    exa_api_key: str = "",
+    client: httpx.Client | None = None,
+) -> SearchBackend:
+    """Create a configured search backend by name (no default backend)."""
+    if name is None or not name.strip():
+        raise SearchBackendError(
+            "web_search has no search backend configured. Add search_backend under [web] "
+            "in ~/.butter/config.toml (use 'tavily' or 'exa'), set its API key with "
+            "BUTTER_TAVILY_API_KEY or BUTTER_EXA_API_KEY (or tavily_api_key / "
+            "exa_api_key under [web]), or remove the tool."
+        )
     key = name.strip().lower()
-    backend_cls = _BACKENDS.get(key)
-    if backend_cls is None:
-        available = ", ".join(sorted(_BACKENDS))
-        raise ValueError(f"Unknown search backend {name!r}. Available: {available}")
-    return backend_cls()
+    if key == "tavily":
+        return TavilyBackend(tavily_api_key, client=client)
+    if key == "exa":
+        return ExaBackend(exa_api_key, client=client)
+    if key == "duckduckgo-lite":
+        return DuckDuckGoLiteBackend(client=client)
+    available = ", ".join(sorted(_BACKENDS))
+    raise ValueError(f"Unknown search backend {name!r}. Available: {available}")

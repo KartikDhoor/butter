@@ -63,6 +63,7 @@ from butter.tools import (
     EditFileTool,
     RunCommandTool,
     ToolExecutor,
+    WebSearchTool,
     WriteFileTool,
     create_default_registry,
 )
@@ -302,6 +303,9 @@ def build_agent(
     offline: bool = False,
     no_web: bool = False,
     ollama_url: str | None = None,
+    search_backend: str = "",
+    tavily_api_key: str = "",
+    exa_api_key: str = "",
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -315,6 +319,16 @@ def build_agent(
         policy if policy is not None else PermissionEngine(mode=mode)
     )
     active_logger = audit_logger if audit_logger is not None else AuditLogger(workspace_root=ws)
+    for search_secret in (tavily_api_key, exa_api_key):
+        if search_secret:
+            active_logger.register_secret(search_secret)
+    registry.register(
+        WebSearchTool(
+            search_backend=search_backend,
+            tavily_api_key=tavily_api_key,
+            exa_api_key=exa_api_key,
+        )
+    )
     executor = ToolExecutor(
         registry=registry,
         policy=active_policy,
@@ -350,11 +364,16 @@ def build_agent(
 
 
 def _provider_secrets(agent: Agent) -> tuple[str, ...]:
-    """Return secret values held by the provider that must be masked in CLI output."""
+    """Return secret values held by the provider or tools that must be masked in CLI output."""
+    secrets: list[str] = []
     key = getattr(agent.provider, "api_key", None)
     if isinstance(key, str) and key and key != "ollama":
-        return (key,)
-    return ()
+        secrets.append(key)
+    for tool in agent.executor.registry.list_tools():
+        for secret in getattr(tool, "secrets", ()) or ():
+            if isinstance(secret, str) and secret and secret not in secrets:
+                secrets.append(secret)
+    return tuple(secrets)
 
 
 def run_single_task(agent: Agent, task: str, verbose: bool = False) -> int:
@@ -1156,6 +1175,9 @@ def main(argv: list[str] | None = None) -> int:
             offline=loaded_cfg.config.offline,
             no_web=loaded_cfg.config.no_web,
             ollama_url=loaded_cfg.config.ollama_url,
+            search_backend=loaded_cfg.config.search_backend,
+            tavily_api_key=loaded_cfg.config.tavily_api_key,
+            exa_api_key=loaded_cfg.config.exa_api_key,
         )
     except ProviderError as exc:
         print(f"Error: {mask_secrets(str(exc))}", file=sys.stderr)
