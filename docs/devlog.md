@@ -2088,6 +2088,78 @@ Total Score: 2.0/2 (79.53s wall time, 9 total turns)
 - `groq`/`openrouter` providers; OpenAI key-required check; `custom` provider refused under `--offline` even on localhost.
 - tools/ coverage at 95.60% against 95.5% floor; adding tools/ code requires >= 96.5%.
 
+## Session 4.1 — 2026-12-17
+
+**Roadmap:** Part 4, Phase 4, Session 4.1 — Goal: "Search backend interface + one-evening backend experiment"; Done when: "Backend decision recorded as an ADR".
+
+**Related spec:** Part 2 T7 (`web_search`: pluggable backends behind one interface, 200-character snippet, backend failure error); Part 3 Section 24.3 (open question: which no-key search backend is stable enough, needs a one-evening experiment in Phase 4); Part 3 Section 23 (ADRs; new ADR-12); Part 3 Section 21 (dependencies: `httpx`, `beautifulsoup4`).
+
+**Scope note:** the roadmap puts only the search backend interface, the backend experiment and the ADR in 4.1. It does not add a `web_search` tool, a config setting, or a permission flow; those are 4.2. No `tools/` code was added, so the tools/ coverage margin did not change.
+
+**What changed**
+- Added `src/butter/search_backend.py`:
+  - `SearchResult(title, url, snippet)` frozen dataclass.
+  - `SearchBackend` protocol with `name` and `search(query, max_results=5)`.
+  - `SearchBackendError` for network or backend failures.
+  - `DuckDuckGoLiteBackend`: GET `https://lite.duckduckgo.com/lite/` with `httpx`, 15s timeout, decodes `uddg` redirect URLs, parses `a.result-link` and `td.result-snippet` with `BeautifulSoup`, normalizes snippets, caps snippets at 200 characters, clamps `max_results` to 1..8, and skips hrefs that are missing or not http(s).
+  - `create_search_backend(name)` accepts `"default"` and `"duckduckgo-lite"`; unknown names raise `ValueError` with the available names.
+- Added `docs/adr/ADR-12-search-backend.md`: records the backend decision.
+- Added `tests/test_search_backend.py` (13 tests): redirect and direct URL decoding, bare DuckDuckGo redirect without `uddg`, skipping missing/non-http hrefs, snippet whitespace and 200-character cap, `max_results` bounds, injected and ephemeral `httpx.Client`, empty query, HTTP status error, network error, no parseable results, and factory names. Tests use `httpx.MockTransport` and saved HTML; they do not call the live network.
+- No `web_search` tool is registered yet. Existing `--offline`/`--no-web` filtering of `Risk.NETWORK` tools and the permission engine are unchanged; the 4.2 tool will use `Risk.NETWORK` and the permission engine.
+
+**One-evening backend experiment (2026-12-17, user agent `Mozilla/5.0 (Windows NT 10.0; Win64; x64)`)**
+Temporary script output (verbatim):
+
+~~~~text
+== DuckDuckGo Lite ==
+query='python asyncio tutorial' status=200 bytes=23764 time=1.19s results=10 first=None
+query='butter agent ollama' status=200 bytes=23617 time=1.47s results=10 first=None
+query='Windows PowerShell quoting' status=200 bytes=22920 time=0.94s results=9 first=None
+== DuckDuckGo HTML ==
+status=202 bytes=15124 time=0.18s result_links=0 challenge=True
+== DuckDuckGo Instant Answer API ==
+status=200 bytes=1252 time=0.16s heading='' related_topics=0
+== Mojeek ==
+status=200 bytes=5396 time=1.04s
+~~~~
+
+- `first=None` is a regex miss in the temporary script: DuckDuckGo Lite uses single quotes (`class='result-link'`). A follow-up check showed the first title is `Python's asyncio: A Hands-On Walkthrough - Real Python`, URL `https://realpython.com/async-io-python/`.
+- Mojeek: an earlier request with a shorter user agent (`Mozilla/5.0`) returned HTTP 403. The full user agent returned HTTP 200 with a page titled `Captcha` (5392 bytes) and no results.
+- Live parse check through the new module: `create_search_backend().search('python asyncio tutorial', 2)` returned 2 results:
+  - `Python's asyncio: A Hands-On Walkthrough - Real Python | https://realpython.com/async-io-python/ | Python's asyncio library enables you to write concurrent code using the async an`
+  - `asyncio in Python - GeeksforGeeks | https://www.geeksforgeeks.org/python/asyncio-in-python/ | Asyncio is used as a foundation for multiple Python asynchronous frameworks that`
+- **Decision:** DuckDuckGo Lite HTML is the v1.0 default no-key backend behind the `SearchBackend` interface. The decision and trade-offs are in `docs/adr/ADR-12-search-backend.md`. Limits recorded there: only 3 queries from one network were tested, there was no burst or rate-limit test, the DuckDuckGo HTML endpoint already returned a bot challenge so Lite may be blocked later, and terms of use for automated queries were not reviewed. Prerequisites to review at the start of 4.2: a burst test (about 15 spaced queries) and a keyed-backend fallback.
+
+**Open follow-ups in `docs/session-invariants.md` — none are in 4.1**
+- Done in 4.1: none (the roadmap puts no listed open follow-up in 4.1).
+- Not done (not in 4.1): M3 (moved to user-added Session 3.15); truncated-answer raw finish reason (not reproduced; rerun and log raw finish reasons); `search_files` literal-default hint; `groq`/`openrouter` providers; OpenAI key-required check; `custom` refused under `--offline` even on localhost; Gemini signed-tool-call mixed-history test; `ContextOverflow` force-compaction-then-retry-once; manual `/undo`; all other listed follow-ups (permission narration, `[e]` explain, resumed-session history, bare `/rule`, untrusted-content flags, token-estimator unification, calibration on static zones, permission-panel trailing newline, 3B unrequested `edit_file`, compact description accuracy, chat history verbatim storage).
+- 4.1 is not `[HW]` and does not touch model behavior, so no live 3B/7B run was done. No Gemini live check is required for this session; none was run by the assistant.
+
+**Verification in activated `.venv` (fresh run this session)**
+- `python -m pytest -q`: **509 passed, 3 skipped, 0 failed** (41.79s).
+- `ruff check .`: All checks passed.
+- `mypy src/butter`: Success: no issues found in 40 source files.
+- Combined statement+branch coverage: `permissions/` **329/329 = 100.00%** (stmt 239/239, branches 90/90); `tools/` **1411/1476 = 95.60%** (stmt 1042/1082, branches 369/394); `agent/` **758/780 = 97.18%** (stmt 560/570, branches 198/210). New `search_backend.py`: **108/108 = 100.00%** (stmt 82/82, branches 26/26). Floors met: permissions 100%, tools >= 95.5%, agent >= 96%.
+
+**How to see it working (cmd.exe)**
+1. `call D:\butter\.venv\Scripts\activate.bat`
+2. `cd /d D:\butter-sandbox`
+3. Create sandbox files: `echo alpha=1 > D:\butter-sandbox\demo.txt` and `echo beta=2 >> D:\butter-sandbox\demo.txt`
+4. `butter --new --workspace D:\butter-sandbox` — Butter starts normally; 4.1 adds no CLI-visible command or tool.
+5. Type `exit` (not `/exit`). Press `n` on any edit you did not request. If you switch to a cloud preset, do not chat after switching.
+6. Cleanup sandbox files: `del /q D:\butter-sandbox\demo.txt`; optional: `rmdir /s /q D:\butter-sandbox\.butter`.
+7. To see the backend directly (from the repo, no key):
+   ```
+   cd /d D:\butter
+   python -c "from butter.search_backend import create_search_backend; r = create_search_backend().search('python asyncio tutorial', 2); print(len(r)); [print(x.title, '|', x.url, '|', x.snippet[:80]) for x in r]"
+   ```
+   Expected: `2`, then the two title/url/snippet lines recorded above. This command uses the live network.
+
+**Follow-ups**
+- Session 4.2: add the `web_search` tool with `Risk.NETWORK`, a permission preview of the exact query, `--offline`/`--no-web` hiding and blocking, and the `[web] search_backend` config setting wired to `create_search_backend`.
+- Keep the backend behind `SearchBackend`; a keyed backend can be added later without touching the tool or agent.
+- Revisit ADR-12 if DuckDuckGo Lite changes markup or rate-limits requests.
+
 ## Phase 3: Rules, Providers, Config, Context (14 sessions)
 - [x] **Session 3.1 (2026-12-06):** Config schema + layered loader (defaults, global, project, env, flags) and `/config` command
 - [x] **Session 3.2 (2026-12-12):** Rules loader (discovery, front matter, precedence, budget report, mtime cache) and `/rules` / `/rule` commands
@@ -2107,7 +2179,8 @@ Total Score: 2.0/2 (79.53s wall time, 9 total turns)
   Top 3 root causes filed: answer before reading; edit JSON as prose; search pattern/regex misuse
   Preset tuning: not done (plan in Session 3.14 entry). Phase 3 gate M3: OPEN. Truncation root cause: OPEN (2-task capture gave Provider finish: stop; not reproduced).
 ## Phase 4: Web Tools and Session Memory (12 sessions)
-- [ ] Sessions 4.1 to 4.12
+- [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md`
+- [ ] Sessions 4.2 to 4.12
 
 ## Phase 5: TUI and MCP (18 sessions)
 - [ ] Sessions 5.1 to 5.18

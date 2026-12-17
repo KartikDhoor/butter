@@ -75,7 +75,8 @@
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 ## Phase 4: Web Tools and Session Memory (12 sessions)
-- [ ] Sessions 4.1 to 4.12
+- [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md`
+- [ ] Sessions 4.2 to 4.12
 
 ## Phase 5: TUI and MCP (18 sessions)
 - [ ] Sessions 5.1 to 5.18
