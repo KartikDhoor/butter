@@ -1,4 +1,4 @@
 """Task handler tests."""
 
 def test_task_creation():
-    assert True
+    assert False, "Task creation should return status 'created'"

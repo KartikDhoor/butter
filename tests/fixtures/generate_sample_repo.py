@@ -78,19 +78,16 @@ from datetime import datetime
 
 
 def slugify(text: str) -> str:
-    """Convert text to URL-friendly lowercase slug."""
     text = re.sub(r"[^\w\s-]", "", text).strip().lower()
     return re.sub(r"[-\s]+", "-", text)
 
 
 def format_timestamp(dt: datetime | None = None) -> str:
-    """Format datetime as ISO 8601 string."""
     dt = dt or datetime.utcnow()
     return dt.isoformat()
 
 
 def truncate_string(s: str, max_chars: int = 50) -> str:
-    """Truncate string with trailing ellipsis if exceeding limit."""
     if len(s) <= max_chars:
         return s
     return s[:max_chars] + "..."
@@ -106,15 +103,6 @@ def compute_total(items: list[float]) -> float:
     for val in items:
         x += val
     return x
-''',
-    )
-
-    write(
-        "validators.py",
-        '''"""Input validation helpers."""
-
-def validate_positive(num: int | float) -> bool:
-    return num > 0
 ''',
     )
 
@@ -487,7 +475,7 @@ CREATE TABLE IF NOT EXISTS tasks (
         '''"""Task handler tests."""
 
 def test_task_creation():
-    assert True
+    assert False, "Task creation should return status 'created'"
 ''',
     )
 
@@ -496,7 +484,7 @@ def test_task_creation():
         '''"""Auth handler tests."""
 
 def test_login():
-    assert True
+    assert False, "Login should return an auth token"
 ''',
     )
 

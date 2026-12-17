@@ -53,13 +53,24 @@ class AgentResult:
     """Result returned by the agent upon task completion or stoppage."""
 
     text: str
-    finish_reason: str  # "done", "turn_limit", "stuck", "cancelled"
+    finish_reason: str  # "done", "turn_limit", "stuck", "cancelled", "truncated"
     turns: int
     messages: list[Message] = field(default_factory=list)
     tool_calls_count: int = 0
+    provider_finish_reason: str | None = None
 
     def __str__(self) -> str:
         return self.text
+
+
+_LENGTH_FINISH_REASONS: frozenset[str] = frozenset(
+    {"length", "max_tokens", "max_output_tokens"}
+)
+
+
+def _is_length_finish_reason(raw_reason: str | None) -> bool:
+    """Return True when the provider stop reason means the output token limit was hit."""
+    return str(raw_reason or "").strip().lower() in _LENGTH_FINISH_REASONS
 
 
 class _ToolCallStreamBuffer:
@@ -398,12 +409,34 @@ class Agent:
 
             # 2. Check if model completed without tool calls
             if not assistant_msg.tool_calls:
+                raw_finish = chat_response.finish_reason
+                if _is_length_finish_reason(raw_finish):
+                    notice = (
+                        "Answer truncated: the model hit its output token limit "
+                        f"(finish_reason={raw_finish}). The answer is incomplete."
+                    )
+                    text = assistant_msg.content
+                    if text:
+                        text = f"{text}\n\n[notice: {notice}]"
+                    else:
+                        text = f"[notice: {notice}]"
+                    if on_notice is not None:
+                        on_notice(notice)
+                    return AgentResult(
+                        text=text,
+                        finish_reason="truncated",
+                        turns=turn,
+                        messages=list(self.messages),
+                        tool_calls_count=total_tool_calls,
+                        provider_finish_reason=raw_finish,
+                    )
                 return AgentResult(
                     text=assistant_msg.content,
                     finish_reason="done",
                     turns=turn,
                     messages=list(self.messages),
                     tool_calls_count=total_tool_calls,
+                    provider_finish_reason=raw_finish,
                 )
 
             # 3. Dispatch tool calls through the ToolExecutor pipeline

@@ -10,7 +10,7 @@ import pytest
 from butter.agent import Agent, AgentConfig
 from butter.core import Message, ToolCall, ToolResult
 from butter.permissions import PermissionPolicy, WorkspaceGuard
-from butter.providers import FakeProvider
+from butter.providers import ChatResponse, FakeProvider
 from butter.tools import ToolExecutor, create_default_registry
 
 
@@ -527,6 +527,32 @@ class TestAgentLoopCore:
         buf.finalize(has_tool_calls=True)
 
         assert "".join(emitted) == "   Checking:\n"
+
+    @pytest.mark.parametrize("raw_reason", ["length", "MAX_TOKENS", "max_tokens"])
+    def test_length_finish_reason_marks_truncated_and_notifies(
+        self, workspace_fixture: tuple[WorkspaceGuard, Path], raw_reason: str
+    ) -> None:
+        """A length/MAX_TOKENS stop is not reported as done and shows a clear notice."""
+        guard, _ = workspace_fixture
+        provider = FakeProvider(
+            responses=[
+                ChatResponse(
+                    message=Message(role="assistant", content="Here are"),
+                    finish_reason=raw_reason,
+                )
+            ]
+        )
+        agent = create_test_agent(provider=provider, guard=guard)
+        notices: list[str] = []
+
+        result = agent.run("Explain config.py", on_notice=notices.append)
+
+        assert result.finish_reason == "truncated"
+        assert result.provider_finish_reason == raw_reason
+        assert result.text.startswith("Here are")
+        assert "Answer truncated" in result.text
+        assert f"finish_reason={raw_reason}" in result.text
+        assert notices and "Answer truncated" in notices[0]
 
 
 

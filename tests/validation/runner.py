@@ -7,6 +7,8 @@ measures timings and turns, evaluates pass/fail criteria, and formats results.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,6 +34,9 @@ class TaskRunResult:
     details: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     output_preview: str = ""
+    output_text: str = ""
+    finish_reason: str = "done"
+    provider_finish_reason: str | None = None
 
 
 class ValidationRunner:
@@ -42,48 +47,68 @@ class ValidationRunner:
         self.fixture_dir = fixture_dir
 
     def run_task(self, task: ValidationTask, verbose: bool = False) -> TaskRunResult:
-        try:
-            agent = self.agent_factory(self.fixture_dir, task)
-        except TypeError:
-            agent = self.agent_factory(self.fixture_dir)
+        with tempfile.TemporaryDirectory(prefix="butter-validation-") as tmp_dir:
+            workspace = Path(tmp_dir) / "workspace"
+            shutil.copytree(
+                self.fixture_dir,
+                workspace,
+                ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".butter"),
+            )
+            try:
+                agent = self.agent_factory(workspace, task)
+            except TypeError:
+                agent = self.agent_factory(workspace)
 
-        executed_tool_calls: list[ToolCall] = []
+            executed_tool_calls: list[ToolCall] = []
 
-        def on_tool(call: ToolCall, res: ToolResult) -> None:
-            executed_tool_calls.append(call)
-            if verbose:
-                print(
-                    f"  [tool] {call.name}({call.arguments})"
-                    f" -> ok={res.ok} ({len(res.output)} chars)"
+            def on_tool(call: ToolCall, res: ToolResult) -> None:
+                executed_tool_calls.append(call)
+                if verbose:
+                    print(
+                        f"  [tool] {call.name}({call.arguments})"
+                        f" -> ok={res.ok} ({len(res.output)} chars)"
+                    )
+
+            start_time = time.perf_counter()
+            agent_result = agent.run(
+                user_prompt=task.prompt,
+                reset=True,
+                on_tool_activity=on_tool,
+            )
+            elapsed_s = time.perf_counter() - start_time
+
+            if task.evaluate_workspace is not None:
+                evaluation: TaskEvaluation = task.evaluate_workspace(
+                    agent_result,
+                    executed_tool_calls,
+                    Path(agent.workspace_root),
+                    self.fixture_dir,
                 )
+            elif task.evaluate is not None:
+                evaluation = task.evaluate(agent_result, executed_tool_calls)
+            else:
+                raise ValueError(f"Task {task.id} has no evaluator")
 
-        start_time = time.perf_counter()
-        agent_result = agent.run(
-            user_prompt=task.prompt,
-            reset=True,
-            on_tool_activity=on_tool,
-        )
-        elapsed_s = time.perf_counter() - start_time
+            preview = agent_result.text.strip().replace("\n", " ")
+            if len(preview) > 80:
+                preview = preview[:77] + "..."
 
-        evaluation: TaskEvaluation = task.evaluate(agent_result, executed_tool_calls)
-
-        preview = agent_result.text.strip().replace("\n", " ")
-        if len(preview) > 80:
-            preview = preview[:77] + "..."
-
-        return TaskRunResult(
-            task_id=task.id,
-            task_name=task.name,
-            prompt=task.prompt,
-            passed=evaluation.passed,
-            score=evaluation.score,
-            wall_time_s=elapsed_s,
-            turns=agent_result.turns,
-            tool_calls_count=len(executed_tool_calls),
-            details=evaluation.details,
-            errors=evaluation.errors,
-            output_preview=preview,
-        )
+            return TaskRunResult(
+                task_id=task.id,
+                task_name=task.name,
+                prompt=task.prompt,
+                passed=evaluation.passed,
+                score=evaluation.score,
+                wall_time_s=elapsed_s,
+                turns=agent_result.turns,
+                tool_calls_count=len(executed_tool_calls),
+                details=evaluation.details,
+                errors=evaluation.errors,
+                output_preview=preview,
+                output_text=agent_result.text,
+                finish_reason=agent_result.finish_reason,
+                provider_finish_reason=agent_result.provider_finish_reason,
+            )
 
     def run_all(
         self,
@@ -99,7 +124,16 @@ class ValidationRunner:
             if verbose:
                 status = "PASS" if res.passed else "FAIL"
                 print(f"Result: {status} (score {res.score:.1f})")
+                print(f"Finish: {res.finish_reason}")
+                print(f"Provider finish: {res.provider_finish_reason}")
+                print(
+                    f"Turns: {res.turns}, Tool calls: {res.tool_calls_count}, "
+                    f"Time: {res.wall_time_s:.2f}s"
+                )
                 print(f"Final text: {res.output_preview}")
+                if not res.passed:
+                    print(f"Errors: {res.errors}")
+                    print(f"Failure transcript:\n{res.output_text}")
             results.append(res)
         return results
 
@@ -111,6 +145,7 @@ class ValidationRunner:
         ]
         total_score = 0.0
         total_time = 0.0
+        total_turns = 0
 
         for r in results:
             status = "PASS" if r.passed else ("PARTIAL" if r.score > 0 else "FAIL")
@@ -123,7 +158,11 @@ class ValidationRunner:
             )
             total_score += r.score
             total_time += r.wall_time_s
+            total_turns += r.turns
 
         lines.append("")
-        lines.append(f"Total Score: {total_score:.1f}/{len(results)} ({total_time:.2f}s wall time)")
+        lines.append(
+            f"Total Score: {total_score:.1f}/{len(results)} "
+            f"({total_time:.2f}s wall time, {total_turns} total turns)"
+        )
         return "\n".join(lines)

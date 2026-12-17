@@ -65,8 +65,14 @@
 - [x] **Session 3.11 [HW] (2026-12-16):** Gemini free-tier integration (`--provider gemini`, Gemini base URL, `gemini-3.5-flash-lite` default model, key resolution/masking, missing-key error) + deterministic provider-parity test and live parity run PASS (local-7b 98.76s, gemini 16.98s; `docs/benchmarks.md`)
 - [x] **Session 3.12 [HW] (2026-12-16):** Mid-session `/provider` and `/model` switching (rebuilds preset and `/context` window, preserves history and grants; key prompt + optional config.toml storage), `/config` preset sync, 429/503 retry with `Retry-After` and visible notices, cloud-preset-on-local-Ollama warning, live 3B switch check
 - [x] **Session 3.13 [HW] (2026-12-16):** `--offline` and `--no-web` flags, offline refusal of non-local providers and non-local Ollama hosts with exit code 2, network-tool hiding and blocking, startup banners, and live 3B check
-- [ ] Session 3.14
-
+- [x] Session 3.14 — [HW] Full 10-task suite minus web tasks; tune presets
+  7B score recorded: 4.0/9 (1 run seen; Tasks 3,4,8,9 passed; Tasks 1,2,5,6,10 failed)
+  Top 3 root causes filed: answer before reading; edit JSON as prose; search pattern/regex misuse
+  Preset tuning: not done (plan in Session 3.14 entry)
+  Gemini live run recorded: 5.5/9 (1 run, 505.08s, 43 turns; Tasks 1,2,6,8,10 PASS; Task 5 PARTIAL; Tasks 3,4,9 FAIL)
+  Gemini second capture (tasks 3,4): 2/2, Provider finish: stop for both, truncation not reproduced (not part of the 5.5/9 or 4.0/9 one-run suite scores)
+  Truncation root cause: OPEN — original cut-off answers not reproduced; raw finish reason unknown; rerun and log raw finish reasons on every run
+  Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12
 

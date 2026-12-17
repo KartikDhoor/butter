@@ -1,4 +1,4 @@
 """Auth handler tests."""
 
 def test_login():
-    assert True
+    assert False, "Login should return an auth token"
