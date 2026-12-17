@@ -73,6 +73,7 @@
   Gemini second capture (tasks 3,4): 2/2, Provider finish: stop for both, truncation not reproduced (not part of the 5.5/9 or 4.0/9 one-run suite scores)
   Truncation root cause: OPEN — original cut-off answers not reproduced; raw finish reason unknown; rerun and log raw finish reasons on every run
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
+- [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [ ] Sessions 4.1 to 4.12
 
