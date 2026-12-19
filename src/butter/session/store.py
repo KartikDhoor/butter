@@ -53,6 +53,7 @@ class SessionInfo:
     updated_at: str
     message_count: int
     path: Path
+    readable: bool = True
 
 
 @dataclass(frozen=True)
@@ -196,11 +197,17 @@ class SessionStore:
         provider: str = "",
         model: str = "",
         written: list[Message] | None = None,
+        create_file: bool = True,
     ) -> SessionWriter:
         """Open (or continue) the JSONL file for a session."""
         self._ensure_dir()
         path = self.sessions_dir / f"{session_id}.jsonl"
-        return SessionWriter(path, self._default_header(session_id, provider, model), written)
+        return SessionWriter(
+            path,
+            self._default_header(session_id, provider, model),
+            written,
+            create_file=create_file,
+        )
 
     def save(
         self,
@@ -375,15 +382,20 @@ class SessionStore:
                         updated_at=updated_at,
                         message_count=0,
                         path=path,
+                        readable=False,
                     )
                 )
 
         sessions.sort(key=lambda s: s.updated_at, reverse=True)
         return sessions
 
-    def get_most_recent_session_id(self) -> str | None:
-        """Return the identifier of the most recently updated session, or None."""
+    def get_most_recent_session_id(self, skip_empty: bool = True) -> str | None:
+        """Return the identifier of the most recent non-empty session, or None."""
         sessions = self.list_sessions()
+        if skip_empty:
+            sessions = [
+                sess for sess in sessions if sess.message_count > 0 or not sess.readable
+            ]
         return sessions[0].id if sessions else None
 
     def find_session_ids(self, prefix: str) -> list[str]:
@@ -508,6 +520,9 @@ class SessionStore:
         pruned_ids: list[str] = []
         kept = 0
         for sess in sessions:
+            if sess.message_count == 0 and sess.readable:
+                # A header-only file is not a session; it never uses a slot.
+                continue
             if kept < self.max_retained_sessions or sess.id in keep:
                 kept += 1
                 continue

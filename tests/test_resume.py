@@ -429,3 +429,35 @@ def test_resolve_resume_id_rejects_unknown_prefix(tmp_path: Path) -> None:
     store.save("20260101_101010_aaa", [Message(role="user", content="hi")])
     with pytest.raises(SessionSelectionError, match="No session id starts with 'zzz'"):
         resolve_resume_id(store, "zzz")
+
+
+def test_empty_start_leaves_no_session_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting and exiting with no messages leaves no session file to resume."""
+    assert run_chat(tmp_path, ["exit"], [], monkeypatch) == 0
+    assert session_files(tmp_path) == []
+    capsys.readouterr()
+
+    assert run_chat(tmp_path, ["hello", "exit"], ["hi"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Resumed session" not in out
+    assert "[session] Started new session" in out
+
+
+def test_clear_then_exit_does_not_leave_empty_session(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """/clear followed by exit keeps the old session and the next run resumes it."""
+    run_chat(tmp_path, ["first question", "exit"], ["first answer"], monkeypatch)
+    first_id = first_session_id(tmp_path)
+    capsys.readouterr()
+
+    assert run_chat(tmp_path, ["/clear", "exit"], [], monkeypatch) == 0
+    assert [path.stem for path in session_files(tmp_path)] == [first_id]
+    capsys.readouterr()
+
+    assert run_chat(tmp_path, ["second question", "exit"], ["second answer"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert f"Resumed session {first_id}" in out
+    assert "Started new session" not in out

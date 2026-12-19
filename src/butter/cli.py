@@ -998,6 +998,8 @@ def load_session_for_resume(
 def latest_session_for_workspace(store: SessionStore, workspace: Path) -> str | None:
     """Return the newest session id whose header workspace matches this workspace."""
     for sess in store.list_sessions():
+        if sess.message_count == 0 and sess.readable:
+            continue
         recorded = store.session_workspace(sess.id)
         if not recorded or same_workspace(recorded, workspace):
             return sess.id
@@ -1048,6 +1050,7 @@ class LiveSession:
             provider=provider,
             model=model,
             written=list(self.file_messages),
+            create_file=bool(self.file_messages),
         )
         if legacy:
             self.writer.rewrite(self.file_messages)

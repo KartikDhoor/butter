@@ -151,6 +151,7 @@ class SessionWriter:
         header: SessionHeader,
         written: list[Message] | None = None,
         do_fsync: bool = True,
+        create_file: bool = True,
     ) -> None:
         self.path = Path(path)
         self.header = header
@@ -159,7 +160,7 @@ class SessionWriter:
             msg.to_dict() for msg in persisted_view(written or [])
         ]
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.path.exists():
+        if create_file and not self.path.exists():
             self._write_bytes(_encode(header.to_record()))
 
     def _write_bytes(self, data: bytes) -> None:
@@ -178,7 +179,13 @@ class SessionWriter:
         self.append_record(message_to_record(msg))
 
     def append_record(self, record: dict[str, Any]) -> None:
-        """Append one ready record and remember it."""
+        """Append one ready record and remember it.
+
+        A writer created with `create_file=False` writes the header on the first
+        record, so an empty session never leaves a file behind.
+        """
+        if not self.path.exists():
+            self._write_bytes(_encode(self.header.to_record()))
         self._write_bytes(_encode(record))
         if record.get("type") in ROLES:
             message = record_to_message(record)
