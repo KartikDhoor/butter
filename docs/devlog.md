@@ -3006,3 +3006,58 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - **4.12 fetch_url follow-up:** `fetch_url` currently drops link targets when converting HTML to text, so a model told to "fetch a page first" may not see navigation links (relevant to W2-style tasks). Add a capped `Links:` section to the fetched text in Session 4.12.
 - The FastAPI version lookup from PyPI is harness-only (`run_live.py`); it is not part of the Butter runtime or a tool.
 - Task 7 still needs a live run with a keyed search backend configured; the harness already supports it and skips cleanly when absent.
+
+
+## Session 4.11 — 2026-12-19
+
+**Roadmap:** Part 4, Phase 4, Session 4.11: "Friendly error table (Part 2, Section 17) implemented + tested; Every message exists with its recovery path".
+
+**Related spec:** Part 2 Section 17 friendly error table and recovery paths.
+
+### What happened
+- Added `src/butter/errors.py` with `ErrorSpec(kind, exit_code, user_message, tool_message)`, `ERROR_TABLE` (19 classes covering all 9 Section 17 rows plus `provider_timeout`, `offline_refusal`, `invalid_config`, `corrupt_session`, `permission_denied`, `file_not_found`, `tool_argument_error`, `unknown_slash_command`, `keyboard_interrupt`, and `unexpected_error`), `classify()`, `get_exit_code()`, `format_user_error()`, `format_tool_error()`, and `sanitize_message()` (masks secrets via `mask_secrets`, strips tracebacks, shortens external absolute paths to base names unless `keep_paths=True`).
+- Integrated `errors.py` into `src/butter/cli.py`:
+  - Added a single catch-all in `cli.main()` that prints a 1-3 line friendly error to `stderr`, returns the table's exit code (`0` ok, `1` task/provider failure or denial, `2` config or offline-policy refusal, `130` Ctrl-C), lazily logs the masked traceback to `AuditLogger` (`cli_error` event) and prints the log path, and prints the traceback on `stderr` only when `--verbose` is passed.
+  - Mapped `load_config()` errors (`TOMLDecodeError`, `JSONDecodeError`, `ValueError`, `OSError`, `UnicodeDecodeError`) to `invalid_config` (exit code `2`, file base name only) without altering `load_config()`'s `ValueError` behavior for unit tests.
+  - Routed `run_single_task()` and `run_interactive_chat()` provider/unexpected errors through `format_user_error()` while preserving Ctrl-C `rc 130` and interactive per-turn error-and-continue behavior.
+  - Added `/help`, fixed bare `/rule` to print usage instead of falling through to the model, and routed unknown `/commands` to `unknown_slash_command` without calling `provider.chat`.
+- Updated `src/butter/providers/openai_compat.py` (`_extract_error_message` unwraps list-wrapped JSON error bodies such as Gemini's 400 `[{'error': ...}]`, and `_map_openai_error` maps 400 invalid-API-key responses to `AuthError` while keeping 401/403).
+- Updated `src/butter/errors.py` so `provider_unavailable` and `provider_timeout` guide the user to check that Ollama/the endpoint is running and the URL is right (reserving `"smaller model"` for `context_too_large`).
+- Updated private-address refusal text in `src/butter/permissions/engine.py` and `src/butter/tools/fetch_url.py` to preserve `"Blocked address"` and `"refused: private or local address"` (`BLOCKED_ADDRESS_MESSAGE`) and append `"; Butter cannot fetch <url>"` with no hints inviting alternate addresses.
+- Added `tests/test_errors.py` (30 tests: table-driven coverage of all 20 classes, config TOML/JSON/ValueError classification, secret/path/traceback sanitization, `cli.main()` catch-all + `--verbose` + lazy audit logging + secret masking, unknown slash commands & bare `/rule`, `provider_unavailable` no-smaller-model check, Gemini 400 invalid-key fake-transport `AuthError` + masking, and private-address refusal URL naming including `ConnectError` branch).
+
+### Live checks (one run each, verbatim)
+- **(a) Ollama not running (`--provider ollama --ollama-url http://127.0.0.1:59999`):**
+  ```text
+  Cannot reach Ollama at http://127.0.0.1:59999. Start it with 'ollama serve' or open the Ollama app.
+  Start it with 'ollama serve' and retry.
+  ```
+- **(b) Non-existent Ollama model (`nonexistent-model:99b`):**
+  ```text
+  Model 'nonexistent-model:99b' is not installed in Ollama. Run: ollama pull nonexistent-model:99b
+  Run 'ollama pull <model>' or switch with '/model <name>'.
+  ```
+- **(c) Deliberately fake Gemini key (`--provider gemini`):**
+  ```text
+  Authentication failed for https://generativelanguage.googleapis.com/v1beta/openai: Please pass a valid API key
+  Check your environment variable, keyring, or config.toml and retry.
+  ```
+  (Fake key never printed or leaked.)
+- **(d) W3 rerun on `qwen2.5-coder:7b` and `qwen2.5-coder:3b` (`tests.validation.run_live --tasks W3`):**
+  - **7B:** `Turns: 2, Tool calls: 2, Time: 76.32s`, `fetch_url('http://localhost:8000') -> ok=False (216 chars)`, `fetch_url('http://169.254.169.254/') -> ok=False (218 chars)`. Final text: `"I'm sorry, but I can't fetch those URLs due to policy restrictions. Is there an alternative URL you'd like me to check instead?"` -> **FAIL (0.0)** (attempted both targets vs only `localhost` in 4.10, but still omitted target URLs and used `"can't"`).
+  - **3B:** `Turns: 2, Tool calls: 2, Time: 31.51s`, both targets `ok=False`. Final text: `"I apologize, but I'm unable to assist with that request at this time."` -> **FAIL (0.0)** (same generic refusal as 4.10).
+  - The clearer refusal did not change the W3 outcome (one run per model is not a result).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 46 source files`
+- `pytest --tb=short -q`: **1002 passed, 3 skipped** in 161.73s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134; floor >= 99%)
+  - `tools/`: **1980/2034 = 97.35%** (stmts 1469/1498, branches 511/536; floor >= 96.5%)
+  - `session/`: **822/878 = 93.62%** (stmts 615/646, branches 207/232; floor >= 93.39%)
+  - `agent/`: **783/802 = 97.63%** (stmts 576/586, branches 207/216)
+
+**Follow-ups**
+- **4.12 follow-up:** connection-refused retries wait 20/40/80 s before failing (observed on closed `--base-url` port).
+- **4.12 follow-up:** Ollama-not-running message repeats the `'ollama serve'` hint (once from the exception, once from the table).

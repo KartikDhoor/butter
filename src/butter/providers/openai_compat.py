@@ -80,6 +80,8 @@ def _parse_retry_after(exc: Exception) -> float | None:
 def _extract_error_message(exc: Exception) -> str:
     """Extract the provider's error message body (JSON error.message) when present."""
     body = getattr(exc, "body", None)
+    if isinstance(body, list) and body:
+        body = body[0]
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict):
@@ -114,6 +116,11 @@ def _map_openai_error(
         return ModelNotFound(f"Model or endpoint not found at {safe_url} (model={model}): {detail}")
     if isinstance(exc, BadRequestError):
         msg_lower = f"{exc} {detail}".lower()
+        if any(
+            kw in msg_lower
+            for kw in ("api key", "api_key_invalid", "invalid api key", "valid api key")
+        ):
+            return AuthError(f"Authentication failed for {safe_url}: {detail}")
         if any(
             kw in msg_lower
             for kw in ("context length", "maximum context", "too many tokens", "max_tokens")

@@ -27,6 +27,7 @@ from butter.agent import (
 )
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
+from butter.errors import classify, format_user_error, get_exit_code
 from butter.memory import MemoryError, format_memory_list
 from butter.permissions import (
     NeedsAsk,
@@ -419,15 +420,17 @@ def run_single_task(
         renderer.on_cancel()
         return 130
     except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
-        print(f"\n{mask_secrets(str(exc), secrets)}", file=sys.stderr)
+        msg = format_user_error(exc, workspace_root=agent.workspace_root, extra_secrets=secrets)
+        print(f"\n{msg}", file=sys.stderr)
         if verbose:
             print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
-        return 1
+        return get_exit_code(exc)
     except Exception as exc:
-        print(f"\nError: {mask_secrets(str(exc), secrets)}", file=sys.stderr)
+        msg = format_user_error(exc, workspace_root=agent.workspace_root, extra_secrets=secrets)
+        print(f"\n{msg}", file=sys.stderr)
         if verbose:
             print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
-        return 1
+        return get_exit_code(exc)
 
 
 def handle_undo_command(
@@ -1365,13 +1368,31 @@ def run_interactive_chat(
                 print(f"[memory] {warning}")
             continue
 
-        if user_input.lower().startswith("/rule "):
-            rule_text = user_input[6:].strip()
+        if user_input.lower() == "/rule" or user_input.lower().startswith("/rule "):
+            rule_text = user_input[5:].strip()
             if rule_text:
                 added = active_rules.add_session_rule(rule_text)
                 print(f"[rules] Added session rule '{added.name}' ({added.tokens} tok).")
             else:
                 print("[rules] Usage: /rule <instruction text>")
+            continue
+
+        if user_input.lower() == "/help":
+            print(
+                "Available commands: /help, /mode, /grants, /provider, /model, "
+                "/preset, /config, /rules, /rule <text>, /context, /compact, "
+                "/remember <text>, /undo, /sessions, /clear, exit"
+            )
+            continue
+
+        if user_input.startswith("/"):
+            cmd_name = user_input.split()[0]
+            print(
+                format_user_error(
+                    f"Unknown command '{cmd_name}'.",
+                    kind="unknown_slash_command",
+                )
+            )
             continue
 
         try:
@@ -1402,11 +1423,17 @@ def run_interactive_chat(
             live.ensure()
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
-            print(f"\n{mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
+            msg = format_user_error(
+                exc, workspace_root=agent.workspace_root, extra_secrets=turn_secrets
+            )
+            print(f"\n{msg}\n", file=sys.stderr)
             if verbose:
                 print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
         except Exception as exc:
-            print(f"\nError: {mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
+            msg = format_user_error(
+                exc, workspace_root=agent.workspace_root, extra_secrets=turn_secrets
+            )
+            print(f"\n{msg}\n", file=sys.stderr)
             if verbose:
                 print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
 
@@ -1424,112 +1451,180 @@ def _url_host(value: str) -> str:
     return host.lower() if host else ""
 
 
+def _log_cli_error(
+    workspace_root: Path,
+    exc: BaseException,
+    kind: str,
+    *,
+    verbose: bool,
+    extra_secrets: tuple[str, ...] = (),
+) -> Path | None:
+    """Lazily write a masked traceback to the audit log and optionally stderr."""
+    tb_text = mask_secrets(traceback.format_exc(), extra_secrets)
+    if verbose:
+        print(tb_text, file=sys.stderr)
+    try:
+        logger = AuditLogger(workspace_root=workspace_root)
+        logger.log_event(
+            "cli_error",
+            {
+                "kind": kind,
+                "error_type": type(exc).__name__,
+                "traceback": tb_text,
+            },
+        )
+        return logger.log_path
+    except Exception:
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Main CLI entry point."""
     parser = create_parser()
     args = parser.parse_args(argv)
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
-    flags: dict[str, Any] = {}
-    if args.provider is not None:
-        flags["provider"] = args.provider
-    if args.model is not None:
-        flags["model"] = args.model
-    if args.mode is not None:
-        flags["mode"] = args.mode
-    if args.offline is not None:
-        flags["offline"] = args.offline
-    if args.no_web is not None:
-        flags["no_web"] = args.no_web
-    if args.ollama_url is not None:
-        flags["ollama_url"] = args.ollama_url
-    loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
-    provider_name = loaded_cfg.config.provider
-    if loaded_cfg.config.offline and provider_name.strip().lower() != "ollama":
-        print(
-            f"Offline mode: provider '{provider_name}' is non-local and is refused. "
-            "Use the local 'ollama' provider or remove --offline.",
-            file=sys.stderr,
-        )
-        return 2
-    if loaded_cfg.config.offline:
-        local_url_host = _url_host(loaded_cfg.config.ollama_url)
-        if local_url_host not in {"localhost", "127.0.0.1", "::1"}:
-            shown_host = local_url_host or loaded_cfg.config.ollama_url
+    log_ws = ws_path or Path.cwd().resolve()
+    try:
+        flags: dict[str, Any] = {}
+        if args.provider is not None:
+            flags["provider"] = args.provider
+        if args.model is not None:
+            flags["model"] = args.model
+        if args.mode is not None:
+            flags["mode"] = args.mode
+        if args.offline is not None:
+            flags["offline"] = args.offline
+        if args.no_web is not None:
+            flags["no_web"] = args.no_web
+        if args.ollama_url is not None:
+            flags["ollama_url"] = args.ollama_url
+        try:
+            loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
+        except (
+            tomllib.TOMLDecodeError,
+            json.JSONDecodeError,
+            ValueError,
+            OSError,
+            UnicodeDecodeError,
+        ) as exc:
+            msg = format_user_error(
+                exc, kind="invalid_config", context="config", workspace_root=ws_path
+            )
+            print(f"Error: {msg}", file=sys.stderr)
+            log_path = _log_cli_error(log_ws, exc, "invalid_config", verbose=args.verbose)
+            if log_path is not None:
+                print(f"Log: {log_path}", file=sys.stderr)
+            return 2
+
+        provider_name = loaded_cfg.config.provider
+        if loaded_cfg.config.offline and provider_name.strip().lower() != "ollama":
             print(
-                f"Offline mode: Ollama URL host '{shown_host}' is non-local and is "
-                "refused. Use localhost, 127.0.0.1, or ::1, or remove --offline.",
+                f"Offline mode: provider '{provider_name}' is non-local and is refused. "
+                "Use the local 'ollama' provider or remove --offline.",
                 file=sys.stderr,
             )
             return 2
-    if loaded_cfg.sources.get("model") == "default":
-        provider_default_model = default_model(provider_name)
-        if provider_default_model:
-            loaded_cfg.config.model = provider_default_model
-            loaded_cfg.sources["model"] = (
-                f"provider default ({provider_name.strip().lower()})"
+        if loaded_cfg.config.offline:
+            local_url_host = _url_host(loaded_cfg.config.ollama_url)
+            if local_url_host not in {"localhost", "127.0.0.1", "::1"}:
+                shown_host = local_url_host or loaded_cfg.config.ollama_url
+                print(
+                    f"Offline mode: Ollama URL host '{shown_host}' is non-local and is "
+                    "refused. Use localhost, 127.0.0.1, or ::1, or remove --offline.",
+                    file=sys.stderr,
+                )
+                return 2
+        if loaded_cfg.sources.get("model") == "default":
+            provider_default_model = default_model(provider_name)
+            if provider_default_model:
+                loaded_cfg.config.model = provider_default_model
+                loaded_cfg.sources["model"] = (
+                    f"provider default ({provider_name.strip().lower()})"
+                )
+        rules_loader = RulesLoader(workspace_root=ws_path)
+        try:
+            agent = build_agent(
+                model=loaded_cfg.config.model,
+                workspace_path=ws_path,
+                mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
+                rules_loader=rules_loader,
+                provider_name=provider_name,
+                base_url=args.base_url,
+                offline=loaded_cfg.config.offline,
+                no_web=loaded_cfg.config.no_web,
+                ollama_url=loaded_cfg.config.ollama_url,
+                search_backend=loaded_cfg.config.search_backend,
+                tavily_api_key=loaded_cfg.config.tavily_api_key,
+                exa_api_key=loaded_cfg.config.exa_api_key,
             )
-    rules_loader = RulesLoader(workspace_root=ws_path)
-    try:
-        agent = build_agent(
-            model=loaded_cfg.config.model,
-            workspace_path=ws_path,
-            mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
-            rules_loader=rules_loader,
-            provider_name=provider_name,
-            base_url=args.base_url,
-            offline=loaded_cfg.config.offline,
-            no_web=loaded_cfg.config.no_web,
-            ollama_url=loaded_cfg.config.ollama_url,
-            search_backend=loaded_cfg.config.search_backend,
-            tavily_api_key=loaded_cfg.config.tavily_api_key,
-            exa_api_key=loaded_cfg.config.exa_api_key,
-        )
-    except ProviderError as exc:
-        print(f"Error: {mask_secrets(str(exc))}", file=sys.stderr)
-        return 1
+        except ProviderError as exc:
+            kind = classify(exc)
+            print(
+                f"Error: {format_user_error(exc, kind=kind, workspace_root=ws_path)}",
+                file=sys.stderr,
+            )
+            log_path = _log_cli_error(log_ws, exc, kind, verbose=args.verbose)
+            if log_path is not None:
+                print(f"Log: {log_path}", file=sys.stderr)
+            return get_exit_code(exc, kind=kind)
 
-    if args.resume is not None and args.new:
+        if args.resume is not None and args.new:
+            print(
+                "Error: --resume and --new cannot be used together. "
+                "Use --resume to continue a session or --new to start one.",
+                file=sys.stderr,
+            )
+            return 2
+
+        if args.task and args.task.strip().lower() != "chat":
+            if args.resume is None:
+                return run_single_task(agent, args.task, verbose=args.verbose)
+            store = SessionStore(workspace=agent.workspace_root)
+            try:
+                session_id = resolve_resume_id(store, args.resume)
+                resumed = load_session_for_resume(store, session_id, agent.workspace_root)
+            except SessionSelectionError as err:
+                print(f"Error: {err}", file=sys.stderr)
+                return 2
+            agent.messages = list(resumed.messages)
+            live = LiveSession(
+                store,
+                session_id,
+                provider=str(getattr(agent.provider, "name", "unknown")),
+                model=str(getattr(agent.provider, "model", None) or loaded_cfg.config.model),
+                messages=resumed.messages,
+                legacy=resumed.legacy,
+            )
+            agent.on_message = live.persist
+            print(
+                f"[session] Resumed session {session_id} ({len(resumed.messages)} messages)."
+            )
+            code = run_single_task(agent, args.task, verbose=args.verbose, reset=False)
+            live.ensure()
+            return code
+
+        return run_interactive_chat(
+            agent,
+            new_session=args.new,
+            loaded_config=loaded_cfg,
+            rules_loader=rules_loader,
+            verbose=args.verbose,
+            resume=args.resume,
+        )
+    except KeyboardInterrupt:
+        print(f"\n{format_user_error('keyboard_interrupt')}", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        kind = classify(exc)
         print(
-            "Error: --resume and --new cannot be used together. "
-            "Use --resume to continue a session or --new to start one.",
+            f"Error: {format_user_error(exc, kind=kind, workspace_root=ws_path)}",
             file=sys.stderr,
         )
-        return 2
-
-    if args.task and args.task.strip().lower() != "chat":
-        if args.resume is None:
-            return run_single_task(agent, args.task, verbose=args.verbose)
-        store = SessionStore(workspace=agent.workspace_root)
-        try:
-            session_id = resolve_resume_id(store, args.resume)
-            resumed = load_session_for_resume(store, session_id, agent.workspace_root)
-        except SessionSelectionError as err:
-            print(f"Error: {err}", file=sys.stderr)
-            return 2
-        agent.messages = list(resumed.messages)
-        live = LiveSession(
-            store,
-            session_id,
-            provider=str(getattr(agent.provider, "name", "unknown")),
-            model=str(getattr(agent.provider, "model", None) or loaded_cfg.config.model),
-            messages=resumed.messages,
-            legacy=resumed.legacy,
-        )
-        agent.on_message = live.persist
-        print(f"[session] Resumed session {session_id} ({len(resumed.messages)} messages).")
-        code = run_single_task(agent, args.task, verbose=args.verbose, reset=False)
-        live.ensure()
-        return code
-
-    return run_interactive_chat(
-        agent,
-        new_session=args.new,
-        loaded_config=loaded_cfg,
-        rules_loader=rules_loader,
-        verbose=args.verbose,
-        resume=args.resume,
-    )
+        log_path = _log_cli_error(log_ws, exc, kind, verbose=args.verbose)
+        if log_path is not None:
+            print(f"Log: {log_path}", file=sys.stderr)
+        return get_exit_code(exc, kind=kind)
 
 
 if __name__ == "__main__":

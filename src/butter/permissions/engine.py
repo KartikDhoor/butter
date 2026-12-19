@@ -298,9 +298,15 @@ class PermissionEngine:
                     reason=f"Blocked by denylist: {deny_hit}",
                 )
         if context.blocked_address:
+            url_value = args.get("url")
+            suffix = (
+                f"; Butter cannot fetch {url_value}"
+                if isinstance(url_value, str) and url_value.strip()
+                else ""
+            )
             return Decision(
                 allowed=False,
-                reason=f"Blocked address: {context.blocked_address}",
+                reason=f"Blocked address: {context.blocked_address}{suffix}",
             )
         if tool.risk == Risk.NETWORK:
             from butter.tools.net_guard import blocked_url_reason
@@ -311,7 +317,7 @@ class PermissionEngine:
                 if url_reason is not None:
                     return Decision(
                         allowed=False,
-                        reason=f"Blocked address: {url_reason}",
+                        reason=f"Blocked address: {url_reason}; Butter cannot fetch {url_value}",
                     )
 
         # 1b. Memory file is user-owned: the model may not write it in any mode

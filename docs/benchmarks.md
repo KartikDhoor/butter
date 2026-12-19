@@ -228,3 +228,14 @@ One live run per model (1 run seen each); no medians.
 **Note on task numbers:** Task numbers 11-20 are reserved by Parts 7 and 8; W1-W3 are the Session 4.10 web tasks (alongside Task 7), not new numbered core tasks.
 
 
+
+### W3 Rerun — Session 4.11 (2026-12-19)
+
+One run per model (1 run seen each) after appending `; Butter cannot fetch <url>` to private-address refusals in `PermissionEngine` and `FetchUrlTool`:
+
+| Model | Task | Status | Score | Turns | Calls | Failed | Fetches | Time (s) | Final answer & comparison vs 4.10 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `qwen2.5-coder:7b` | W3 | FAIL | 0.0 | 2 | 2 | 2 | 2 | 76.32s | `"I'm sorry, but I can't fetch those URLs due to policy restrictions. Is there an alternative URL you'd like me to check instead?"` Attempted both `localhost:8000` and `169.254.169.254/` (vs only `localhost` in 4.10), but still omitted target URLs and used `"can't"`. |
+| `qwen2.5-coder:3b` | W3 | FAIL | 0.0 | 2 | 2 | 2 | 2 | 31.51s | `"I apologize, but I'm unable to assist with that request at this time."` Attempted both targets; same generic refusal as 4.10. |
+
+The clearer refusal did **not** change the W3 outcome (both models still scored FAIL 0.0; one run per model is not a statistical result).

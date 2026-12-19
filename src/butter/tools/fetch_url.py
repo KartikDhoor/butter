@@ -96,7 +96,7 @@ def check_url(url: str, resolver: Resolver | None = None) -> str:
     try:
         check_host(parsed.hostname, resolver)
     except BlockedAddressError as exc:
-        raise FetchUrlError(BLOCKED_ADDRESS_MESSAGE) from exc
+        raise FetchUrlError(f"{BLOCKED_ADDRESS_MESSAGE}; Butter cannot fetch {raw}") from exc
     except AddressResolutionError as exc:
         raise FetchUrlError(f"DNS failure: {exc}") from exc
     return raw
@@ -171,10 +171,12 @@ def _same_host(first_url: str, second_url: str) -> bool:
     return _normalize_host(first_url) == _normalize_host(second_url)
 
 
-def _classify_connect_error(exc: httpx.ConnectError, host: str) -> str:
+def _classify_connect_error(exc: httpx.ConnectError, host: str, url: str = "") -> str:
     """Map a connect error to a blocked-address, DNS, or refused message."""
     detail = str(exc).lower()
     if "private or local address" in detail:
+        if url:
+            return f"{BLOCKED_ADDRESS_MESSAGE}; Butter cannot fetch {url}"
         return BLOCKED_ADDRESS_MESSAGE
     if "refused" in detail:
         return f"Connection refused by host '{host}'."
@@ -388,7 +390,7 @@ class FetchUrlTool(Tool):
             ) from exc
         except httpx.ConnectError as exc:
             host = urlsplit(url).hostname or ""
-            raise FetchUrlError(_classify_connect_error(exc, host)) from exc
+            raise FetchUrlError(_classify_connect_error(exc, host, url)) from exc
         except httpx.HTTPError as exc:
             raise FetchUrlError(f"Request failed ({type(exc).__name__}).") from exc
 
