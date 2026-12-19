@@ -73,6 +73,7 @@ def test_agent_calibrates_from_provider_usage_and_computes_budget(tmp_path: Path
         "System prompt",
         "Rules",
         "Tool definitions",
+        "Memory",
         "Output reserve",
         "Conversation history",
     ]

@@ -21,6 +21,7 @@ from butter.agent.budget import (
 )
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, Risk, ToolCall, ToolResult
+from butter.memory import MemoryStore
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
 
@@ -160,6 +161,7 @@ class Agent:
         else:
             self.workspace_root = self.executor.guard.root
 
+        self.memory = MemoryStore(self.workspace_root)
         self.messages: list[Message] = []
 
     def _record(self, message: Message) -> None:
@@ -189,11 +191,15 @@ class Agent:
             tools=self._visible_tools(),
             short_tool_descriptions=self.config.short_descriptions,
         )
+        parts = [base]
         if self.rules_loader is not None:
             rules_text, _ = self.rules_loader.render(touched_paths=self._touched_paths)
             if rules_text:
-                return f"{base}\n\n{rules_text}"
-        return base
+                parts.append(rules_text)
+        memory_text = self.memory.render_for_prompt()
+        if memory_text:
+            parts.append(memory_text)
+        return "\n\n".join(parts)
 
     def _resolve_read_key(
         self, call: ToolCall

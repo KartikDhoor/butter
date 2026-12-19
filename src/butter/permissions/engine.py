@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 from butter.core import Decision, Risk
+from butter.memory import is_memory_path
 
 if TYPE_CHECKING:
     from butter.tools.base import Tool
@@ -311,6 +312,15 @@ class PermissionEngine:
                     return Decision(
                         allowed=False,
                         reason=f"Blocked address: {url_reason}",
+                    )
+
+        # 1b. Memory file is user-owned: the model may not write it in any mode
+        if tool.name in {"write_file", "edit_file"}:
+            for candidate in _extract_candidate_paths(tool, args):
+                if is_memory_path(candidate):
+                    return Decision(
+                        allowed=False,
+                        reason="Blocked: the memory file is user-owned. Use /remember.",
                     )
 
         # 2. Mode filter (plan mode blocks all non-read tools)

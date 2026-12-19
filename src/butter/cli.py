@@ -27,6 +27,7 @@ from butter.agent import (
 )
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
+from butter.memory import MemoryError, format_memory_list
 from butter.permissions import (
     NeedsAsk,
     PermissionEngine,
@@ -1337,6 +1338,31 @@ def run_interactive_chat(
                 live.rewrite(agent.messages)
             else:
                 print("[context] Nothing to compact yet.")
+            continue
+
+        if user_input.lower() == "/remember" or user_input.lower().startswith("/remember "):
+            fact = user_input[len("/remember") :].strip()
+            memory = agent.memory
+            if not fact:
+                print(format_memory_list(memory))
+                continue
+            try:
+                saved = memory.add(fact)
+            except MemoryError as err:
+                print(f"[memory] {err}")
+                continue
+            logger = agent.executor.audit_logger
+            if logger is not None:
+                logger.log_event(
+                    "memory_add", {"length": len(saved.text), "facts": memory.count()}
+                )
+            print(
+                f"[memory] Saved a {len(saved.text)}-character fact. "
+                f"{memory.count()} fact(s) in {memory.path.as_posix()}"
+            )
+            warning = memory.soft_cap_warning()
+            if warning:
+                print(f"[memory] {warning}")
             continue
 
         if user_input.lower().startswith("/rule "):

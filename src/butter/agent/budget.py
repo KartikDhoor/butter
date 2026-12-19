@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 DEFAULT_WINDOW_TOKENS = 8192
 RULES_BUDGET_CAP_TOKENS = 1500
+MEMORY_BUDGET_TOKENS = 400
 DEFAULT_DEMOTE_AFTER_TURNS = 4
 DEFAULT_COMPACTION_TRIGGER_RATIO = 0.70
 DEFAULT_COMPACTION_KEEP_TURNS = 4
@@ -245,6 +246,8 @@ def compute_context_budget(
             history_parts.append(json.dumps(tc.arguments, default=str))
     history_text = "\n".join(history_parts)
 
+    memory_text = agent.memory.render_for_prompt()
+    memory_used = estimator.estimate_text(memory_text, model=model_name)
     sys_used = estimator.estimate_text(system_text, model=model_name)
     rules_used = estimator.estimate_text(rules_text, model=model_name)
     tools_used = estimator.estimate_text(tools_text, model=model_name)
@@ -254,13 +257,23 @@ def compute_context_budget(
     sys_budget = round(window * 0.10)
     rules_budget = min(RULES_BUDGET_CAP_TOKENS, round(window * 0.18))
     tools_budget = round(window * 0.12)
-    history_budget = max(0, window - (sys_budget + rules_budget + tools_budget + output_reserve))
+    history_budget = max(
+        0,
+        window
+        - (sys_budget + rules_budget + tools_budget + MEMORY_BUDGET_TOKENS + output_reserve),
+    )
 
     zones = (
         ContextBudgetZone("System prompt", sys_used, sys_budget, (sys_used / window) * 100.0),
         ContextBudgetZone("Rules", rules_used, rules_budget, (rules_used / window) * 100.0),
         ContextBudgetZone(
             "Tool definitions", tools_used, tools_budget, (tools_used / window) * 100.0
+        ),
+        ContextBudgetZone(
+            "Memory",
+            memory_used,
+            MEMORY_BUDGET_TOKENS,
+            (memory_used / window) * 100.0,
         ),
         ContextBudgetZone(
             "Output reserve", output_reserve, output_reserve, (output_reserve / window) * 100.0
@@ -273,7 +286,7 @@ def compute_context_budget(
         ),
     )
 
-    total_used = sys_used + rules_used + tools_used + output_reserve + history_used
+    total_used = sys_used + rules_used + tools_used + memory_used + output_reserve + history_used
     remaining = max(0, window - total_used)
 
     return ContextBudgetReport(
