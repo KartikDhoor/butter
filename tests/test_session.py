@@ -12,7 +12,6 @@ import pytest
 from butter.core import Message, ToolCall
 from butter.session import (
     SessionCorruptionError,
-    SessionError,
     SessionNotFoundError,
     SessionStore,
     estimate_history_chars,
@@ -60,7 +59,7 @@ def test_save_and_load_round_trip(store: SessionStore) -> None:
     saved_path = store.save(session_id, messages)
 
     assert saved_path.exists()
-    assert saved_path.name == f"{session_id}.json"
+    assert saved_path.name == f"{session_id}.jsonl"
 
     loaded = store.load(session_id)
     assert len(loaded) == len(messages)
@@ -79,8 +78,8 @@ def test_save_crash_safe_temp_rename(store: SessionStore) -> None:
     session_id = "test_crash_safe"
     store.save(session_id, [Message(role="user", content="Hello")])
 
-    target = store.sessions_dir / f"{session_id}.json"
-    temp = store.sessions_dir / f"{session_id}.json.tmp"
+    target = store.sessions_dir / f"{session_id}.jsonl"
+    temp = store.sessions_dir / f"{session_id}.jsonl.tmp"
 
     assert target.exists()
     assert not temp.exists()
@@ -156,7 +155,7 @@ def test_prune_old_sessions(tmp_path: Path) -> None:
     remaining = small_store.list_sessions()
     assert len(remaining) == 2
     assert [s.id for s in remaining] == ["s3", "s2"]
-    assert not (small_store.sessions_dir / "s1.json").exists()
+    assert not (small_store.sessions_dir / "s1.jsonl").exists()
 
 
 def test_estimate_message_chars() -> None:
@@ -272,7 +271,9 @@ def test_save_error_cleans_temp_and_raises(
 
     monkeypatch.setattr("os.replace", failing_replace)
 
-    with pytest.raises(SessionError, match="Failed to save session"):
+    from butter.session.jsonl import SessionWriteError
+
+    with pytest.raises(SessionWriteError, match="Failed to save session"):
         store.save("fail_id", [Message(role="user", content="hello")])
 
     temp_files = list(store.sessions_dir.glob("*.tmp"))

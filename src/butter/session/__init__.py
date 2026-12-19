@@ -1,6 +1,13 @@
 """Session persistence package for Butter."""
 
 from butter.session.audit import REDACTED, AuditLogger, mask_secrets, mask_value
+from butter.session.jsonl import (
+    INTERRUPTED_OUTPUT,
+    SessionHeader,
+    SessionLoadResult,
+    SessionWriter,
+    read_session,
+)
 from butter.session.store import (
     SessionCorruptionError,
     SessionError,
@@ -13,7 +20,12 @@ from butter.session.store import (
 
 __all__ = [
     "AuditLogger",
+    "INTERRUPTED_OUTPUT",
     "REDACTED",
+    "SessionHeader",
+    "SessionLoadResult",
+    "SessionWriter",
+    "read_session",
     "SessionCorruptionError",
     "SessionError",
     "SessionInfo",

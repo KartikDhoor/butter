@@ -193,7 +193,7 @@ def test_cli_interactive_chat_saves_and_resumes_session(
 
     # Verify session file was saved
     sessions_dir = tmp_path / ".butter" / "sessions"
-    session_files = list(sessions_dir.glob("*.json"))
+    session_files = list(sessions_dir.glob("*.jsonl"))
     assert len(session_files) == 1
 
     # Second run: default butter chat resumes previous session
@@ -321,6 +321,6 @@ def test_cli_interactive_chat_ctrl_c_during_generation(
 
     # Verify session was still saved despite the interruption
     sessions_dir = tmp_path / ".butter" / "sessions"
-    assert len(list(sessions_dir.glob("*.json"))) == 1
+    assert len(list(sessions_dir.glob("*.jsonl"))) == 1
 
 

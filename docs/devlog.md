@@ -2703,3 +2703,37 @@ I apologize, but I'm unable to access external resources like HTTP servers direc
 - Grants are per session object only. A resumed session (4.7/4.8) starts with no grants; the devlog for those sessions must say so.
 - A grant covers one host; redirects to another host still stop before a second request (4.3 behavior), so a grant cannot widen through a redirect.
 - `/grants` output is one plain line; the Part 5 TUI may render it as a table.
+
+## Session 4.7 — 2026-12-19
+
+**Roadmap:** Part 4, Phase 4, Session 4.7 — Goal: "Session persistence to JSONL + loader"; Done when: "Kill the process mid-task; the file stays valid".
+
+**Related spec:** Part 2 Section 10 F7 (crash-safe session file, resume, demotion as a view), Part 2 Section 15 (paths, `.gitignore`), Part 3 Section 16 (`.butter` layout, one file per session, header plus one record per event, 30-session retention, append-only), ADR-7. No conflict with the scope: the spec lists record types `user`/`assistant`/`tool`/`permission`; this session writes `user`, `assistant`, `tool` and `system` (only for a compaction summary) and writes no `permission` record, because mode and grants are never restored.
+
+**What changed**
+- New `src/butter/session/jsonl.py`: `SessionWriter` (append one JSON record per event, flush plus `os.fsync` on every record, LF bytes only, UTF-8 JSON), `SessionHeader` (schema version 1, session id, start time, workspace, provider, model; no keys), `read_session` loader, `message_to_record`/`record_to_message`, `persisted_view` (the leading system prompt is rebuilt each run and is therefore not tracked as an event).
+- `SessionStore` now writes `.butter/sessions/<id>.jsonl`; `save()` rewrites atomically (temp file plus `os.replace`, retry on `PermissionError`), `open_writer()` continues a file, `load_session()` returns messages plus notices. `load()`, `load_with_budget()`, `list_sessions()`, `prune_old_sessions()` and `truncate_history()` keep their old behavior. `SessionStore._ensure_dir()` also creates `.butter/.gitignore` (`*`) when missing; `sessions/` lives inside `.butter`, so it is covered.
+- Loader rules: split on `b"\n"` only; a cut or undecodable last line (including mid-UTF-8) is dropped with one notice; a bad middle line stops at the last valid record, copies the file to `<name>.corrupt`, says so, and never raises; an assistant tool call with no result at the end gets a synthetic tool result `interrupted: Butter closed before this tool finished` and the call is not executed.
+- Compaction (`/compact`) rewrites the file atomically; the audit log keeps the raw history. Demotion stays a view: `build_prompt_messages` recomputes it on load, and a round-trip test compares the rebuilt prompt.
+- `Agent` accepts `on_message` and routes every appended message through `_record`, so the CLI appends each event to the session file as it happens instead of saving once per turn. The CLI prints loader notices (`[session] ...`) on resume.
+- Legacy 1.7 `<id>.json` sessions still load read-only (`SessionLoadResult.legacy`) and are written as JSONL on the next save; the old file is renamed `<id>.json.bak`, never deleted.
+
+**Tests (`tests/test_session_jsonl.py`, 23 tests; `tests/test_session.py` updated for JSONL)**
+Header fields; per-event append plus one fsync per record with no rewrite; truncated last line; truncated mid-UTF-8; bad middle line with `.corrupt` copy; orphan tool call; U+2028 and U+0085 inside content; `\r\n` inside content with LF-only records; empty file; missing header; five malformed-record shapes; `ensure()` append vs rewrite; append write error; atomic compaction with a simulated `os.replace` failure leaving the old file intact; round-trip equality including a demoted result and an untrusted-wrapped result; legacy migration with `.bak`; `.butter/.gitignore`; trusted mode plus a domain grant and an always-allow entry loading with none of them; and a real kill test: a child process runs the agent loop with the fake provider and a slow tool, the parent hard-kills it (`Process.kill`) at 20 different points, and the loader returns a valid session every time.
+
+**Live 3B check (qwen2.5-coder:3b, sandbox `D:/butter-kill`, no `--resume`)**
+- Run 1: prompt asked for `list_files` then `read_file` on two files; killed mid-task with `taskkill /F` after three tool results. File had 7 records (header, user, assistant, tool, assistant, tool, tool), ended with a tool record, loader returned 6 messages, no notice, no synthetic result.
+- Run 2: prompt asked for `run_command 'python slow.py'`; killed with `taskkill /F` while the permission prompt was open. File had 3 records (header, user, assistant with a `run_command` call), the tool never ran; the loader returned 3 messages with the synthetic result `interrupted: Butter closed before this tool finished` (`meta={'ok': False, 'synthetic': True}`) and one notice.
+- Raw session files remain in `D:/butter-kill/.butter/sessions/`.
+
+**Checks (`.venv`):**
+- `python -m pytest -q`: **903 passed, 3 skipped, 0 failed**.
+- `ruff check src tests`: All checks passed. `mypy src`: no issues in 44 source files.
+- Combined statement+branch coverage: `tools/` **1469/1496 = 98.20%** (branch 95.69%); `permissions/` **308/310 = 99.35%** (branch 99.22%); `agent/` 567/577 = 98.27%; `session/` 493/521 = 94.63% (`jsonl.py` 89%, `store.py` 95%).
+
+**Follow-ups**
+- A resumed session (4.8) starts with **no permission mode and no grants** from the file: the header and records carry no mode, grants, or always-allow entries, and a test proves a session saved in trusted mode with a domain grant loads with neither. Resume takes the mode from the CLI/config.
+- Two processes on one session file are **not locked**: there is no lock file or advisory lock, so two Butter instances can append to the same `.jsonl`. Add locking with 4.8 or the TUI.
+- A cut record is detected only at the end of the file. A torn write in the middle (possible only after a failed fsync on some filesystems) is treated as corruption and copied to `.corrupt`; the record before it is kept.
+- `truncate_history()` is still a view for the model, but the CLI does not re-save a truncated view over the full file; after a truncated resume, the file keeps the full history and new events are appended.
+- The 20-point kill test takes about 100 s of the suite, mostly process start plus the slow tool.

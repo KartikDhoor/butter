@@ -144,9 +144,11 @@ class Agent:
         workspace_root: str | Path | None = None,
         rules_loader: Any = None,
         token_estimator: TokenEstimator | None = None,
+        on_message: Callable[[Message], None] | None = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
+        self.on_message = on_message
         self.config = config or AgentConfig()
         self.rules_loader = rules_loader
         self.token_estimator = token_estimator or TokenEstimator()
@@ -159,6 +161,12 @@ class Agent:
             self.workspace_root = self.executor.guard.root
 
         self.messages: list[Message] = []
+
+    def _record(self, message: Message) -> None:
+        """Append one message and notify the persistence callback."""
+        self.messages.append(message)
+        if self.on_message is not None:
+            self.on_message(message)
 
     def _visible_tools(self) -> list[Any]:
         """Return tools permitted for exposure to the model in the active mode."""
@@ -325,14 +333,10 @@ class Agent:
         """
         if reset or not self.messages:
             self._read_cache.clear()
-            self.messages = [
-                Message(role="system", content=self.build_system_prompt()),
-                Message(role="user", content=user_prompt),
-            ]
-        else:
-            if self.messages[0].role == "system":
-                self.messages[0] = Message(role="system", content=self.build_system_prompt())
-            self.messages.append(Message(role="user", content=user_prompt))
+            self.messages = [Message(role="system", content=self.build_system_prompt())]
+        elif self.messages[0].role == "system":
+            self.messages[0] = Message(role="system", content=self.build_system_prompt())
+        self._record(Message(role="user", content=user_prompt))
 
         tools: list[Any] = self._visible_tools()
         consecutive_failures = 0
@@ -394,7 +398,7 @@ class Agent:
             assistant_msg = chat_response.message
             if stream_filter is not None:
                 stream_filter.finalize(has_tool_calls=bool(assistant_msg.tool_calls))
-            self.messages.append(assistant_msg)
+            self._record(assistant_msg)
 
             if chat_response.finish_reason == "cancelled" or (
                 cancel_event and cancel_event.is_set()
@@ -509,7 +513,7 @@ class Agent:
                     and self.executor.audit_log[-1].decision is not None
                     and self.executor.audit_log[-1].decision.stop_task
                 ):
-                    self.messages.append(
+                    self._record(
                         Message(
                             role="tool",
                             content=result.output,
@@ -566,7 +570,7 @@ class Agent:
                     tool_name=call.name,
                     meta={"ok": result.ok},
                 )
-                self.messages.append(tool_msg)
+                self._record(tool_msg)
 
                 # Track failure count
                 if not result.ok:

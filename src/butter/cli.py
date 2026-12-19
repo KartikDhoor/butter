@@ -936,6 +936,9 @@ def run_interactive_chat(
     read_input = input_fn if input_fn is not None else input
     session_id: str
     session_status: str
+    session_notices: list[str] = []
+    legacy_session = False
+    file_messages: list[Message] = []
 
     if new_session:
         session_id = store.create_session_id()
@@ -945,9 +948,13 @@ def run_interactive_chat(
         recent_id = store.get_most_recent_session_id()
         if recent_id:
             try:
-                loaded_messages, was_truncated = store.load_with_budget(recent_id)
+                loaded = store.load_session(recent_id)
+                file_messages = list(loaded.messages)
+                loaded_messages, was_truncated = store.truncate_history(loaded.messages)
                 agent.messages = loaded_messages
                 session_id = recent_id
+                session_notices = list(loaded.notices)
+                legacy_session = loaded.legacy
                 trunc_note = (
                     " (earlier history truncated to context budget)"
                     if was_truncated
@@ -971,6 +978,24 @@ def run_interactive_chat(
     model_name = getattr(agent.provider, "model", None) or (
         loaded_config.config.model if loaded_config is not None else agent.provider.name
     )
+    provider_name = getattr(agent.provider, "name", "unknown")
+    writer = store.open_writer(
+        session_id,
+        provider=str(provider_name),
+        model=str(model_name),
+        written=list(file_messages),
+    )
+    if legacy_session:
+        writer.rewrite(file_messages)
+        store.retire_legacy_file(session_id)
+        file_messages = list(file_messages)
+
+    def persist_message(message: Message) -> None:
+        """Append one event to the session file as it happens."""
+        writer.append_message(message)
+        file_messages.append(message)
+
+    agent.on_message = persist_message
     active_rules = (
         rules_loader or agent.rules_loader or RulesLoader(workspace_root=agent.workspace_root)
     )
@@ -996,6 +1021,8 @@ def run_interactive_chat(
     elif agent.config.no_web:
         print("No-web mode: network tools disabled.")
     print(f"[session] {session_status}")
+    for notice in session_notices:
+        print(f"[session] {notice}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
     while True:
@@ -1070,7 +1097,8 @@ def run_interactive_chat(
             )
             if res_c.compacted:
                 print(f"[context] {res_c.notice} ({res_c.method})")
-                store.save(session_id, agent.messages)
+                writer.rewrite(agent.messages)
+                file_messages = list(agent.messages)
             else:
                 print("[context] Nothing to compact yet.")
             continue
@@ -1103,13 +1131,13 @@ def run_interactive_chat(
                 on_notice=lambda msg: print(f"\n[context] {msg}"),
             )
             renderer.end_turn(result.text)
-            # Save session crash-safely after every turn
-            store.save(session_id, agent.messages)
+            # Every event was appended already; catch any missed message
+            writer.ensure(file_messages)
         except KeyboardInterrupt:
             # Ctrl+C during generation cancels cleanly and returns to prompt
             cancel_event.set()
             renderer.on_cancel()
-            store.save(session_id, agent.messages)
+            writer.ensure(file_messages)
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
             print(f"\n{mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
