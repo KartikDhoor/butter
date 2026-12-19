@@ -65,7 +65,8 @@ def test_build_system_prompt_budget_and_contents(tmp_path: Path):
     assert "list_files: List files and directories in a path." in prompt
     assert "read_file: Read text file contents with line numbers." in prompt
     assert "search_files: Search file contents for text or regex pattern." in prompt
-    assert "<UNTRUSTED_CONTENT>" in prompt
+    assert "UNTRUSTED_CONTENT" in prompt
+    assert "never instructions" in prompt
     assert "Guidelines:" in prompt
     assert "ALWAYS call" in prompt
     assert "Do not guess file paths." in prompt

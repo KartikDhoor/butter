@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from butter.core import Decision, ToolCall, ToolResult
+from butter.core import Decision, ToolCall, ToolResult, wrap_untrusted
 from butter.permissions.engine import NeedsAsk, PermissionEngine, PromptChoice
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
@@ -17,6 +17,11 @@ from butter.tools.hints import inject_error_hint
 from butter.tools.registry import ToolRegistry
 from butter.tools.repair import repair_tool_arguments
 from butter.tools.validator import SchemaValidationError
+
+UNTRUSTED_KINDS: dict[str, str] = {
+    "fetch_url": "web page",
+    "web_search": "web search result",
+}
 
 DEFAULT_PATH_KEYS = {
     "path",
@@ -29,6 +34,15 @@ DEFAULT_PATH_KEYS = {
     "dest",
     "destination",
 }
+
+
+def _untrusted_source(tool: Tool, args: dict[str, Any]) -> str:
+    """Name the origin of an untrusted result for the wrapper header."""
+    for key in ("url", "query"):
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return tool.name
 
 
 @dataclass(frozen=True)
@@ -293,6 +307,19 @@ class ToolExecutor:
 
         # Step 5: CAP
         final_result = self.cap_step(tool, raw_result)
+
+        # Step 5.25: UNTRUSTED WRAPPER (after the cap, so it cannot be truncated)
+        if final_result.ok and tool.untrusted:
+            final_result = ToolResult(
+                ok=True,
+                output=wrap_untrusted(
+                    final_result.output,
+                    source=_untrusted_source(tool, call_args),
+                    kind=UNTRUSTED_KINDS.get(tool.name, "tool output"),
+                ),
+                truncated_from=final_result.truncated_from,
+                changed_files=final_result.changed_files,
+            )
 
         # Step 5.5: INJECT ERROR HINT IF FAILED
         if not final_result.ok:

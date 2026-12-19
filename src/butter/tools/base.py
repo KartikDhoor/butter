@@ -26,6 +26,8 @@ class Tool(ABC):
     risk: Risk
     parameters: dict[str, Any]
     max_output_chars: int = 6000
+    untrusted_output: bool | None = None
+    """None derives untrusted output from the risk class; False opts out."""
 
     def __init__(
         self,
@@ -101,6 +103,17 @@ class Tool(ABC):
     def hard_output_cap(self) -> int:
         """Alias for max_output_chars."""
         return self.max_output_chars
+
+    @property
+    def untrusted(self) -> bool:
+        """Return True when a successful result must be wrapped as untrusted data.
+
+        Network tools are untrusted by default (Part 2 T8, Part 3 19.3). Set
+        `untrusted_output = False` on a tool that returns trusted text.
+        """
+        if self.untrusted_output is not None:
+            return self.untrusted_output
+        return self.risk == Risk.NETWORK
 
     @property
     def schema(self) -> dict[str, Any]:

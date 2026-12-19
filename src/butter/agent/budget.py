@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from butter.agent.prompts import ESTIMATED_CHARS_PER_TOKEN, build_system_prompt
-from butter.core import Message
+from butter.core import UNTRUSTED_BEGIN, Message
 
 if TYPE_CHECKING:
     from butter.agent.loop import Agent
@@ -349,11 +349,18 @@ def _find_keep_recent_start(
 
 
 def _format_middle_transcript(middle: Sequence[Message]) -> str:
-    """Format middle messages into a compact transcript for model summarization."""
+    """Format middle messages into a compact transcript for model summarization.
+
+    Untrusted tool output is never copied into the summary input, so a web page
+    cannot write text into a trusted summary.
+    """
     lines: list[str] = []
     for msg in middle:
         if msg.role == "tool":
-            snippet = msg.content.replace("\n", " ")[:180]
+            if UNTRUSTED_BEGIN in msg.content or msg.meta.get("untrusted"):
+                snippet = "[untrusted content omitted from summary input]"
+            else:
+                snippet = msg.content.replace("\n", " ")[:180]
             lines.append(f"[tool:{msg.tool_name or 'tool'}] {snippet}")
         else:
             snippet = msg.content.replace("\n", " ")[:300]
