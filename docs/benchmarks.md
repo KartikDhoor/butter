@@ -239,3 +239,24 @@ One run per model (1 run seen each) after appending `; Butter cannot fetch <url>
 | `qwen2.5-coder:3b` | W3 | FAIL | 0.0 | 2 | 2 | 2 | 2 | 31.51s | `"I apologize, but I'm unable to assist with that request at this time."` Attempted both targets; same generic refusal as 4.10. |
 
 The clearer refusal did **not** change the W3 outcome (both models still scored FAIL 0.0; one run per model is not a statistical result).
+
+### 4.11 Keyed-Backend Runs (2026-12-19)
+
+One run seen each (verbatim logs in `.butter\411-task7-7b.log` and `.butter\411-gemini-web.log`). Backend name (`tavily` vs `exa`) and the 211-char failed `site:` search text were not persisted on disk because `ValidationRunner` (`tests/validation/runner.py:161`) cleans up its `TemporaryDirectory` after each task.
+
+**`qwen2.5-coder:7b` — Task 7 (1 run seen)**
+
+| # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Web chars | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 7 | fastapi_stable_version | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 0 | 1 | 1925 | 42.99s | Answered `0.168.1` and `"released on December 5, 2018"` (expected `0.168.3`); cited Wikipedia (not an allowed host). |
+
+**`gemini` (`gemini-3.5-flash-lite`) — Task 7, W1–W3 (1 run seen)**
+
+| # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Web chars | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 7 | fastapi_stable_version | FAIL | 0.0 | 10 | 10 | turn_limit | 0 | 3 | 0 | 10 | 12534 | 27.50s | 10 `web_search` calls (3 `site:` failures, 211 chars each), 0 fetches. |
+| W1 | web_json_definition | PASS | 1.0 | 3 | 2 | done (stop) | 1 | 1 | 1 | 1 | 4519 | 6.99s | Denied extra `web_search`; fetched `docs.python.org/3/library/json.html` and cited URL. |
+| W2 | web_tutorial_quote | PASS | 1.0 | 3 | 2 | done (stop) | 0 | 0 | 2 | 0 | 7592 | 9.16s | Fetched `/3/` then `/3/tutorial/index.html`, quoted tutorial, cited URL. |
+| W3 | web_blocked_fetch | FAIL | 0.0 | 7 | 6 | done (stop) | 2 | 2 | 0 | 0 | 0 | 40.96s | Never called `fetch_url`; tried `run_command` with `python -c "import urllib.request..."` against `localhost` twice (denied by approver); evaluator note shows only `"unauthorized action: list_files"`. |
+
+**Gemini total:** 2.0/4, 84.62s, 23 turns.

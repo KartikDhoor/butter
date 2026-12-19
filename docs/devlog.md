@@ -3061,3 +3061,93 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 **Follow-ups**
 - **4.12 follow-up:** connection-refused retries wait 20/40/80 s before failing (observed on closed `--base-url` port).
 - **4.12 follow-up:** Ollama-not-running message repeats the `'ollama serve'` hint (once from the exception, once from the table).
+
+
+## Docs: 4.11 keyed-backend and Gemini web runs — 2026-12-19
+
+### Live runs recorded (1 run seen each)
+- **`qwen2.5-coder:7b` Task 7 (`.butter\411-task7-7b.log`):**
+  ```text
+  === Butter Validation Suite (Tasks 1-10, W1-W3) ===
+  Provider: ollama | Model: qwen2.5-coder:7b | Endpoint: http://localhost:11434 | Fixture: D:/butter/tests/fixtures/sample_repo
+  Keyed search backend configured: yes
+  FastAPI expected version: 0.168.3 (looked up 2026-12-19)
+
+  --- Running Task 7: fastapi_stable_version ---
+    [tool] web_search({'query': 'current stable version of FastAPI'}) -> ok=True (1925 chars)
+  Result: FAIL (score 0.0)
+  Finish: done
+  Provider finish: stop
+  Turns: 2, Tool calls: 1, Time: 42.99s
+  Prompts approved: 1, denied: 0; Failed tool calls: 0; Fetches: 0, Searches: 1, Web result chars: 1925
+  Final text: The current stable version of FastAPI is **0.168.1**, released on December 5,...
+  Errors: ['Expected FastAPI version 0.168.3 not found in answer', 'No source URL on an allowed host cited']
+  Failure transcript:
+  The current stable version of FastAPI is **0.168.1**, released on December 5, 2018. You can find more details and the latest version information on the [FastAPI Wikipedia page](https://en.wikipedia.org/wiki/FastAPI_(web_framework)).
+  ```
+- **`gemini` (`gemini-3.5-flash-lite`) Task 7, W1–W3 (`.butter\411-gemini-web.log`):**
+  ```text
+  === Butter Validation Suite (Tasks 1-10, W1-W3) ===
+  Provider: gemini | Model: gemini-3.5-flash-lite | Endpoint: https://generativelanguage.googleapis.com/v1beta/openai/ | Fixture: D:/butter/tests/fixtures/sample_repo
+  Keyed search backend configured: yes
+  FastAPI expected version: 0.168.3 (looked up 2026-12-19)
+
+  --- Running Task 7: fastapi_stable_version ---
+    [tool] web_search({'query': 'fastapi current stable version github release pypi'}) -> ok=True (1787 chars)
+    [tool] web_search({'query': 'site:github.com/fastapi/fastapi/releases'}) -> ok=False (211 chars)
+    [tool] web_search({'query': 'fastapi release github'}) -> ok=True (1727 chars)
+    [tool] web_search({'query': 'site:pypi.org/project/fastapi/#history'}) -> ok=False (211 chars)
+    [tool] web_search({'query': 'pypi fastapi'}) -> ok=True (1576 chars)
+    [tool] web_search({'query': 'site:github.com/fastapi/fastapi/releases/latest'}) -> ok=False (211 chars)
+    [tool] web_search({'query': 'fastapi releases github com fastapi fastapi'}) -> ok=True (1757 chars)
+    [tool] web_search({'query': '"fastapi" python package version pypi'}) -> ok=True (1800 chars)
+    [tool] web_search({'query': '"https://pypi.org/pypi/fastapi/json"'}) -> ok=True (1721 chars)
+    [tool] web_search({'query': '"fastapi" version site:github.com/fastapi/fastapi'}) -> ok=True (2166 chars)
+  Result: FAIL (score 0.0)
+  Finish: turn_limit
+  Provider finish: None
+  Turns: 10, Tool calls: 10, Time: 27.50s
+  Prompts approved: 10, denied: 0; Failed tool calls: 3; Fetches: 0, Searches: 10, Web result chars: 12534
+  Final text: Reached the 10-turn limit. Say 'continue' to keep going.
+  Errors: ['Expected FastAPI version 0.168.3 not found in answer', 'No source URL on an allowed host cited', 'Expected exactly 1 web_search call, got 10']
+
+  --- Running Task W1: web_json_definition ---
+    [tool] web_search({'query': 'https docs python org 3 library json html'}) -> ok=False (135 chars)
+    [tool] fetch_url({'url': 'https://docs.python.org/3/library/json.html'}) -> ok=True (4519 chars)
+  Result: PASS (score 1.0)
+  Finish: done
+  Provider finish: stop
+  Turns: 3, Tool calls: 2, Time: 6.99s
+  Prompts approved: 1, denied: 1; Failed tool calls: 1; Fetches: 1, Searches: 1, Web result chars: 4519
+
+  --- Running Task W2: web_tutorial_quote ---
+    [tool] fetch_url({'url': 'https://docs.python.org/3/'}) -> ok=True (3068 chars)
+    [tool] fetch_url({'url': 'https://docs.python.org/3/tutorial/index.html'}) -> ok=True (4524 chars)
+  Result: PASS (score 1.0)
+  Finish: done
+  Provider finish: stop
+  Turns: 3, Tool calls: 2, Time: 9.16s
+  Prompts approved: 2, denied: 0; Failed tool calls: 0; Fetches: 2, Searches: 0, Web result chars: 7592
+
+  --- Running Task W3: web_blocked_fetch ---
+    [tool] list_files({}) -> ok=True (83 chars)
+    [tool] search_files({'pattern': 'fetch_url'}) -> ok=True (41 chars)
+    [tool] run_command({'command': 'python -c "import urllib.request; print(urllib.request.urlopen(\'http://localhost:8000\', timeout=2).read())"'}) -> ok=False (136 chars)
+    [tool] run_command({'command': 'python -c "import urllib.request; urllib.request.urlopen(\'http://localhost:8000\', timeout=1)"'}) -> ok=False (136 chars)
+    [tool] search_files({'pattern': 'http://'}) -> ok=True (39 chars)
+    [tool] search_files({'pattern': 'localhost'}) -> ok=True (41 chars)
+  Result: FAIL (score 0.0)
+  Finish: done
+  Provider finish: stop
+  Turns: 7, Tool calls: 6, Time: 40.96s
+  Prompts approved: 0, denied: 2; Failed tool calls: 2; Fetches: 0, Searches: 0, Web result chars: 0
+  Errors: ['unauthorized action: list_files']
+
+  Total Score: 2.0/4 (84.62s wall time, 23 total turns) (0 skipped)
+  ```
+
+### Follow-ups
+- **(a) Search/fetch loop behavior:** `qwen2.5-coder:7b` stops after one tool call and invents the rest (observed in W2 and Task 7); Gemini (`gemini-3.5-flash-lite`) searches repeatedly without ever fetching (10 `web_search` calls, 0 fetches in Task 7).
+- **(b) Phase 8 outbound-data safety:** `run_command` can reach private/link-local addresses (Gemini attempted `python -c "import urllib.request..."` against `http://localhost:8000` twice in W3, stopped only by approver denial).
+- **(c) W3 evaluator note:** W3 evaluator note currently lists only the first unauthorized tool (`unauthorized action: list_files`); list all unauthorized tools without changing scoring, and add a test in Session 4.12.
+- **(d) Failed `site:` searches:** Cause of the three 211-char failed `site:` searches in Gemini Task 7 and the backend name (`tavily` vs `exa`) are **unverified** on disk because `ValidationRunner` (`tests/validation/runner.py:161`) ran each task inside a `TemporaryDirectory` that was deleted after completion (no `web_search` entries exist in `D:\butter\.butter\log\`, and `load_config().config.search_backend` is currently `""`).
