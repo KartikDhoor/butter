@@ -74,14 +74,158 @@
   Truncation root cause: OPEN — original cut-off answers not reproduced; raw finish reason unknown; rerun and log raw finish reasons on every run
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
+
 ## Phase 4: Web Tools and Session Memory (12 sessions)
 - [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md` (later superseded by ADR-13 after the 4.2 burst test: 12 of 15 queries returned HTTP 202 challenge pages)
 - [x] Session 4.2 (2026-12-17): `web_search` tool with exact-query/backend permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; keyed Tavily and Exa backends behind `SearchBackend`, `[web] search_backend` + key config/env with masking, no default backend, clear errors; live 3B checks (assistant: no-backend preview, 1 run; user: Exa backend query with type "lite" returned ok, 1 run; first max_results=10 rejected by schema, retry with max_results=8 returned ok); ADR-13 in `docs/adr/ADR-13-search-backends.md`
-- [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2)
-- [ ] Sessions 4.3 to 4.12
+- [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2) Part 8 already plans this as Sessions 8.20-8.21.
+- [x] **Session 4.3 (2026-12-19):** `fetch_url` tool with exact-URL permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; http(s)-only `check_url` seam (scheme, credentials, key-pattern refusal), same-host manual redirects (3-hop limit, www/case-insensitive host compare, no https-to-http downgrade, cross-host redirects stop with target URL), 15 s timeout, 1 MB body cap, allowed text/JSON/XML content types, Butter User-Agent, BeautifulSoup HTML-to-text (drops script/style/nav/footer) capped at 4,000 chars with omitted count, header + data note; live 3B check fetched docs.python.org pathlib page in 1 run and summarized it in one sentence (no unrequested writes or commands)
+- [ ] **Session 4.4:** Private-address / SSRF blocking tests (`localhost`, `10.x`, `169.254.x` refused)
+- [ ] **Session 4.5:** UNTRUSTED content wrapper + local prompt-injection test pages
+- [ ] **Session 4.6:** Domain grants for `fetch_url` (never blanket network grants)
+- [ ] **Session 4.7:** Session persistence to JSONL + loader (valid after mid-task kill)
+- [ ] **Session 4.8:** `--resume`, `/sessions`, `/clear`
+- [ ] **Session 4.9:** `MEMORY.md` + `/remember` (persists facts across sessions)
+- [ ] **Session 4.10 [HW]:** Web task suite (Task 7 + 3 new web tasks) with timings
+- [ ] **Session 4.11:** Friendly error table (Part 2, Section 17) implemented + tested
+- [ ] **Session 4.12:** Buffer and cleanup day (open bugs triaged into backlog)
 
 ## Phase 5: TUI and MCP (18 sessions)
-- [ ] Sessions 5.1 to 5.18
+- [ ] **Session 5.1:** Event bus refactor: the loop emits events, prints are banned
+- [ ] **Session 5.2:** `rich` renderer: thinking panels, tool panels, risk colors
+- [ ] **Session 5.3:** `prompt_toolkit` input: history, multi-line, slash completion
+- [ ] **Session 5.4:** Spinner/elapsed-timer render thread
+- [ ] **Session 5.5:** Diff rendering (unified / side-by-side by width)
+- [ ] **Session 5.6:** Collapsed results + `/expand` (long results collapse to 15 lines)
+- [ ] **Session 5.7:** Status footer: tokens, mode, provider
+- [ ] **Session 5.8:** `--plain` renderer + `NO_COLOR` (zero ANSI codes in plain mode)
+- [ ] **Session 5.9:** Slash command registry; implement the remaining commands (all 19 from Part 2)
+- [ ] **Session 5.10:** MCP config parsing + background event-loop thread
+- [ ] **Session 5.11:** MCP stdio client: connect, `list_tools`, convert to Butter tools
+- [ ] **Session 5.12:** MCP `call_tool` path: untrusted wrapper, timeout, caps
+- [ ] **Session 5.13:** MCP failure isolation + `/mcp`, `/mcp restart`
+- [ ] **Session 5.14:** Tool-budget (16) selector UI
+- [ ] **Session 5.15 [HW]:** Second real MCP server end-to-end
+- [ ] **Session 5.16:** Performance pass with `--profile`; fix top 3 hotspots (Part 3, Section 20)
+- [ ] **Session 5.17 [HW]:** Full 10-task suite on 7B and on Gemini (`docs/benchmarks.md`)
+- [ ] **Session 5.18:** Buffer day
 
 ## Phase 6: Packaging, VS Code, Docs, Release (14 sessions)
-- [ ] Sessions 6.1 to 6.14
+- [ ] **Session 6.1:** README v1: pitch, install, 5-minute quickstart, terminal recording
+- [ ] **Session 6.2:** Docs: rules guide, permissions guide, providers guide
+- [ ] **Session 6.3:** Docs: tool-authoring guide + MCP guide
+- [ ] **Session 6.4:** Packaging: build wheel, `pipx` install test, verify `butter-agent` name on PyPI
+- [ ] **Session 6.5:** Windows install script + troubleshooting page
+- [ ] **Session 6.6:** GitHub Actions CI (Windows + Linux)
+- [ ] **Session 6.7:** VS Code `tasks.json` integration + `--file` / `--selection` flags
+- [ ] **Session 6.8:** VS Code extension skeleton (launches Butter in terminal)
+- [ ] **Session 6.9:** Extension: ask-about-selection, open-Butter-terminal, diff view for backups
+- [ ] **Session 6.10:** Security review checklist run-through; fix findings (`docs/security.md`)
+- [ ] **Session 6.11 [HW]:** Beta with 3 friends on different hardware
+- [ ] **Session 6.12:** Fix top beta issues
+- [ ] **Session 6.13:** Release candidate: version bump, changelog, LICENSE, tag `v1.0.0-rc1`
+- [ ] **Session 6.14:** Release `v1.0.0` + launch post (ships Butter v1.0)
+
+## Phase 7: Small-Model Memory, llama.cpp Runtime, Self-Healing, Usage (23 sessions, Part 7)
+Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory, run local models through llama.cpp, and let Butter notice and recover from its own failures. No vector DB, no planner, no heavy new dependencies.
+
+### Block A: Memory (searchable, editable, bounded)
+- [ ] **Session 7.1:** Markdown memory store: one file per fact in `.butter/memory/`, atomic writes, stable ids, 300-char limit, secret rejection
+- [ ] **Session 7.2:** SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex`
+- [ ] **Session 7.3:** `memory` tool (`remember` / `recall` / `update` / `forget`), `/memory` and `/remember` commands, `MEMORY.md` migration
+- [ ] **Session 7.4 [HW]:** Auto-recall injection and the Memory zone (400-token cap, `--no-memory-inject`, untrusted label); measure turn-1 prompt
+- [ ] **Session 7.5:** Memory hygiene: save rules, 3 saves per task, hit counters, `/memory prune`, 200-fact soft cap
+
+### Block B: Multi-file reliability
+- [ ] **Session 7.6:** Fuzzy `edit_file` fallback (three-stage matcher, ADR-6 revision)
+- [ ] **Session 7.7 [HW]:** `get_file_outline` tool (cheap repo map for `.py`/`.js`/`.ts`/`.tsx`/`.go`)
+- [ ] **Session 7.8:** Post-edit syntax check with automatic rollback (`.py`, `.json`, `.toml`)
+- [ ] **Session 7.9:** Mandatory stale-file guard (never overwrite a manual edit made in the editor)
+- [ ] **Session 7.10:** Pinned task checklist (`.butter/current_plan.md`) that survives compaction
+- [ ] **Session 7.11:** Task-scoped undo (`/undo --task`, including created files)
+
+### Block C: llama.cpp runtime
+- [ ] **Session 7.12:** `llama-server` manager and provider preset (start, health, stop, attach mode, orphan cleanup)
+- [ ] **Session 7.13:** Model registry (`.butter/models.toml`) and `butter model` commands (download with resume and SHA-256)
+- [ ] **Session 7.14 [HW]:** 4 GB VRAM tuning (GPU layers, context, KV cache), tool-call self-test, OOM fallback; Ollama vs llama.cpp benchmark
+
+### Block D: Self-healing
+- [ ] **Session 7.15:** Failure taxonomy and failure ledger (classified errors in JSONL, indexed)
+- [ ] **Session 7.16:** Mechanical repair ladder and same-failure loop breaker (never crosses a safety boundary)
+- [ ] **Session 7.17:** `butter doctor` and `/doctor`, `llama-server` crash recovery
+
+### Block E: Usage visibility
+- [ ] **Session 7.18:** Usage ledger, `/usage`, pricing config, budgets, footer line (local tokens counted at cost 0)
+
+### Block F: Integration and gate
+- [ ] **Session 7.19 (P2, may slide):** Editor-context bridge and Continue export
+- [ ] **Session 7.20:** Plan contradiction fixes and ADR updates (docs only; includes new ADR-12 for the SQLite cache)
+- [ ] **Session 7.21 [HW]:** Validation Tasks 11-13 and the small-model capability matrix (runs R1-R5)
+- [ ] **Session 7.22 [HW]:** Soak and stress tests (memory at 300 facts, runtime kills, 33 adversarial tests)
+- [ ] **Session 7.23:** Buffer, gate, tag `v1.1.0-alpha`, Part 8 go/reshape/defer checkpoint
+
+### Phase 7 Exit Gate: NOT STARTED
+- [ ] Task 11 (3-file signature change) passes on the 7B with Phase 7 features on; baseline with them off recorded.
+- [ ] Task 12 (self-heal) passes with at most 1 wasted model turn per injected fault.
+- [ ] Task 13 (memory recall across sessions) passes with zero model tool calls.
+- [ ] 25 Phase 2 adversarial tests + 8 new Phase 7 tests are green.
+- [ ] Deleting `.butter/index.db` and running `butter reindex` loses nothing.
+- [ ] `/undo --task` reverts a 3-file task including a newly created file.
+- [ ] `butter model pull`, `llama-server` start, tool-call self-test, and the same task via llama.cpp and Ollama are recorded side by side.
+- [ ] Killed or out-of-memory `llama-server` recovers without crashing the session.
+- [ ] `/usage` shows today / last 7 days by actor and model; capability matrix filled for 7B and 3B.
+- [ ] Turn-1 prompt stays under 2,500 tokens with 10 built-in tools.
+
+## Phase 8: Optional Planner/Executor, Data-Flow Safety, Web Search (25 sessions, Part 8)
+Goal: let users who opt in use a cloud model only for planning and review while the local worker does all editing, with every outbound byte previewable, every dollar capped, and measured proof it helps. Also adds self-hosted SearXNG web search and MCP search servers. Planner stays off by default until the Session 8.19 benchmark says otherwise.
+
+### Block A: Foundations and safety
+- [ ] **Session 8.1:** Planner provider role, per-project consent file, `/mode planner` command
+- [ ] **Session 8.2:** Outbound data guard (single choke point, sensitive-file and private-fact filters, payload preview, size/hash audit)
+- [ ] **Session 8.3:** Plan schema, mechanical validator, one repair retry
+- [ ] **Session 8.4:** Planner prompt builder with cache-friendly ordering (under 3,000 tokens for a 5-file task)
+- [ ] **Session 8.5:** Plan preview, edit, and approval (default: ask)
+
+### Block B: Execution
+- [ ] **Session 8.6:** Per-tier instruction styles in presets (7B: one file per unit)
+- [ ] **Session 8.7 [HW]:** Executor loop for planned tasks (worker runs one unit at a time, under 60% of the window)
+- [ ] **Session 8.8 [HW]:** Review pass (per unit or final; reviewer never bypasses a permission prompt)
+- [ ] **Session 8.9:** Escalation using the failure ledger (once per stuck unit)
+- [ ] **Session 8.10:** Actor-tagged audit logging and final report
+
+### Block C: Cost control and routing
+- [ ] **Session 8.11:** Planner budget guard (per-call, per-task, daily, weekly caps; finish the unit, then continue solo)
+- [ ] **Session 8.12 [HW]:** Mechanical routing for `auto` mode, accuracy logging, peak-hour warning
+- [ ] **Session 8.13:** Stage-level cost instrumentation (`usage --by-stage`, estimate vs actual)
+
+### Block D: Compatibility
+- [ ] **Session 8.14:** Provider compatibility layer and capability probe (JSON mode, thinking, truncation)
+- [ ] **Session 8.15 [HW]:** Worker, runtime, and platform matrix; planner-off snapshot still byte-identical
+
+### Block E: Testing and proof
+- [ ] **Session 8.16:** Recorded fixtures, fake planner, failure-mode suite
+- [ ] **Session 8.17:** Planner adversarial tests, crash, cancel, resume
+- [ ] **Session 8.18 [HW]:** End-to-end five-file validation (Tasks 14-15)
+- [ ] **Session 8.19 [HW]:** A/B cost and quality benchmark (solo vs planned); decision on defaults
+
+### Block F: Web search and MCP
+- [ ] **Session 8.20:** SearXNG search backend (scoped loopback client; `fetch_url` to loopback stays blocked)
+- [ ] **Session 8.21 [HW]:** SearXNG setup assistant (`butter search setup/test`), doctor checks, port plan
+- [ ] **Session 8.22:** MCP search servers: network flag, tool allowlist, pinning, dedup, consent
+- [ ] **Session 8.23 [HW]:** Web context discipline (result caps, per-task budgets, demotion to stubs) and the web failure ladder
+- [ ] **Session 8.24:** Web/MCP adversarial tests and Tasks 17-20
+
+### Block G: Docs and release
+- [ ] **Session 8.25:** Docs, matrices, v1.1.0 release
+
+### Phase 8 Exit Gate: NOT STARTED
+- [ ] Five-file refactor runs end to end (plan, approve, 7B executes, review, final report naming each actor).
+- [ ] Planner off is byte-identical to Phase 7 (prompt snapshot).
+- [ ] Every outbound payload has a preview and a size/hash audit event; canary scan finds no secrets or private facts.
+- [ ] 12 planner adversarial tests green with the 33 earlier ones.
+- [ ] Planner failures (timeout, bad JSON twice, 429, no key, cap hit) degrade to solo with one notice and a valid session.
+- [ ] Per-task, daily, and weekly caps enforced; `/usage` shows cost by stage.
+- [ ] Provider and worker/runtime matrices filled; 10+ task A/B benchmark recorded with the default-mode decision in the devlog.
+- [ ] Web search through SearXNG works on the 7B within the web token budget; falls back cleanly when down; MCP path equivalent.
+- [ ] 12 web/MCP adversarial tests green; MCP network tools never auto-allowed.
+- [ ] README planner guide, privacy statement, and matrices published.

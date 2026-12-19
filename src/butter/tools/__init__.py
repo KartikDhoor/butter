@@ -3,6 +3,7 @@
 from butter.tools.backups import BackupEntry, BackupStore
 from butter.tools.base import Tool
 from butter.tools.executor import AuditEntry, ToolExecutor
+from butter.tools.fetch_url import FetchUrlTool
 from butter.tools.fs_write import EditFileTool, WriteFileTool
 from butter.tools.hints import (
     DEFAULT_ERROR_HINTS,
@@ -37,6 +38,7 @@ __all__ = [
     "DuplicateToolError",
     "EditFileTool",
     "ErrorHintRule",
+    "FetchUrlTool",
     "ListFilesTool",
     "ReadFileTool",
     "RunCommandTool",

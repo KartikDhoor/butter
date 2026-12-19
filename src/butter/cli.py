@@ -61,6 +61,7 @@ from butter.session.audit import mask_secrets, mask_value
 from butter.tools import (
     BackupStore,
     EditFileTool,
+    FetchUrlTool,
     RunCommandTool,
     ToolExecutor,
     WebSearchTool,
@@ -329,6 +330,7 @@ def build_agent(
             exa_api_key=exa_api_key,
         )
     )
+    registry.register(FetchUrlTool())
     executor = ToolExecutor(
         registry=registry,
         policy=active_policy,

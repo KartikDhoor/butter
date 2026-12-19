@@ -54,6 +54,13 @@ _SENSITIVE_FIELD_NAMES: frozenset[str] = frozenset(
 )
 
 
+def has_secret_pattern(text: str) -> bool:
+    """Return True when text contains a known key/secret pattern."""
+    if not text:
+        return False
+    return any(pattern.search(text) for pattern in _SECRET_PATTERNS)
+
+
 def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
     """Mask known API key patterns and explicit secret strings in text."""
     if not text:
