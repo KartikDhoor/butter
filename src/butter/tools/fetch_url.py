@@ -1,8 +1,8 @@
 """Web fetch tool (`fetch_url`). Implements Part 2 T8 and Session 4.3.
 
 HTML is converted to text with BeautifulSoup (Part 3 Section 23, ADR-5).
-Session 4.4 adds private-address rules to `check_url`; Session 4.5 adds the
-UNTRUSTED content wrapper.
+Session 4.4 adds private-address and SSRF rules through `net_guard`; Session
+4.5 adds the UNTRUSTED content wrapper.
 """
 
 from __future__ import annotations
@@ -17,6 +17,14 @@ from bs4 import BeautifulSoup
 from butter.core import Risk, ToolResult
 from butter.session.audit import has_secret_pattern
 from butter.tools.base import Tool
+from butter.tools.net_guard import (
+    BLOCKED_ADDRESS_MESSAGE,
+    AddressResolutionError,
+    BlockedAddressError,
+    Resolver,
+    build_guarded_transport,
+    check_host,
+)
 
 TIMEOUT_SECONDS = 15.0
 MAX_REDIRECTS = 3
@@ -57,11 +65,12 @@ class _RawPage:
     encoding: str
 
 
-def check_url(url: str) -> str:
+def check_url(url: str, resolver: Resolver | None = None) -> str:
     """Validate one fetch URL (single seam for every redirect hop).
 
-    Today this enforces http/https only, no embedded credentials, and no
-    key-masking patterns. Session 4.4 adds private-address rules here.
+    Enforces http/https only, no embedded credentials, no key-masking patterns,
+    and (Session 4.4) no private or local addresses. The host is resolved and
+    every address is checked before any request is made.
     """
     raw = url.strip()
     if not raw:
@@ -84,6 +93,12 @@ def check_url(url: str) -> str:
         raise FetchUrlError(
             "Refused URL: the URL matches a key or secret pattern. Remove the secret from the URL."
         )
+    try:
+        check_host(parsed.hostname, resolver)
+    except BlockedAddressError as exc:
+        raise FetchUrlError(BLOCKED_ADDRESS_MESSAGE) from exc
+    except AddressResolutionError as exc:
+        raise FetchUrlError(f"DNS failure: {exc}") from exc
     return raw
 
 
@@ -157,8 +172,10 @@ def _same_host(first_url: str, second_url: str) -> bool:
 
 
 def _classify_connect_error(exc: httpx.ConnectError, host: str) -> str:
-    """Map a connect error to a DNS failure or connection refused message."""
+    """Map a connect error to a blocked-address, DNS, or refused message."""
     detail = str(exc).lower()
+    if "private or local address" in detail:
+        return BLOCKED_ADDRESS_MESSAGE
     if "refused" in detail:
         return f"Connection refused by host '{host}'."
     dns_markers = (
@@ -197,9 +214,14 @@ class FetchUrlTool(Tool):
         "required": ["url"],
     }
 
-    def __init__(self, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        resolver: Resolver | None = None,
+    ) -> None:
         super().__init__()
         self._client = client
+        self._resolver = resolver
 
     def preview(self, args: dict[str, Any]) -> str:
         """Show the exact URL at the permission prompt."""
@@ -213,13 +235,19 @@ class FetchUrlTool(Tool):
             return ToolResult(ok=False, output="fetch_url requires a non-empty URL.")
 
         try:
-            current_url = check_url(raw_url)
+            current_url = check_url(raw_url, self._resolver)
         except FetchUrlError as exc:
             return ToolResult(ok=False, output=str(exc))
 
         try:
             if self._client is None:
-                with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
+                transport = build_guarded_transport(self._resolver)
+                with httpx.Client(
+                    transport=transport,
+                    timeout=TIMEOUT_SECONDS,
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as client:
                     return self._fetch_with_redirects(client, current_url)
             return self._fetch_with_redirects(self._client, current_url)
         except FetchUrlError as exc:
@@ -232,7 +260,7 @@ class FetchUrlTool(Tool):
         current_url = start_url
         hops = 0
         while True:
-            current_url = check_url(current_url)
+            current_url = check_url(current_url, self._resolver)
             page = self._request_page(client, current_url)
 
             if page.status in REDIRECT_STATUSES:
@@ -249,7 +277,7 @@ class FetchUrlTool(Tool):
                     )
                 if not _same_host(current_url, next_url):
                     try:
-                        target_url = check_url(next_url)
+                        target_url = check_url(next_url, self._resolver)
                     except FetchUrlError as exc:
                         return ToolResult(
                             ok=False,
@@ -274,7 +302,7 @@ class FetchUrlTool(Tool):
                         f"Too many redirects: stopped after {MAX_REDIRECTS} hops."
                     )
                 hops += 1
-                current_url = check_url(next_url)
+                current_url = check_url(next_url, self._resolver)
                 continue
 
             if page.status >= 500:

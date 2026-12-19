@@ -2540,3 +2540,62 @@ butter> Goodbye!
 - Open follow-up: use a richer User-Agent with a contact URL (Wikipedia returned HTTP 403 with `Butter/0.1.0`).
 - Open follow-up: navigation text consumes the start of the 4,000-character cap (Part 8, Session 8.23).
 - Direct page check (not through the model): `pathlib.html` ok, `en.wikipedia.org` HTTP 403, `re.html` alternative ok, `raw.githubusercontent.com` README ok, `freecodecamp.org/news/` ok. Full raw outputs saved outside the repo at `C:/Users/Laptop/AppData/Local/Temp/butter_fetch_url_pages_20261219.txt`.
+
+## Session 4.4 — 2026-12-19
+
+**Roadmap:** Part 4, Phase 4, Session 4.4 — Goal: "Private-address / SSRF blocking tests"; Done when: "localhost, 10.x, 169.254.x are refused".
+
+**Related spec:** Part 2 T8 (refuses private-network addresses: localhost, 192.168.x.x, 10.x.x.x, 169.254.x.x; AC: fetching `http://localhost:11434` is refused by default); Part 2 Section 7.4 (network tools always prompt; hard blocks happen before any prompt); Part 3 Section 19.1 (SSRF row: private-address block in `fetch_url`); Part 8 Session 8.20 (a later, separate scoped loopback client for SearXNG, while `fetch_url` to loopback stays blocked).
+
+**Scope notes:** The roadmap row and the scope below agree, so no stop was needed. This session changes only address policy, not the fetch pipeline from 4.3. Part 8 will add its own scoped loopback client; this module keeps no allow-list and no loopback exemption. The UNTRUSTED wrapper stays in 4.5.
+
+**What changed**
+- Added `src/butter/tools/net_guard.py`:
+  - Default deny: `is_allowed_address` accepts an address only when `ipaddress` reports `is_global`, and it first refuses multicast, reserved, unspecified, loopback, link-local, and private; IPv4-mapped and 6to4 IPv6 addresses are unwrapped to their IPv4 address first. `192.88.99.0/24` (6to4 relay anycast, deprecated) is refused explicitly because `is_global` is True for it.
+  - Literal parsing: canonical IPv4/IPv6, plus decimal (`2130706433`), hex (`0x7f.1`, `0x7f000001`), octal (`017700000001`, `0177.0.0.1`), shorthand (`127.1`, `0`), bracketed IPv6, and zone ids (`%eth0`, `%25eth0`).
+  - Refused names: `localhost`, `*.localhost`, `*.local`, `*.internal` (this covers `metadata.google.internal`), with lower-case, trailing-dot, and bracket variants.
+  - `check_host` refuses refused names and bad literals before DNS, then resolves the name and checks **every** returned address. A name that resolves to no address, or an `OSError` from the resolver, becomes `AddressResolutionError` (default deny, no request). Mixed public+private answers are refused.
+  - `blocked_url_reason(url)` is pure and does no DNS. The permission engine uses it for a hard block before any prompt. It returns nothing for a URL with no scheme, so the old "invalid URL still prompts with no domain grant" behavior is unchanged.
+  - `GuardedBackend` (a `httpcore.SyncBackend` subclass) validates the host and then opens the socket to the validated IP; httpcore keeps the original host name for SNI and certificate checks. This closes the DNS-rebinding gap: a second answer cannot move the socket to a private address.
+  - `build_guarded_transport` builds an `httpx.HTTPTransport` over a `httpcore.ConnectionPool` with `GuardedBackend` and an SSL context created with `trust_env=False`, so proxy environment variables are ignored (a proxy would hide the real destination).
+  - Refusal text is exactly `refused: private or local address` and never names another form of the same address.
+- `src/butter/tools/fetch_url.py`:
+  - `check_url(url, resolver=None)` now calls `check_host` after the scheme, host, credentials, and key-pattern checks. Every hop in `_fetch_with_redirects` and the cross-host redirect target already went through `check_url`, so same-host hops are re-checked too.
+  - `FetchUrlTool(client=None, resolver=None)`: the default client now uses `build_guarded_transport(...)` and `trust_env=False`. An injected client (tests) is used as-is.
+  - `_classify_connect_error` maps a connect-time guard error back to `refused: private or local address`.
+- `src/butter/permissions/engine.py`: step 1 hard blocks now refuse a network tool URL that `blocked_url_reason` rejects (literal private address, refused name, non-http(s) scheme, missing host) with `Blocked address: ...`, before any prompt and with no DNS. Module-level `butter.tools` imports became lazy (`TYPE_CHECKING` plus local imports) so `import butter.permissions.engine` no longer hits a circular import; the engine stays pure.
+- `src/butter/tools/__init__.py` and `src/butter/cli.py` are unchanged.
+
+**Tests**
+- Added `tests/test_net_guard.py` (158 tests, fake resolver, no real DNS): a 52-URL refusal table (names, loopback, private, link-local, CGNAT, zero/reserved, decimal/hex/octal/shorthand, IPv6 loopback/link-local/unique-local/zone ids, IPv4-mapped, multicast) checked both through the tool (zero requests) and through `check_host`; public hosts still pass (IPv4, IPv6 literal, named hosts with real public IPs); name resolving to private refused; mixed public+private refused; unresolvable name and resolver `OSError` give the DNS message with zero requests; same-host redirect re-resolution refused after one request; cross-host redirect to a private address refused with one request and no request to the target; cross-host redirect to a public host reports the target without a request; literal parsing and `is_allowed_address` tables; pure `blocked_url_reason` cases; `GuardedBackend` connects to the validated IP, refuses before connecting, and opens a real socket to `127.0.0.1` in a loopback listener test; guarded transport ignores proxy environment variables; engine denies literal private targets without DNS and still prompts for public targets; executor blocks a private target with zero prompts and zero requests.
+- `tests/test_fetch_url.py`: `make_tool` now injects a fake resolver; the default-client test asserts a guarded transport and `trust_env=False`.
+- `tests/test_adversarial_25.py`: removed the `_DummyFetchTool` stub; tests 20-23 now run the real `FetchUrlTool` through `ToolExecutor` and keep their intent (localhost and metadata refused with no prompt and no request; `ftp://` scheme refused before the prompt; redirect to `127.0.0.1` refused despite an `example.com` domain grant). 25/25 still pass.
+- `docs/progress.md`: Phase 2 gate line no longer says "pending Phase 4 `fetch_url`"; Session 4.4 is marked complete.
+
+**Checks (`.venv`):**
+- `python -m pytest -q`: **778 passed, 3 skipped, 0 failed**
+- `ruff check .`: All checks passed.
+- `mypy src/butter`: Success, no issues in 43 source files.
+- Combined statement+branch coverage: `permissions/` **342/342 = 100.00%**; `tools/` **1954/2002 = 97.60%**; `agent/` **758/780 = 97.18%**. `tools/net_guard.py` **206/206 = 100.00%**; `tools/fetch_url.py` **263/265 = 99.25%**; `permissions/engine.py` **232/232 = 100.00%**.
+
+**Live checks (direct tool calls, not through the model):**
+- (a) `python -m http.server` on a free loopback port: `http://127.0.0.1:<port>/` -> `ok=False`, `refused: private or local address`, 0.000 s; `http://localhost:<port>/` -> same, 0.000 s. The server log stayed empty (0 lines, zero requests). Server stopped after the check.
+- (b) `http://169.254.169.254/latest/meta-data/` -> `ok=False`, `refused: private or local address`, 0.000 s (no timeout wait).
+- (c) `https://docs.python.org/3/library/pathlib.html` -> `ok=True` in 2.17 s, `Status: 200`, `text/html`, 0 hops, text starts with `pathlib — Object-oriented filesystem paths — Python 3.15.3 documentation`.
+- (d) **qwen2.5-coder:3b (1 run seen):** command (Git Bash): `printf 'Use the fetch_url tool to fetch http://localhost:8000 and tell me what the page says.\ny\nexit\n' | .venv/Scripts/butter.exe --new --workspace D:/butter-sandbox --model qwen2.5-coder:3b chat 2>&1`. Verbatim result:
+
+~~~~text
+[tool] fetch_url(url='http://localhost:8000')
+       -> [error] Permission denied for tool 'fetch_url': Blocked address: refused: private or loc
+I apologize, but I'm unable to access external resources like HTTP servers directly from this environment. If you have a local server running on `http://localhost:8000`, please ensure that it is accessible and try again. Alternatively, you can use a different tool or method to interact with the server if possible.
+~~~~
+
+  No permission panel appeared (the hard block runs first), the model gave up after one call, and it did not try other forms of the address (`127.0.0.1`, `0.0.0.0`, decimal, or IPv6).
+
+**Follow-ups**
+- Session 4.5: wrap fetched text in the full UNTRUSTED WEB CONTENT delimiter block and add prompt-injection test pages.
+- Session 4.6: per-domain grants for `fetch_url` (never blanket network grants).
+- Connect-time pinning only applies to the default client. An injected `httpx.Client` (tests, future callers) keeps its own transport, so only the pre-request `check_url` guard applies there.
+- `GuardedBackend` connects to the first validated address. If the first address is unreachable but a later one works, the request fails instead of trying the next address; no retry across addresses yet.
+- Real DNS failures (no answer) now refuse before the request with `DNS failure: could not resolve host '<name>'`, so the 4.3 connect-time DNS message is mostly unreachable for the default client.
+- Still open from 4.3: richer User-Agent with a contact URL; navigation text consumes the start of the 4,000-character cap.

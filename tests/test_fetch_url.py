@@ -26,10 +26,17 @@ from butter.tools.fetch_url import (
     check_url,
 )
 
+PUBLIC_IP = "93.184.216.34"
+
+
+def fake_resolver(host: str) -> tuple[str, ...]:
+    """Resolve every test host to one public address (no real DNS)."""
+    return (PUBLIC_IP,)
+
 
 def make_tool(handler: Any) -> FetchUrlTool:
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return FetchUrlTool(client=client)
+    return FetchUrlTool(client=client, resolver=fake_resolver)
 
 
 def page(content: str = "<html><body><p>Hello world</p></body></html>") -> httpx.Response:
@@ -111,8 +118,11 @@ def test_check_url_refuses_key_masking_patterns_without_echo(url: str) -> None:
 
 
 def test_check_url_accepts_http_and_https() -> None:
-    assert check_url("  https://docs.python.org/3/  ") == "https://docs.python.org/3/"
-    assert check_url("http://example.com") == "http://example.com"
+    assert (
+        check_url("  https://docs.python.org/3/  ", fake_resolver)
+        == "https://docs.python.org/3/"
+    )
+    assert check_url("http://example.com", fake_resolver) == "http://example.com"
 
 
 # ---------------------------------------------------------------------------
@@ -731,11 +741,13 @@ def test_default_client_uses_15s_timeout_and_no_auto_redirects(
             return inner.stream(method, url, **kwargs)
 
     monkeypatch.setattr(fetch_url_mod.httpx, "Client", FakeClient)
-    result = FetchUrlTool().execute({"url": "https://example.com/page"})
+    result = FetchUrlTool(resolver=fake_resolver).execute({"url": "https://example.com/page"})
     assert result.ok is True
     assert "Default client" in result.output
     assert captured["timeout"] == 15.0
     assert captured["follow_redirects"] is False
+    assert captured["trust_env"] is False
+    assert isinstance(captured["transport"], httpx.HTTPTransport)
     assert captured["stream_follow_redirects"] is False
     assert captured["method"] == "GET"
     assert captured["headers"]["User-Agent"] == BUTTER_USER_AGENT

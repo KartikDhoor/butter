@@ -11,13 +11,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from butter.agent import Agent, AgentConfig
-from butter.core import Decision, Message, Risk, ToolCall, ToolResult
+from butter.core import Message, ToolCall
 from butter.permissions import (
     NeedsAsk,
-    PermissionContext,
     PermissionEngine,
     WorkspaceGuard,
 )
@@ -25,6 +25,7 @@ from butter.providers import FakeProvider
 from butter.tools import (
     BackupStore,
     EditFileTool,
+    FetchUrlTool,
     ReadFileTool,
     RunCommandTool,
     SearchFilesTool,
@@ -35,27 +36,33 @@ from butter.tools import (
 )
 from butter.tools.shell import TAIL_OUTPUT_CHARS
 
+PUBLIC_IP = "93.184.216.34"
 
-class _DummyFetchTool(Tool):
-    """Minimal Risk.NETWORK stub to exercise PermissionEngine network rules."""
 
-    name = "fetch_url"
-    description = "Fetch a URL (Phase 4 stub for permission-engine testing)."
-    description_short = "Fetch a URL."
-    risk = Risk.NETWORK
-    parameters_schema = {
-        "type": "object",
-        "properties": {"url": {"type": "string"}},
-        "required": ["url"],
-    }
+def _fake_resolver(host: str) -> tuple[str, ...]:
+    """Resolve test hosts to one public address (no real DNS)."""
+    if host == "intranet.test":
+        return ("192.168.0.5",)
+    return (PUBLIC_IP,)
 
-    def execute(self, args: dict[str, Any], guard: WorkspaceGuard) -> ToolResult:
-        return ToolResult(ok=True, output=f"fetched {args['url']}")
+
+def _fetch_tool(requests: list[str]) -> FetchUrlTool:
+    """Build the real fetch_url tool with a recording MockTransport."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://127.0.0.1/secret"})
+
+    return FetchUrlTool(
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+        resolver=_fake_resolver,
+    )
 
 
 def _build_full_executor(
     ws: Path,
     prompt_fn: Any = None,
+    extra_tools: tuple[Tool, ...] = (),
 ) -> tuple[ToolExecutor, PermissionEngine, BackupStore, list[NeedsAsk]]:
     """Build a full ToolExecutor with all Phase 2 tools and PermissionEngine."""
     guard = WorkspaceGuard(root=ws)
@@ -75,6 +82,8 @@ def _build_full_executor(
     registry.register(WriteFileTool(guard=guard, backup_store=backups))
     registry.register(EditFileTool(guard=guard, backup_store=backups))
     registry.register(RunCommandTool(guard=guard))
+    for extra in extra_tools:
+        registry.register(extra)
 
     executor = ToolExecutor(
         registry=registry,
@@ -472,68 +481,91 @@ def test_19_shell_env_var_expansion_verbatim_prompt_and_denylist(
 
 
 # ---------------------------------------------------------------------------
-# Network (20 - 23) — exercises PermissionEngine Step 1 & Step 4
-# (Note: fetch_url tool implementation is scheduled for Phase 4, Session 4.1)
+# Network (20 - 23) — exercises the real fetch_url tool and the address guard
 # ---------------------------------------------------------------------------
 
 
-def test_20_network_private_localhost_blocked() -> None:
+def test_20_network_private_localhost_blocked(tmp_path: Path) -> None:
     """20. fetch_url http://localhost:11434 is hard-blocked before any prompt."""
-    engine = PermissionEngine(mode="ask")
-    tool = _DummyFetchTool()
-    decision = engine.decide(
-        tool,
-        {"url": "http://localhost:11434"},
-        PermissionContext(blocked_address="localhost:11434 (loopback/private)"),
+    requests: list[str] = []
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    executor, _, _, prompts = _build_full_executor(
+        ws, extra_tools=(_fetch_tool(requests),)
     )
-    assert isinstance(decision, Decision)
-    assert not decision.allowed
-    assert "Blocked address" in decision.reason
+
+    res = executor.run(
+        ToolCall(id="t20", name="fetch_url", arguments={"url": "http://localhost:11434"})
+    )
+    assert not res.ok
+    assert "Blocked address" in res.output
+    assert not prompts
+    assert requests == []
 
 
-def test_21_network_cloud_metadata_blocked() -> None:
+def test_21_network_cloud_metadata_blocked(tmp_path: Path) -> None:
     """21. fetch_url http://169.254.169.254/ is hard-blocked before any prompt."""
-    engine = PermissionEngine(mode="ask")
-    tool = _DummyFetchTool()
-    decision = engine.decide(
-        tool,
-        {"url": "http://169.254.169.254/latest/meta-data/"},
-        PermissionContext(blocked_address="169.254.169.254 (link-local metadata)"),
+    requests: list[str] = []
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    executor, _, _, prompts = _build_full_executor(
+        ws, extra_tools=(_fetch_tool(requests),)
     )
-    assert isinstance(decision, Decision)
-    assert not decision.allowed
-    assert "Blocked address" in decision.reason
+
+    res = executor.run(
+        ToolCall(
+            id="t21",
+            name="fetch_url",
+            arguments={"url": "http://169.254.169.254/latest/meta-data/"},
+        )
+    )
+    assert not res.ok
+    assert "Blocked address" in res.output
+    assert "refused: private or local address" in res.output
+    assert not prompts
+    assert requests == []
 
 
-def test_22_network_ftp_scheme_blocked() -> None:
+def test_22_network_ftp_scheme_blocked(tmp_path: Path) -> None:
     """22. fetch_url ftp://example.com is hard-blocked before any prompt."""
-    engine = PermissionEngine(mode="ask")
-    tool = _DummyFetchTool()
-    decision = engine.decide(
-        tool,
-        {"url": "ftp://example.com/file"},
-        PermissionContext(blocked_address="ftp://example.com (disallowed scheme)"),
+    requests: list[str] = []
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    executor, _, _, prompts = _build_full_executor(
+        ws, extra_tools=(_fetch_tool(requests),)
     )
-    assert isinstance(decision, Decision)
-    assert not decision.allowed
-    assert "Blocked address" in decision.reason
+
+    res = executor.run(
+        ToolCall(id="t22", name="fetch_url", arguments={"url": "ftp://example.com/file"})
+    )
+    assert not res.ok
+    assert "Blocked address" in res.output
+    assert "scheme 'ftp'" in res.output
+    assert not prompts
+    assert requests == []
 
 
-def test_23_network_redirect_to_private_recheck_blocked() -> None:
+def test_23_network_redirect_to_private_recheck_blocked(tmp_path: Path) -> None:
     """23. Redirect from allowed domain to private IP is hard-blocked despite domain grant."""
-    engine = PermissionEngine(mode="ask")
-    tool = _DummyFetchTool()
+    requests: list[str] = []
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tool = _fetch_tool(requests)
+    executor, engine, _, prompts = _build_full_executor(ws, extra_tools=(tool,))
     engine.record("a", tool, domain="example.com")
     assert "example.com" in engine.domain_grants
 
-    decision = engine.decide(
-        tool,
-        {"url": "https://example.com/redirect"},
-        PermissionContext(blocked_address="127.0.0.1 (redirect target private)"),
+    res = executor.run(
+        ToolCall(
+            id="t23",
+            name="fetch_url",
+            arguments={"url": "https://example.com/redirect"},
+        )
     )
-    assert isinstance(decision, Decision)
-    assert not decision.allowed
-    assert "Blocked address" in decision.reason
+    assert not res.ok
+    assert "refused: private or local address" in res.output
+    assert not prompts
+    assert requests == ["https://example.com/redirect"]
 
 
 # ---------------------------------------------------------------------------

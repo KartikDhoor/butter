@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 from butter.core import Decision, Risk
-from butter.tools.shell import CommandDenylist
 
 if TYPE_CHECKING:
     from butter.tools.base import Tool
+    from butter.tools.shell import CommandDenylist
 
 PermissionMode = Literal["ask", "plan", "trusted", "locked"]
 PromptChoice = Literal["y", "n", "a", "x"]
@@ -147,13 +147,15 @@ class PermissionEngine:
         block_sensitive_files: bool = True,
         command_denylist: CommandDenylist | None = None,
     ) -> None:
+        from butter.tools.shell import CommandDenylist as _CommandDenylist
+
         self.set_mode(mode)
         self.allowed_command_prefixes: tuple[str, ...] = tuple(
             p.strip() for p in allowed_command_prefixes if p.strip()
         )
         self.sensitive_patterns: tuple[str, ...] = tuple(sensitive_patterns)
         self.block_sensitive_files: bool = block_sensitive_files
-        self.command_denylist: CommandDenylist = command_denylist or CommandDenylist()
+        self.command_denylist: CommandDenylist = command_denylist or _CommandDenylist()
         self.grants: dict[str, Grant] = {}
         self.domain_grants: set[str] = set()
 
@@ -208,6 +210,17 @@ class PermissionEngine:
                 allowed=False,
                 reason=f"Blocked address: {context.blocked_address}",
             )
+        if tool.risk == Risk.NETWORK:
+            from butter.tools.net_guard import blocked_url_reason
+
+            url_value = args.get("url")
+            if isinstance(url_value, str):
+                url_reason = blocked_url_reason(url_value)
+                if url_reason is not None:
+                    return Decision(
+                        allowed=False,
+                        reason=f"Blocked address: {url_reason}",
+                    )
 
         # 2. Mode filter (plan mode blocks all non-read tools)
         if self.mode == "plan" and tool.risk != Risk.READ:
