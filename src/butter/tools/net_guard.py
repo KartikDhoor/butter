@@ -212,12 +212,6 @@ def check_host(host: str, resolver: Resolver | None = None) -> tuple[str, ...]:
     return addresses
 
 
-def choose_global_address(host: str, resolver: Resolver | None = None) -> str:
-    """Return one validated address for a host, or raise `BlockedAddressError`."""
-    addresses = check_host(host, resolver)
-    return addresses[0]
-
-
 class GuardedBackend(httpcore.SyncBackend):
     """Connect to a validated IP while keeping the host name for TLS.
 
@@ -239,9 +233,18 @@ class GuardedBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options: Any = None,
     ) -> httpcore.NetworkStream:
-        """Validate the host, then connect to the validated address."""
-        address = choose_global_address(host, self._resolver)
-        return self._connect_validated(address, port, timeout, local_address, socket_options)
+        """Validate the host, then connect to the first address that works."""
+        addresses = check_host(host, self._resolver)
+        for address in addresses[:-1]:
+            try:
+                return self._connect_validated(
+                    address, port, timeout, local_address, socket_options
+                )
+            except OSError:
+                continue
+        return self._connect_validated(
+            addresses[-1], port, timeout, local_address, socket_options
+        )
 
     def _connect_validated(
         self,

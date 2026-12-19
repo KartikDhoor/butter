@@ -392,6 +392,97 @@ def test_guarded_backend_refuses_private_resolution_before_connecting() -> None:
     assert backend.connected == []
 
 
+class _FlakyBackend(GuardedBackend):
+    """Fail the first N connects, then succeed, and record every attempt."""
+
+    def __init__(self, resolver: Any, fail_count: int) -> None:
+        super().__init__(resolver)
+        self.attempts: list[str] = []
+        self.fail_count = fail_count
+
+    def _connect_validated(
+        self,
+        address: str,
+        port: int,
+        timeout: float | None,
+        local_address: str | None,
+        socket_options: Any,
+    ) -> httpcore.NetworkStream:
+        self.attempts.append(address)
+        if len(self.attempts) <= self.fail_count:
+            raise OSError("no route to host")
+        return httpcore.MockStream(bytearray())
+
+
+def test_guarded_backend_tries_each_validated_address_in_order() -> None:
+    dual_stack = lambda host: (PUBLIC_IPV6, PUBLIC_IPV4)  # noqa: E731
+    backend = _FlakyBackend(dual_stack, fail_count=1)
+    backend.connect_tcp("dual.example.com", 443)
+    assert backend.attempts == [PUBLIC_IPV6, PUBLIC_IPV4]
+
+
+def test_guarded_backend_raises_when_every_address_fails() -> None:
+    dual_stack = lambda host: (PUBLIC_IPV6, PUBLIC_IPV4)  # noqa: E731
+    backend = _FlakyBackend(dual_stack, fail_count=2)
+    with pytest.raises(OSError, match="no route to host"):
+        backend.connect_tcp("dual.example.com", 443)
+    assert backend.attempts == [PUBLIC_IPV6, PUBLIC_IPV4]
+
+
+def test_guarded_backend_refuses_mixed_answer_before_any_connect() -> None:
+    backend = _FlakyBackend(lambda host: (PUBLIC_IPV6, "fd00::1"), fail_count=0)
+    with pytest.raises(BlockedAddressError):
+        backend.connect_tcp("dual.example.com", 443)
+    assert backend.attempts == []
+
+
+def test_trusted_mode_and_domain_grant_cannot_bypass_private_hard_deny() -> None:
+    engine = PermissionEngine(mode="trusted")
+    tool, _ = make_tool()
+    engine.domain_grants.add("example.com")
+    for url in (
+        "http://127.0.0.1/admin",
+        "http://example.com@127.0.0.1/",
+        "http://localhost:11434/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]:8080/",
+    ):
+        decision = engine.decide(tool, {"url": url})
+        assert getattr(decision, "allowed", None) is False
+        assert "Blocked address" in getattr(decision, "reason", "")
+
+
+def test_domain_grant_cannot_bypass_private_dns_answer(tmp_path: Any) -> None:
+    from butter.permissions.engine import NeedsAsk
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.tools import ToolExecutor, ToolRegistry
+
+    tool, requested = make_tool(resolver=lambda host: ("192.168.0.9",))
+    registry = ToolRegistry()
+    registry.register(tool)
+    engine = PermissionEngine(mode="trusted")
+    engine.domain_grants.add("intranet.test")
+    prompts: list[NeedsAsk] = []
+
+    def prompt(ask: NeedsAsk) -> str:
+        prompts.append(ask)
+        return "y"
+
+    executor = ToolExecutor(
+        registry=registry,
+        guard=WorkspaceGuard(root=tmp_path),
+        policy=engine,
+        prompt_fn=prompt,
+    )
+    result = executor.run(
+        ToolCall(id="g1", name="fetch_url", arguments={"url": "https://intranet.test/"})
+    )
+    assert result.ok is False
+    assert BLOCKED_ADDRESS_MESSAGE in result.output
+    assert prompts == []
+    assert requested == []
+
+
 def test_transport_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "HTTP_PROXY",
