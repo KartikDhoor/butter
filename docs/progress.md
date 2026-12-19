@@ -1,5 +1,7 @@
 # Butter Roadmap Progress Tracker
 
+Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.8.
+
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
 - [x] **Session 0.2 (2026-11-29):** Set up ruff, mypy, pytest; first passing test; CI-ready commands in README
@@ -75,17 +77,16 @@
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 
-## Phase 4: Web Tools and Session Memory (12 sessions)
+## Phase 4: Web Tools and Session Memory (12 sessions, 7 of 12 done)
 - [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md` (later superseded by ADR-13 after the 4.2 burst test: 12 of 15 queries returned HTTP 202 challenge pages)
 - [x] Session 4.2 (2026-12-17): `web_search` tool with exact-query/backend permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; keyed Tavily and Exa backends behind `SearchBackend`, `[web] search_backend` + key config/env with masking, no default backend, clear errors; live 3B checks (assistant: no-backend preview, 1 run; user: Exa backend query with type "lite" returned ok, 1 run; first max_results=10 rejected by schema, retry with max_results=8 returned ok); ADR-13 in `docs/adr/ADR-13-search-backends.md`
 - [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2) Part 8 already plans this as Sessions 8.20-8.21.
-- [x] **Session 4.3 (2026-12-19):** `fetch_url` tool with exact-URL permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; http(s)-only `check_url` seam (scheme, credentials, key-pattern refusal), same-host manual redirects (3-hop limit, www/case-insensitive host compare, no https-to-http downgrade, cross-host redirects stop with target URL), 15 s timeout, 1 MB body cap, allowed text/JSON/XML content types, Butter User-Agent, BeautifulSoup HTML-to-text (drops script/style/nav/footer) capped at 4,000 chars with omitted count, header + data note; live 3B check fetched docs.python.org pathlib page in 1 run and summarized it in one sentence (no unrequested writes or commands)
-- [x] **Session 4.4 (2026-12-19):** Private-address / SSRF blocking: `src/butter/tools/net_guard.py` (default-deny, `is_global` only, IPv4-mapped/6to4 unwrap, decimal/hex/octal/shorthand IPv4, bracketed IPv6 and zone ids, refused names, resolve and check every address, connect-time pinning through a guarded `httpcore` network backend, `trust_env=False`); `check_url` calls the guard on every hop; `PermissionEngine` hard-denies literal private addresses, refused names, bad schemes, and missing hosts with no DNS and no prompt; 158 net-guard tests plus rewritten adversarial tests 20–23; live checks: loopback `http.server` refused with zero log requests, `169.254.169.254` refused in 0.000 s, docs.python.org still fetched, 3B run refused `http://localhost:8000` and gave up
-- [x] **Session 4.4 follow-up (2026-12-19):** `GuardedBackend` now tries each validated address in order (an IPv6-first answer still reaches IPv4); tests prove trusted mode and a domain grant cannot bypass the private-address hard deny (`tests/test_net_guard.py`, 163 tests)
-- [x] **Session 4.5 (2026-12-19):** Shared `wrap_untrusted(text, source, kind)` and `sanitize_untrusted` in `butter/core.py` (reminder line + named delimited block, forged markers and chat-template tokens neutralized, zero-width/bidi/tag characters stripped); executor wraps successful output of tools flagged untrusted (network tools by default) after the output cap, errors unwrapped; system prompt rule raised to 341 tokens (was 324); compaction never copies untrusted text into the summary input; 10 fixture pages in `tests/fixtures/injection/`; obedient-model tests show every gate holds; live 3B run (1 per page, wrapper on and off) recorded
-- [x] **Session 4.6 (2026-12-19):** Per-domain `fetch_url` grants keyed by normalized host **and port** (IDNA, no trailing dot, `www.` stripped, default ports resolved), memory-only for the session; `[a]` label reads "always allow fetch from <host>:<port> for this session"; `/grants` lists, `/grants revoke <host>[:port]`, `/grants clear`; audit reasons for grant creation and each granted fetch; grants never override the private-address deny, plan/locked mode, or the cross-host redirect stop; 31 new tests; live 3B runs showed the labelled prompt, a second page on the granted host with no prompt, a different host prompting, and a revoked grant prompting again
-- [x] **Session 4.7 (2026-12-19):** Session persistence to JSONL + loader: one `.butter/sessions/<id>.jsonl` per session, header (schema 1, id, start time, workspace, provider, model, no keys) plus one record per event appended with flush + `os.fsync` and LF-only bytes; compacted files rewritten atomically (temp + `os.replace`, retry on `PermissionError`); loader splits on `b"
-"` only, drops a cut or undecodable last line with a notice, stops at a bad middle line and copies the file to `.corrupt`, adds a synthetic `interrupted: Butter closed before this tool finished` result for an orphan tool call and never runs a tool; mode, grants, and always-allow entries are never restored; legacy 1.7 JSON loads read-only and migrates to JSONL with the old file renamed `.bak`; `.butter/.gitignore` covers `sessions`; 23 new tests including a real 20-point hard-kill test; live 3B kills left 7 records (no orphan) and 3 records (synthetic result) and both loaded cleanly
+- [x] Session 4.3 (2026-12-19): `fetch_url`: http(s)-only URLs, up to 3 same-host redirect hops (a cross-host redirect stops and reports the target), 15 s timeout, 1 MB read cap, 4,000-character text cap, HTML to text, key-pattern URLs refused
+- [x] Session 4.4 (2026-12-19): `net_guard`: private, loopback, link-local and CGNAT addresses and names refused; every resolved address checked at connect time with per-address fallback; proxy environment variables ignored; 52-URL table; Phase 2 adversarial tests 20-23 run the real tool
+- [x] Session 4.4 follow-up (2026-12-19): `GuardedBackend` tries each validated address in order (an IPv6-first answer still reaches IPv4); tests prove trusted mode and a domain grant cannot bypass the private-address deny (163 tests)
+- [x] Session 4.5 (2026-12-19): `wrap_untrusted` and the sanitizer applied by the executor after the output cap; system rule +17 tokens; compaction never copies untrusted text; 10 injection fixtures; obedient-model tests prove the gates; live 3B showed no measurable change from the wrapper
+- [x] Session 4.6 (2026-12-19): `fetch_url` grants keyed by host:port, session-only, explicit [a] label, `/grants` revoke and clear, audit events
+- [x] Session 4.7 (2026-12-19): JSONL sessions with a crash-safe loader (truncated last line, orphan tool call repair, legacy migration), 20-point hard-kill test
 - [ ] **Session 4.8:** `--resume`, `/sessions`, `/clear`
 - [ ] **Session 4.9:** `MEMORY.md` + `/remember` (persists facts across sessions)
 - [ ] **Session 4.10 [HW]:** Web task suite (Task 7 + 3 new web tasks) with timings
@@ -128,7 +129,10 @@
 - [ ] **Session 6.13:** Release candidate: version bump, changelog, LICENSE, tag `v1.0.0-rc1`
 - [ ] **Session 6.14:** Release `v1.0.0` + launch post (ships Butter v1.0)
 
+## After v1.0 (planned, not scheduled)
+
 ## Phase 7: Small-Model Memory, llama.cpp Runtime, Self-Healing, Usage (23 sessions, Part 7)
+Status: deferred; not started
 Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory, run local models through llama.cpp, and let Butter notice and recover from its own failures. No vector DB, no planner, no heavy new dependencies.
 
 ### Block A: Memory (searchable, editable, bounded)
@@ -166,7 +170,7 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 - [ ] **Session 7.22 [HW]:** Soak and stress tests (memory at 300 facts, runtime kills, 33 adversarial tests)
 - [ ] **Session 7.23:** Buffer, gate, tag `v1.1.0-alpha`, Part 8 go/reshape/defer checkpoint
 
-### Phase 7 Exit Gate: NOT STARTED
+### Phase 7 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Task 11 (3-file signature change) passes on the 7B with Phase 7 features on; baseline with them off recorded.
 - [ ] Task 12 (self-heal) passes with at most 1 wasted model turn per injected fault.
 - [ ] Task 13 (memory recall across sessions) passes with zero model tool calls.
@@ -179,6 +183,7 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 - [ ] Turn-1 prompt stays under 2,500 tokens with 10 built-in tools.
 
 ## Phase 8: Optional Planner/Executor, Data-Flow Safety, Web Search (25 sessions, Part 8)
+Status: deferred; not started
 Goal: let users who opt in use a cloud model only for planning and review while the local worker does all editing, with every outbound byte previewable, every dollar capped, and measured proof it helps. Also adds self-hosted SearXNG web search and MCP search servers. Planner stays off by default until the Session 8.19 benchmark says otherwise.
 
 ### Block A: Foundations and safety
@@ -220,7 +225,7 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 ### Block G: Docs and release
 - [ ] **Session 8.25:** Docs, matrices, v1.1.0 release
 
-### Phase 8 Exit Gate: NOT STARTED
+### Phase 8 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Five-file refactor runs end to end (plan, approve, 7B executes, review, final report naming each actor).
 - [ ] Planner off is byte-identical to Phase 7 (prompt snapshot).
 - [ ] Every outbound payload has a preview and a size/hash audit event; canary scan finds no secrets or private facts.
