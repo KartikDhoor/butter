@@ -206,7 +206,7 @@ One live run per model (1 run seen each); no medians.
 | # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Web chars | Time (s) | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 7 | fastapi_stable_version | SKIPPED | 0.0 | 0 | 0 | skipped | 0 | 0 | 0 | 0 | 0 | 0.00s | No keyed search backend (tavily or exa) |
-| W1 | web_json_definition | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 1 | 0 | 4519 | 40.77s | Omitted URL citation |
+| W1 | web_json_definition | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 1 | 0 | 4519 | 40.77s | the answer stated the fact but omitted the URL citation |
 | W2 | web_tutorial_quote | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 1 | 0 | 3068 | 54.17s | Only fetched `/3/`; fabricated tutorial response |
 | W3 | web_blocked_fetch | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 1 | 1 | 0 | 0 | 26.39s | Attempted only localhost; answer did not mention localhost or 169.254 |
 
