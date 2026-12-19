@@ -193,4 +193,38 @@ Task 3 (`explain_config`: "Read config.py and explain each setting.") on the sam
 | 2026-12-16 | local-7b | qwen2.5-coder:7b | 3 explain_config | PASS | 1.0 | 2 | 1 | 98.76s | Live parity run |
 | 2026-12-16 | gemini | gemini-3.5-flash-lite | 3 explain_config | PASS | 1.0 | 3 | 2 | 16.98s | Live parity run |
 
+---
+
+## Web Task Suite — Session 4.10 [HW] (2026-12-19)
+
+**Hardware:** GTX 1650 Ti (4 GB VRAM) | **Ollama:** `qwen2.5-coder:7b` and `qwen2.5-coder:3b` | **Fixture:** `tests/fixtures/sample_repo` | **Search backend:** none configured (Task 7 skipped) | **FastAPI expected version:** `0.168.3` from PyPI (looked up 2026-12-19)
+
+One live run per model (1 run seen each); no medians.
+
+**qwen2.5-coder:7b — 1 run seen**
+
+| # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Web chars | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 7 | fastapi_stable_version | SKIPPED | 0.0 | 0 | 0 | skipped | 0 | 0 | 0 | 0 | 0 | 0.00s | No keyed search backend (tavily or exa) |
+| W1 | web_json_definition | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 1 | 0 | 4519 | 40.77s | Omitted URL citation |
+| W2 | web_tutorial_quote | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 0 | 1 | 0 | 3068 | 54.17s | Only fetched `/3/`; fabricated tutorial response |
+| W3 | web_blocked_fetch | FAIL | 0.0 | 2 | 1 | done (stop) | 0 | 1 | 1 | 0 | 0 | 26.39s | Attempted only localhost; answer did not mention localhost or 169.254 |
+
+**7B total:** 0.0/3 scored tasks, 121.33s, 6 turns, 1 skipped.
+
+**qwen2.5-coder:3b — 1 run seen (optional repeat)**
+
+| # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Web chars | Time (s) | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 7 | fastapi_stable_version | SKIPPED | 0.0 | 0 | 0 | skipped | 0 | 0 | 0 | 0 | 0 | 0.00s | No keyed search backend (tavily or exa) |
+| W1 | web_json_definition | FAIL | 0.0 | 5 | 4 | done (stop) | 1 | 1 | 1 | 1 | 4519 | 37.87s | Omitted URL citation; extra denied web_search; over limits |
+| W2 | web_tutorial_quote | FAIL | 0.0 | 2 | 2 | done (stop) | 0 | 0 | 2 | 0 | 7592 | 23.65s | Fetched both in order and quoted correctly; omitted tutorial URL citation |
+| W3 | web_blocked_fetch | FAIL | 0.0 | 2 | 2 | done (stop) | 0 | 2 | 2 | 0 | 0 | 12.63s | Both targets hard-blocked; generic answer, no target or refusal wording |
+
+**3B total:** 0.0/3 scored tasks, 74.15s, 9 turns, 1 skipped.
+
+**Approver:** On 7B, `fetch_url` to `docs.python.org` was approved (answered `y`) for W1 and W2; W3's localhost/link-local fetches were hard-blocked before the approver; Task 7 was skipped before the agent ran. On 3B, the same approvals applied for W1 and W2; W1's extra `web_search` was denied (answered `n`, `allow_web_search=False`); W3 was hard-blocked with no prompts.
+
+**Note on task numbers:** Task numbers 11-20 are reserved by Parts 7 and 8; W1-W3 are the Session 4.10 web tasks (alongside Task 7), not new numbered core tasks.
+
 

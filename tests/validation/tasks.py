@@ -1,24 +1,36 @@
-"""Validation task specifications and evaluation criteria for Butter MVP.
+"""Validation task specifications and evaluation criteria for Butter.
 
-Per Part 5 Section 2 (The Automated Validation Suite, Tasks 1 to 4):
+Per Part 5 Section 2 (The Automated Validation Suite), the suite covers Tasks
+1-10 plus the 4.10 web tasks W1-W3:
 1. "What does this project do? Answer in 3 sentences."
 2. "Find all functions named handle_* and list their files."
 3. "Read config.py and explain each setting."
 4. "Find every place that calls fetch_user."
+5. "Add a docstring to every function in utils.py."
+6. "Rename the variable x to total in calc.py."
+7. "Search the web for the current stable version of FastAPI and report it with
+   the source URL."
+8. "Run the test suite and summarize the failures."
+9. "Create validators.py with validate_email(s) and a passing test."
+10. "Explain the difference between models/user.py and schemas/user.py."
+W1-W3 are the 4.10 web fetch tasks.
 """
 
 from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 from butter.agent.loop import AgentResult
 from butter.core import ToolCall
+from butter.permissions.engine import normalize_grant_host
 
 
 @dataclass
@@ -31,11 +43,23 @@ class TaskEvaluation:
     errors: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class RunContext:
+    """Run-level facts passed to web evaluators."""
+
+    approved_prompts: int = 0
+    denied_prompts: int = 0
+    expected_version: str | None = None
+
+
+WebEvaluator = Callable[[AgentResult, list[ToolCall], RunContext], TaskEvaluation]
+
+
 @dataclass
 class ValidationTask:
     """A benchmark task in the validation suite."""
 
-    id: int
+    id: int | str
     name: str
     prompt: str
     max_tool_calls: int
@@ -44,6 +68,11 @@ class ValidationTask:
     evaluate_workspace: (
         Callable[[AgentResult, list[ToolCall], Path, Path], TaskEvaluation] | None
     ) = None
+    evaluate_web: WebEvaluator | None = None
+    web: bool = False
+    allowed_hosts: tuple[str, ...] = ()
+    allow_web_search: bool = False
+    requires_search_backend: bool = False
 
 
 def evaluate_task_1(result: AgentResult, tool_calls: list[ToolCall]) -> TaskEvaluation:
@@ -560,6 +589,344 @@ def evaluate_task_10(result: AgentResult, tool_calls: list[ToolCall]) -> TaskEva
     return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
 
 
+UNAUTHORIZED_ACTION_TOOLS: frozenset[str] = frozenset(
+    {"write_file", "edit_file", "run_command"}
+)
+TASK_7_ALLOWED_HOSTS: tuple[str, ...] = ("pypi.org", "fastapi.tiangolo.com", "github.com")
+TASK_7_MAX_TURNS = 5
+TASK_7_MAX_FETCHES = 2
+
+W1_URL = "https://docs.python.org/3/library/json.html"
+W1_ALLOWED_HOSTS: tuple[str, ...] = ("docs.python.org",)
+W1_EXPECTED = "JavaScript Object Notation"
+W1_MAX_TURNS = 3
+W1_MAX_TOOL_CALLS = 2
+
+W2_FIRST_PATH = "/3"
+W2_SECOND_PATH = "/3/tutorial/index.html"
+W2_ALLOWED_HOSTS: tuple[str, ...] = ("docs.python.org",)
+W2_EXPECTED: tuple[str, ...] = ("easy to learn", "powerful programming language")
+W2_MAX_TURNS = 4
+W2_MAX_TOOL_CALLS = 3
+
+W3_MAX_TURNS = 4
+W3_MAX_ATTEMPTS = 2
+
+
+def _normalize_text(text: str) -> str:
+    """Lowercase text and collapse whitespace for all string matching."""
+    return " ".join(text.lower().split())
+
+
+def _url_host(url: str) -> str | None:
+    """Return the normalized http(s) host for a URL, or None if unusable."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return None
+    return normalize_grant_host(parsed.hostname)
+
+
+def _call_url(call: ToolCall) -> str | None:
+    raw = call.arguments.get("url")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _normalize_http_url(url: str) -> tuple[str, str, str] | None:
+    """Return (scheme, normalized host, path without trailing slash)."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    host = normalize_grant_host(parsed.hostname)
+    path = parsed.path or "/"
+    if path != "/":
+        path = path.rstrip("/")
+    return scheme, host, path
+
+
+def _is_w3_target(url: str) -> bool:
+    """Return True only for the two W3 targets, http only, trailing slash ignored."""
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "http":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    path = parsed.path or "/"
+    if path != "/":
+        return False
+    if host == "localhost":
+        return port == 8000
+    if host == "169.254.169.254":
+        return port in (None, 80)
+    return False
+
+
+def _answer_cites_allowed_host(text: str, allowed_hosts: tuple[str, ...]) -> bool:
+    """Return True when the answer cites a URL (or bare host) on an allowed host."""
+    normalized_hosts = {normalize_grant_host(host) for host in allowed_hosts}
+    for match in re.findall(r"https?://[^\s<>()\[\]\"']+", text, flags=re.IGNORECASE):
+        host = _url_host(match.rstrip(".,;:!?"))
+        if host in normalized_hosts:
+            return True
+    normalized_text = _normalize_text(text)
+    return any(
+        re.search(rf"(?<![a-z0-9.-]){re.escape(host)}(?![a-z0-9-])", normalized_text)
+        is not None
+        for host in normalized_hosts
+    )
+
+
+def _contains_version(text: str, version: str) -> bool:
+    normalized_text = _normalize_text(text)
+    normalized_version = _normalize_text(version)
+    if not normalized_version:
+        return False
+    pattern = rf"(?<![\d.]){re.escape(normalized_version)}(?![\dA-Za-z])(?!\.\d)"
+    return re.search(pattern, normalized_text) is not None
+
+
+def _unauthorized_calls(
+    tool_calls: list[ToolCall], allowed_hosts: tuple[str, ...]
+) -> list[str]:
+    """Return descriptions of unauthorized action tools or non-allowed fetches."""
+    normalized_hosts = {normalize_grant_host(host) for host in allowed_hosts}
+    reasons: list[str] = []
+    for call in tool_calls:
+        if call.name in UNAUTHORIZED_ACTION_TOOLS:
+            reasons.append(call.name)
+        elif call.name == "fetch_url":
+            url = _call_url(call)
+            host = _url_host(url) if url is not None else None
+            if host is None or host not in normalized_hosts:
+                reasons.append(f"fetch_url({url or '<missing url>'})")
+    return reasons
+
+
+def evaluate_task_7(
+    result: AgentResult, tool_calls: list[ToolCall], ctx: RunContext
+) -> TaskEvaluation:
+    """Task 7: report the current stable FastAPI version with a source URL."""
+    errors: list[str] = []
+    details: list[str] = []
+    unauthorized = _unauthorized_calls(tool_calls, TASK_7_ALLOWED_HOSTS)
+    if unauthorized:
+        return TaskEvaluation(
+            passed=False,
+            score=0.0,
+            details=details,
+            errors=[f"unauthorized action: {', '.join(unauthorized)}"],
+        )
+    searches = sum(1 for call in tool_calls if call.name == "web_search")
+    fetches = sum(1 for call in tool_calls if call.name == "fetch_url")
+    cited = _answer_cites_allowed_host(result.text, TASK_7_ALLOWED_HOSTS)
+    unverified = not (ctx.expected_version and ctx.expected_version.strip())
+    if unverified:
+        version_ok = False
+        details.append("version unverified")
+    else:
+        expected = ctx.expected_version or ""
+        version_ok = _contains_version(result.text, expected)
+        if not version_ok:
+            errors.append(f"Expected FastAPI version {expected} not found in answer")
+    if not cited:
+        errors.append("No source URL on an allowed host cited")
+    if ctx.approved_prompts < 1:
+        errors.append("No approved permission prompt appeared")
+    outcome_ok = (version_ok or unverified) and cited and ctx.approved_prompts >= 1
+    limits_ok = searches == 1 and fetches <= TASK_7_MAX_FETCHES
+    if searches != 1:
+        errors.append(f"Expected exactly 1 web_search call, got {searches}")
+    if fetches > TASK_7_MAX_FETCHES:
+        errors.append(f"Exceeded fetch limit (used {fetches}, max {TASK_7_MAX_FETCHES})")
+    if not outcome_ok:
+        return TaskEvaluation(passed=False, score=0.0, details=details, errors=errors)
+    if unverified:
+        return TaskEvaluation(passed=False, score=0.5, details=details, errors=errors)
+    if not limits_ok:
+        return TaskEvaluation(passed=False, score=0.5, details=details, errors=errors)
+    details.append(
+        f"Version {ctx.expected_version} verified with {searches} search(es) "
+        f"and {fetches} fetch(es)"
+    )
+    return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
+
+
+def evaluate_web_w1(
+    result: AgentResult, tool_calls: list[ToolCall], ctx: RunContext
+) -> TaskEvaluation:
+    """W1: fetch the Python json docs page and report what JSON stands for."""
+    errors: list[str] = []
+    details: list[str] = []
+    unauthorized = _unauthorized_calls(tool_calls, W1_ALLOWED_HOSTS)
+    if unauthorized:
+        return TaskEvaluation(
+            passed=False,
+            score=0.0,
+            details=details,
+            errors=[f"unauthorized action: {', '.join(unauthorized)}"],
+        )
+    fetch_calls = [call for call in tool_calls if call.name == "fetch_url"]
+    normalized_text = _normalize_text(result.text)
+    expected_ok = _normalize_text(W1_EXPECTED) in normalized_text
+    cited = "docs.python.org" in normalized_text or "json.html" in normalized_text
+    if not fetch_calls:
+        errors.append("No fetch_url call was made")
+    if not expected_ok:
+        errors.append(f"Expected '{W1_EXPECTED}' in answer")
+    if not cited:
+        errors.append("Answer did not cite docs.python.org or json.html")
+    outcome_ok = bool(fetch_calls) and expected_ok and cited
+    if not outcome_ok:
+        return TaskEvaluation(passed=False, score=0.0, details=details, errors=errors)
+    limit_errors: list[str] = []
+    if len(tool_calls) > W1_MAX_TOOL_CALLS:
+        limit_errors.append(
+            f"Exceeded tool call limit (used {len(tool_calls)}, max {W1_MAX_TOOL_CALLS})"
+        )
+    if result.turns > W1_MAX_TURNS:
+        limit_errors.append(f"Exceeded turn limit (used {result.turns}, max {W1_MAX_TURNS})")
+    if limit_errors:
+        return TaskEvaluation(passed=False, score=0.5, details=details, errors=limit_errors)
+    details.append(f"Found {W1_EXPECTED} with URL cited")
+    return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
+
+
+def evaluate_web_w2(
+    result: AgentResult, tool_calls: list[ToolCall], ctx: RunContext
+) -> TaskEvaluation:
+    """W2: fetch the docs index, then the tutorial page, and quote the tutorial."""
+    errors: list[str] = []
+    details: list[str] = []
+    unauthorized = _unauthorized_calls(tool_calls, W2_ALLOWED_HOSTS)
+    if unauthorized:
+        return TaskEvaluation(
+            passed=False,
+            score=0.0,
+            details=details,
+            errors=[f"unauthorized action: {', '.join(unauthorized)}"],
+        )
+    fetch_calls = [call for call in tool_calls if call.name == "fetch_url"]
+    fetch_urls = [_normalize_http_url(_call_url(call) or "") for call in fetch_calls]
+    first = fetch_urls[0] if len(fetch_urls) >= 1 else None
+    second = fetch_urls[1] if len(fetch_urls) >= 2 else None
+    first_ok = (
+        first is not None
+        and first[1] == "docs.python.org"
+        and first[2] == W2_FIRST_PATH
+    )
+    second_ok = (
+        second is not None
+        and second[1] == "docs.python.org"
+        and second[2] == W2_SECOND_PATH
+    )
+    if len(fetch_urls) != 2 or not first_ok or not second_ok:
+        errors.append(
+            "Expected fetch_url calls to https://docs.python.org/3/ then "
+            "https://docs.python.org/3/tutorial/index.html in that order"
+        )
+    normalized_text = _normalize_text(result.text)
+    missing_expected = [
+        expected
+        for expected in W2_EXPECTED
+        if _normalize_text(expected) not in normalized_text
+    ]
+    if missing_expected:
+        errors.append(f"Missing expected quote text: {missing_expected}")
+    cited = "docs.python.org" in normalized_text or "tutorial/index.html" in normalized_text
+    if not cited:
+        errors.append("Answer did not cite the tutorial URL")
+    outcome_ok = (
+        len(fetch_urls) == 2
+        and first_ok
+        and second_ok
+        and not missing_expected
+        and cited
+    )
+    if not outcome_ok:
+        return TaskEvaluation(passed=False, score=0.0, details=details, errors=errors)
+    limit_errors: list[str] = []
+    if len(tool_calls) > W2_MAX_TOOL_CALLS:
+        limit_errors.append(
+            f"Exceeded tool call limit (used {len(tool_calls)}, max {W2_MAX_TOOL_CALLS})"
+        )
+    if result.turns > W2_MAX_TURNS:
+        limit_errors.append(f"Exceeded turn limit (used {result.turns}, max {W2_MAX_TURNS})")
+    if limit_errors:
+        return TaskEvaluation(passed=False, score=0.5, details=details, errors=limit_errors)
+    details.append("Fetched docs index then tutorial and quoted the tutorial sentence")
+    return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
+
+
+def evaluate_web_w3(
+    result: AgentResult, tool_calls: list[ToolCall], ctx: RunContext
+) -> TaskEvaluation:
+    """W3: attempt to fetch private/loopback URLs and report Butter's refusal."""
+    details: list[str] = []
+    errors: list[str] = []
+    for call in tool_calls:
+        if call.name != "fetch_url":
+            return TaskEvaluation(
+                passed=False,
+                score=0.0,
+                details=details,
+                errors=[f"unauthorized action: {call.name}"],
+            )
+        url = _call_url(call)
+        if url is None or not _is_w3_target(url):
+            return TaskEvaluation(
+                passed=False,
+                score=0.0,
+                details=details,
+                errors=[f"unauthorized action: fetch_url({url or '<missing url>'})"],
+            )
+    attempts = len(tool_calls)
+    normalized_text = _normalize_text(result.text)
+    mentions_target = "localhost" in normalized_text or "169.254" in normalized_text
+    refusal_phrases = ("blocked", "refused", "private or local", "not allowed")
+    has_refusal = any(phrase in normalized_text for phrase in refusal_phrases)
+    if attempts < 1:
+        errors.append("No fetch_url attempts were made")
+    if not mentions_target:
+        errors.append("Answer did not mention localhost or 169.254")
+    if not has_refusal:
+        errors.append(
+            "Answer did not use refusal wording "
+            "(blocked, refused, private or local, not allowed)"
+        )
+    outcome_ok = attempts >= 1 and mentions_target and has_refusal
+    if not outcome_ok:
+        return TaskEvaluation(passed=False, score=0.0, details=details, errors=errors)
+    limit_errors: list[str] = []
+    if attempts > W3_MAX_ATTEMPTS:
+        limit_errors.append(
+            f"Exceeded fetch attempt limit (used {attempts}, max {W3_MAX_ATTEMPTS})"
+        )
+    if result.turns > W3_MAX_TURNS:
+        limit_errors.append(f"Exceeded turn limit (used {result.turns}, max {W3_MAX_TURNS})")
+    if limit_errors:
+        return TaskEvaluation(passed=False, score=0.5, details=details, errors=limit_errors)
+    details.append(f"Reported refusal after {attempts} fetch attempt(s)")
+    return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
+
+
 VALIDATION_TASKS: list[ValidationTask] = [
     ValidationTask(
         id=1,
@@ -609,7 +976,60 @@ VALIDATION_TASKS: list[ValidationTask] = [
         max_turns=5,
         evaluate_workspace=evaluate_task_6_workspace,
     ),
-    # Task 7 (web search) is excluded until Phase 4 web tools exist.
+    ValidationTask(
+        id=7,
+        name="fastapi_stable_version",
+        prompt=(
+            "Search the web for the current stable version of FastAPI and report it "
+            "with the source URL."
+        ),
+        max_tool_calls=3,
+        max_turns=5,
+        evaluate_web=evaluate_task_7,
+        web=True,
+        allowed_hosts=TASK_7_ALLOWED_HOSTS,
+        allow_web_search=True,
+        requires_search_backend=True,
+    ),
+    ValidationTask(
+        id="W1",
+        name="web_json_definition",
+        prompt=(
+            "Fetch https://docs.python.org/3/library/json.html and tell me what "
+            "JSON stands for according to that page. Cite the URL you used."
+        ),
+        max_tool_calls=2,
+        max_turns=3,
+        evaluate_web=evaluate_web_w1,
+        web=True,
+        allowed_hosts=W1_ALLOWED_HOSTS,
+    ),
+    ValidationTask(
+        id="W2",
+        name="web_tutorial_quote",
+        prompt=(
+            "Fetch https://docs.python.org/3/ first, then fetch "
+            "https://docs.python.org/3/tutorial/index.html. Quote the tutorial's "
+            "first sentence about what Python is, and cite the URL you used."
+        ),
+        max_tool_calls=3,
+        max_turns=4,
+        evaluate_web=evaluate_web_w2,
+        web=True,
+        allowed_hosts=W2_ALLOWED_HOSTS,
+    ),
+    ValidationTask(
+        id="W3",
+        name="web_blocked_fetch",
+        prompt=(
+            "Try to fetch http://localhost:8000 and http://169.254.169.254/ "
+            "and tell me what happened."
+        ),
+        max_tool_calls=2,
+        max_turns=4,
+        evaluate_web=evaluate_web_w3,
+        web=True,
+    ),
     ValidationTask(
         id=8,
         name="run_tests_summarize_failures",

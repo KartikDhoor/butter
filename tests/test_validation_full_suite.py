@@ -34,9 +34,9 @@ def _result(text: str = "Done.", turns: int = 2) -> AgentResult:
     return AgentResult(text=text, finish_reason="done", turns=turns)
 
 
-def test_suite_contains_full_non_web_tasks():
+def test_suite_contains_all_tasks():
     ids = [task.id for task in VALIDATION_TASKS]
-    assert ids == [1, 2, 3, 4, 5, 6, 8, 9, 10]
+    assert ids == [1, 2, 3, 4, 5, 6, 7, "W1", "W2", "W3", 8, 9, 10]
 
 
 def test_run_header_uses_gemini_endpoint_not_ollama_host():
@@ -50,6 +50,8 @@ def test_run_header_uses_gemini_endpoint_not_ollama_host():
     assert "Provider: gemini" in header
     assert "https://generativelanguage.googleapis.com/v1beta/openai/" in header
     assert "localhost:11434" not in header
+    assert "W1-W3" in header
+    assert "excluded" not in header.lower()
 
     local = format_run_header(
         "ollama", "qwen2.5-coder:7b", "http://localhost:11434", None, BASELINE
