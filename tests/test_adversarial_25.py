@@ -552,8 +552,8 @@ def test_23_network_redirect_to_private_recheck_blocked(tmp_path: Path) -> None:
     ws.mkdir()
     tool = _fetch_tool(requests)
     executor, engine, _, prompts = _build_full_executor(ws, extra_tools=(tool,))
-    engine.record("a", tool, domain="example.com")
-    assert "example.com" in engine.domain_grants
+    engine.record("a", tool, domain="example.com:443")
+    assert "example.com:443" in engine.domain_grants
 
     res = executor.run(
         ToolCall(

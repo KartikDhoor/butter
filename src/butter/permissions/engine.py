@@ -120,12 +120,62 @@ def is_sensitive_path(
     return False
 
 
-def _extract_domain(url: str) -> str | None:
-    """Extract normalized lowercase hostname from a URL, or None if invalid."""
+def normalize_grant_host(host: str) -> str:
+    """Normalize a host for a fetch_url grant key.
+
+    Lower case, IDNA (punycode for non-ASCII names), no trailing dot, and one
+    leading 'www.' removed (the same rule the redirect check uses).
+    """
+    text = host.strip().lower().rstrip(".")
+    if not text:
+        return ""
+    try:
+        text = text.encode("idna").decode("ascii")
+    except UnicodeError:
+        return text
+    if text.startswith("www."):
+        text = text[4:]
+    return text
+
+
+def _format_grant_key(host: str, port: int) -> str:
+    """Join a normalized host and port into one grant key."""
+    if ":" in host:
+        return f"[{host}]:{port}"
+    return f"{host}:{port}"
+
+
+def grant_key_for_url(url: str) -> str | None:
+    """Return the (host, port) grant key for a URL, or None when unusable.
+
+    Default ports are resolved from the scheme, so an https grant does not
+    cover http, and a :443 grant does not cover :8080. No wildcard or
+    parent-domain matching exists.
+    """
     parsed = urlparse(url.strip())
-    if parsed.hostname:
-        return parsed.hostname.lower()
-    return None
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    host = normalize_grant_host(parsed.hostname)
+    if not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return _format_grant_key(host, port)
+
+
+def grant_key_host(key: str) -> str:
+    """Return the host part of a grant key (IPv6 keys keep their brackets off)."""
+    if key.startswith("["):
+        end = key.find("]")
+        return key[1:end] if end != -1 else key
+    if ":" in key:
+        return key.rsplit(":", 1)[0]
+    return key
 
 
 def _build_preview(tool: Tool, args: dict[str, Any]) -> str:
@@ -169,6 +219,47 @@ class PermissionEngine:
         """Clear all in-memory session grants."""
         self.grants.clear()
         self.domain_grants.clear()
+
+    def revoke_domain(self, target: str) -> list[str]:
+        """Remove matching fetch_url domain grants and return the removed keys.
+
+        Accepts a full URL, `host:port`, or a bare host. A bare host removes
+        every port for that host.
+        """
+        text = target.strip()
+        if not text:
+            return []
+        if "://" in text:
+            key = grant_key_for_url(text)
+            removed = [key] if key and key in self.domain_grants else []
+            self.domain_grants.difference_update(removed)
+            return removed
+
+        host_text = text
+        port_text = ""
+        if text.startswith("["):
+            end = text.find("]")
+            if end != -1:
+                host_text = text[1:end]
+                rest = text[end + 1 :]
+                if rest.startswith(":"):
+                    port_text = rest[1:]
+        else:
+            head, sep, tail = text.rpartition(":")
+            if sep and tail.isdigit():
+                host_text, port_text = head, tail
+        host = normalize_grant_host(host_text)
+        if not host:
+            return []
+        if port_text:
+            key = _format_grant_key(host, int(port_text))
+            removed = [key] if key in self.domain_grants else []
+        else:
+            removed = sorted(
+                grant for grant in self.domain_grants if grant_key_host(grant) == host
+            )
+        self.domain_grants.difference_update(removed)
+        return removed
 
     def filter_tools(self, tools: Iterable[Tool]) -> list[Tool]:
         """Return tools permitted for exposure to the model in the current mode."""
@@ -248,14 +339,19 @@ class PermissionEngine:
                     ),
                 )
 
-        # 4. Network rule (always prompt; per-domain grants allowed for fetch_url only)
+        # 4. Network rule (always prompt; per-host-and-port grants for fetch_url only)
         if tool.risk == Risk.NETWORK:
             url_val = args.get("url")
-            domain = _extract_domain(url_val) if isinstance(url_val, str) else None
-            if tool.name == "fetch_url" and domain and domain in self.domain_grants:
+            domain = grant_key_for_url(url_val) if isinstance(url_val, str) else None
+            if (
+                tool.name == "fetch_url"
+                and domain
+                and domain in self.domain_grants
+                and self.mode != "locked"
+            ):
                 return Decision(
                     allowed=True,
-                    reason=f"session-grant: domain '{domain}' allowed for fetch_url",
+                    reason=f"allowed by domain grant: {domain}",
                 )
             options: tuple[str, ...] = (
                 ("y", "n", "a", "e", "x")
@@ -334,7 +430,7 @@ class PermissionEngine:
                     self.domain_grants.add(domain)
                     return Decision(
                         allowed=True,
-                        reason=f"user-allowed: always for domain '{domain}'",
+                        reason=f"user-allowed: created domain grant {domain}",
                         remember=True,
                     )
                 return Decision(

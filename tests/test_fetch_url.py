@@ -644,7 +644,7 @@ def test_granted_domain_cross_host_redirect_makes_zero_requests_to_target() -> N
     engine = PermissionEngine(mode="ask")
     registered = registry.get_tool("fetch_url")
 
-    grant = engine.record("a", registered, domain="docs.python.org")
+    grant = engine.record("a", registered, domain="docs.python.org:443")
     assert grant.allowed is True
     assert grant.remember is True
     assert isinstance(

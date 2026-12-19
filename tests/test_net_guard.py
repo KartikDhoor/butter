@@ -439,7 +439,7 @@ def test_guarded_backend_refuses_mixed_answer_before_any_connect() -> None:
 def test_trusted_mode_and_domain_grant_cannot_bypass_private_hard_deny() -> None:
     engine = PermissionEngine(mode="trusted")
     tool, _ = make_tool()
-    engine.domain_grants.add("example.com")
+    engine.domain_grants.add("example.com:80")
     for url in (
         "http://127.0.0.1/admin",
         "http://example.com@127.0.0.1/",
@@ -461,7 +461,7 @@ def test_domain_grant_cannot_bypass_private_dns_answer(tmp_path: Any) -> None:
     registry = ToolRegistry()
     registry.register(tool)
     engine = PermissionEngine(mode="trusted")
-    engine.domain_grants.add("intranet.test")
+    engine.domain_grants.add("intranet.test:443")
     prompts: list[NeedsAsk] = []
 
     def prompt(ask: NeedsAsk) -> str:

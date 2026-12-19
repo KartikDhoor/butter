@@ -186,7 +186,7 @@ def test_network_domain_grants_for_fetch_url_only() -> None:
     # First fetch_url asks with 'a' option and extracted domain
     ask1 = engine.decide(fetch_tool, {"url": "https://Docs.Python.org/3/"})
     assert isinstance(ask1, NeedsAsk)
-    assert ask1.domain == "docs.python.org"
+    assert ask1.domain == "docs.python.org:443"
     assert "a" in ask1.options
 
     # Grant domain

@@ -502,6 +502,20 @@ def handle_grants_command(
         out.flush()
         return True
 
+    if subcmd == "revoke" or subcmd.startswith("revoke "):
+        target = arg_str.strip()[len("revoke") :].strip()
+        if not target:
+            out.write("[grants] Usage: /grants revoke <host>[:port]\n")
+            out.flush()
+            return False
+        removed = policy.revoke_domain(target)
+        if removed:
+            out.write(f"[grants] Revoked domain grant(s): {', '.join(removed)}.\n")
+        else:
+            out.write(f"[grants] No matching domain grant for '{target}'.\n")
+        out.flush()
+        return bool(removed)
+
     tool_grants = sorted(policy.grants.keys())
     domain_grants = sorted(policy.domain_grants)
     if not tool_grants and not domain_grants:

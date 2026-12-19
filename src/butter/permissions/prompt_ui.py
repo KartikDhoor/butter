@@ -24,11 +24,18 @@ RISK_COLORS: dict[Risk, str] = {
 }
 
 
-def format_choices_line(options: tuple[str, ...]) -> str:
-    """Format the interactive choices prompt line based on allowed options."""
+def format_choices_line(options: tuple[str, ...], domain: str | None = None) -> str:
+    """Format the interactive choices prompt line based on allowed options.
+
+    For a fetch_url domain grant the label names the exact host and port, so it
+    can never read as a blanket network grant.
+    """
     parts = ["[y] allow once", "[n] deny"]
     if "a" in options:
-        parts.append("[a] always allow")
+        if domain:
+            parts.append(f"[a] always allow fetch from {domain} for this session")
+        else:
+            parts.append("[a] always allow")
     parts.append("[x] deny and stop")
     return "  ".join(parts)
 
@@ -42,7 +49,7 @@ def format_plain_panel(ask: NeedsAsk, reason: str = "") -> str:
         f"| Risk:    {ask.risk.value}",
         f"| Preview: {ask.preview}",
         f"| Reason:  {reason_line}",
-        f"| Choices: {format_choices_line(ask.options)}",
+        f"| Choices: {format_choices_line(ask.options, ask.domain)}",
         "+------------------------------------------+",
     ]
     return "\n".join(lines)
@@ -56,7 +63,7 @@ def render_permission_panel(
     """Render the permission prompt panel to output using Rich if available."""
     out = output if output is not None else sys.stdout
     reason_text = ask.warning or reason or f"Confirmation required for {ask.risk.value} tool."
-    choices_text = format_choices_line(ask.options)
+    choices_text = format_choices_line(ask.options, ask.domain)
 
     try:
         rich_console: Any = importlib.import_module("rich.console")
