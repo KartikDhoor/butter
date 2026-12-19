@@ -12,13 +12,18 @@ inside a character budget for callers that want a bounded view.
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
 from butter.core import Message
+from butter.session.audit import mask_secrets
 from butter.session.jsonl import (
     SessionHeader,
     SessionLoadResult,
@@ -49,6 +54,48 @@ class SessionInfo:
     message_count: int
     path: Path
 
+
+@dataclass(frozen=True)
+class SessionSummary:
+    """One row of the `/sessions` table."""
+
+    id: str
+    short_id: str
+    started_at: str
+    last_activity: str
+    message_count: int
+    title: str
+    readable: bool = True
+    path: Path | None = None
+
+
+def session_title(text: str, limit: int = 60) -> str:
+    """Turn the first user message into a one-line, masked title."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", " ", text)
+    cleaned = " ".join(mask_secrets(cleaned).split())
+    if len(cleaned) > limit:
+        return cleaned[: limit - 3].rstrip() + "..."
+    return cleaned
+
+
+def short_session_id(session_id: str) -> str:
+    """Return the short form shown in `/sessions` (time and random suffix)."""
+    if len(session_id) > 9 and session_id[8] == "_":
+        return session_id[9:]
+    return session_id[:16]
+
+
+def same_workspace(left: str, right: Path | str) -> bool:
+    """Compare two paths in a case-insensitive way on Windows."""
+    try:
+        left_path = Path(left).resolve()
+    except OSError:
+        return False
+    try:
+        right_path = Path(right).resolve()
+    except OSError:
+        return False
+    return os.path.normcase(str(left_path)) == os.path.normcase(str(right_path))
 
 def estimate_message_chars(msg: Message) -> int:
     """Estimate character size of a message including content and tool calls."""
@@ -174,7 +221,7 @@ class SessionStore:
         )
         writer.rewrite(messages)
         self.retire_legacy_file(session_id)
-        self.prune_old_sessions()
+        self.prune_old_sessions(protected={session_id})
         return target_path
 
     def retire_legacy_file(self, session_id: str) -> None:
@@ -339,18 +386,137 @@ class SessionStore:
         sessions = self.list_sessions()
         return sessions[0].id if sessions else None
 
-    def prune_old_sessions(self) -> list[str]:
-        """Prune older sessions beyond max_retained_sessions retention limit."""
+    def find_session_ids(self, prefix: str) -> list[str]:
+        """Return every stored session id that starts with `prefix`."""
+        if not self.sessions_dir.exists():
+            return []
+        ids: set[str] = {path.stem for path in self.sessions_dir.glob("*.jsonl")}
+        for path in self.sessions_dir.glob("*.json"):
+            if path.name.endswith((".tmp", ".bak")):
+                continue
+            ids.add(path.stem)
+        return sorted(session_id for session_id in ids if session_id.startswith(prefix))
+
+    def session_workspace(self, session_id: str) -> str:
+        """Return the workspace recorded in a session header ('' if unknown)."""
+        path = self.session_path(session_id)
+        if not path.exists() or path.suffix != ".jsonl":
+            return str(self.workspace)
+        try:
+            with open(path, "rb") as handle:
+                header = SessionHeader.from_record(
+                    json.loads(handle.readline().decode("utf-8") or "null")
+                )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return ""
+        return header.workspace if header is not None else ""
+
+    def summarize_session(self, path: Path) -> SessionSummary:
+        """Read only the header, the first user record and a line count."""
+        id_stem = path.stem
+        started_at = ""
+        last_activity = ""
+        title = ""
+        count = 0
+        try:
+            if path.suffix == ".jsonl":
+                with open(path, "rb") as handle:
+                    header_line = handle.readline()
+                    try:
+                        first_record = json.loads(header_line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        first_record = None
+                    header = SessionHeader.from_record(first_record)
+                    if header is None and first_record is None:
+                        raise ValueError("session file has no readable header")
+                    if header is not None:
+                        started_at = header.started_at
+                        id_stem = header.session_id or id_stem
+                    lines = handle if header is not None else itertools.chain(
+                        [header_line], handle
+                    )
+                    for line in lines:
+                        if not line.strip():
+                            continue
+                        count += 1
+                        if not title and b'"user"' in line:
+                            try:
+                                record = json.loads(line.decode("utf-8"))
+                            except (UnicodeDecodeError, json.JSONDecodeError):
+                                continue
+                            if record.get("type") == "user":
+                                title = session_title(str(record.get("content", "")))
+            else:
+                with open(path, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+                if isinstance(data, dict):
+                    started_at = str(data.get("updated_at", ""))
+                    raw_messages = data.get("messages", [])
+                else:
+                    raw_messages = data
+                count = len(raw_messages) if isinstance(raw_messages, list) else 0
+                for item in raw_messages if isinstance(raw_messages, list) else []:
+                    if isinstance(item, dict) and item.get("role") == "user":
+                        title = session_title(str(item.get("content", "")))
+                        break
+            last_activity = datetime.fromtimestamp(
+                path.stat().st_mtime, timezone.utc
+            ).isoformat()
+        except (OSError, ValueError, json.JSONDecodeError):
+            return SessionSummary(
+                id=id_stem,
+                short_id=short_session_id(id_stem),
+                started_at="",
+                last_activity="",
+                message_count=0,
+                title="(unreadable)",
+                readable=False,
+                path=path,
+            )
+        return SessionSummary(
+            id=id_stem,
+            short_id=short_session_id(id_stem),
+            started_at=started_at,
+            last_activity=last_activity,
+            message_count=count,
+            title=title or "(no user message yet)",
+            readable=True,
+            path=path,
+        )
+
+    def list_session_summaries(self, limit: int = 20) -> list[SessionSummary]:
+        """List the most recent sessions for this workspace, newest first."""
+        if not self.sessions_dir.exists():
+            return []
+        paths: dict[str, Path] = {}
+        for path in self.sessions_dir.glob("*.jsonl"):
+            paths[path.stem] = path
+        for path in self.sessions_dir.glob("*.json"):
+            if path.name.endswith((".tmp", ".bak")):
+                continue
+            paths.setdefault(path.stem, path)
+        summaries = [self.summarize_session(path) for path in paths.values()]
+        summaries.sort(key=lambda summary: summary.last_activity, reverse=True)
+        return summaries[:limit]
+
+    def prune_old_sessions(
+        self, protected: Iterable[str] = ()
+    ) -> list[str]:
+        """Prune older sessions beyond the retention limit, keeping protected ids."""
+        keep = set(protected)
         sessions = self.list_sessions()
         pruned_ids: list[str] = []
-        if len(sessions) > self.max_retained_sessions:
-            for sess in sessions[self.max_retained_sessions :]:
-                try:
-                    if sess.path.exists():
-                        sess.path.unlink()
-                    pruned_ids.append(sess.id)
-                except OSError:
-                    pass
+        kept = 0
+        for sess in sessions:
+            if kept < self.max_retained_sessions or sess.id in keep:
+                kept += 1
+                continue
+            try:
+                if sess.path.exists():
+                    sess.path.unlink()
+                pruned_ids.append(sess.id)
+            except OSError:
+                pass
         return pruned_ids
 
     def truncate_history(
@@ -404,6 +570,9 @@ __all__ = [
     "SessionInfo",
     "SessionNotFoundError",
     "SessionStore",
+    "SessionSummary",
     "estimate_history_chars",
     "estimate_message_chars",
+    "same_workspace",
+    "session_title",
 ]

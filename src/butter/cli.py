@@ -12,6 +12,7 @@ import threading
 import tomllib
 import traceback
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
@@ -56,8 +57,16 @@ from butter.providers.ollama import (
     OllamaProvider,
 )
 from butter.rules import RulesLoader, format_rules_report
-from butter.session import AuditLogger, SessionCorruptionError, SessionStore
+from butter.session import (
+    AuditLogger,
+    SessionCorruptionError,
+    SessionStore,
+    SessionSummary,
+    estimate_history_chars,
+)
 from butter.session.audit import mask_secrets, mask_value
+from butter.session.jsonl import SessionLoadResult
+from butter.session.store import same_workspace
 from butter.tools import (
     BackupStore,
     EditFileTool,
@@ -130,6 +139,14 @@ def create_parser() -> argparse.ArgumentParser:
         "--new",
         action="store_true",
         help="Start a new chat session instead of resuming the most recent one.",
+    )
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="ID",
+        help="Resume the latest session here, or this id (unique prefix allowed).",
     )
     parser.add_argument(
         "--mode",
@@ -378,7 +395,9 @@ def _provider_secrets(agent: Agent) -> tuple[str, ...]:
     return tuple(secrets)
 
 
-def run_single_task(agent: Agent, task: str, verbose: bool = False) -> int:
+def run_single_task(
+    agent: Agent, task: str, verbose: bool = False, reset: bool = True
+) -> int:
     """Run a single task non-interactively with streaming output."""
     secrets = _provider_secrets(agent)
     renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=secrets)
@@ -386,7 +405,7 @@ def run_single_task(agent: Agent, task: str, verbose: bool = False) -> int:
     try:
         result = agent.run(
             task,
-            reset=True,
+            reset=reset,
             cancel_event=cancel_event,
             on_tool_activity=renderer.on_tool_activity,
             on_delta=renderer.on_delta,
@@ -919,6 +938,174 @@ def handle_model_command(
     )
 
 
+class SessionSelectionError(Exception):
+    """Raised when a session cannot be selected or loaded for resume."""
+
+
+def format_session_time(value: str) -> str:
+    """Show an ISO timestamp as local 'YYYY-MM-DD HH:MM'."""
+    if not value:
+        return "unknown"
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.strftime("%Y-%m-%d %H:%M")
+
+
+def resolve_resume_id(store: SessionStore, value: str) -> str:
+    """Resolve a `--resume` argument (empty, id, or unique prefix) to one id."""
+    text = (value or "").strip()
+    if not text:
+        recent = store.get_most_recent_session_id()
+        if not recent:
+            raise SessionSelectionError(
+                "No saved sessions for this workspace. Run butter without --resume to start one."
+            )
+        return recent
+    matches = store.find_session_ids(text)
+    if not matches:
+        raise SessionSelectionError(
+            f"No session id starts with '{text}' in {store.sessions_dir.as_posix()}."
+        )
+    if len(matches) > 1:
+        rows = "\n".join(f"  {sid}" for sid in matches[:10])
+        raise SessionSelectionError(
+            f"Ambiguous session prefix '{text}' matches {len(matches)} sessions:\n{rows}\n"
+            "Use a longer prefix or the full id."
+        )
+    return matches[0]
+
+
+def load_session_for_resume(
+    store: SessionStore, session_id: str, workspace: Path
+) -> SessionLoadResult:
+    """Load a session and refuse one recorded for a different workspace."""
+    try:
+        result = store.load_session(session_id)
+    except SessionCorruptionError as err:
+        raise SessionSelectionError(f"Could not load session {session_id}: {err}") from err
+    recorded = result.header.workspace if result.header is not None else ""
+    if recorded and not same_workspace(recorded, workspace):
+        raise SessionSelectionError(
+            f"Session {session_id} belongs to workspace {recorded}, not {workspace.as_posix()}."
+        )
+    return result
+
+
+def latest_session_for_workspace(store: SessionStore, workspace: Path) -> str | None:
+    """Return the newest session id whose header workspace matches this workspace."""
+    for sess in store.list_sessions():
+        recorded = store.session_workspace(sess.id)
+        if not recorded or same_workspace(recorded, workspace):
+            return sess.id
+    return None
+
+
+def format_sessions_list(
+    summaries: list[SessionSummary],
+    current_id: str | None,
+    workspace: Path,
+) -> str:
+    """Format the `/sessions` table rows."""
+    lines = [
+        f"[sessions] {len(summaries)} session(s) for {workspace.as_posix()} "
+        "(newest first, up to 20)."
+    ]
+    if not summaries:
+        lines.append("  (no sessions yet)")
+        return "\n".join(lines)
+    for summary in summaries:
+        mark = "*" if summary.id == current_id else " "
+        started = format_session_time(summary.started_at)
+        last = format_session_time(summary.last_activity)
+        lines.append(
+            f"  {mark} {summary.short_id}  started {started}  last {last}  "
+            f"{summary.message_count:>3} msg  {summary.title}"
+        )
+    return "\n".join(lines)
+
+
+class LiveSession:
+    """Keeps the live conversation and its JSONL session file in sync."""
+
+    def __init__(
+        self,
+        store: SessionStore,
+        session_id: str,
+        provider: str,
+        model: str,
+        messages: list[Message] | None = None,
+        legacy: bool = False,
+    ) -> None:
+        self.store = store
+        self.session_id = session_id
+        self.file_messages: list[Message] = list(messages or [])
+        self.writer = store.open_writer(
+            session_id,
+            provider=provider,
+            model=model,
+            written=list(self.file_messages),
+        )
+        if legacy:
+            self.writer.rewrite(self.file_messages)
+            store.retire_legacy_file(session_id)
+
+    def persist(self, message: Message) -> None:
+        """Append one event to the session file as it happens."""
+        self.writer.append_message(message)
+        self.file_messages.append(message)
+
+    def ensure(self) -> None:
+        """Append any message that missed the callback, or rewrite."""
+        self.writer.ensure(self.file_messages)
+
+    def rewrite(self, messages: list[Message]) -> None:
+        """Replace the file atomically (after compaction) and track the new history."""
+        self.writer.rewrite(messages)
+        self.file_messages = list(messages)
+
+
+def resume_banner_lines(
+    result: SessionLoadResult,
+    *,
+    current_id: str,
+    mode: str,
+    provider: str,
+    model: str,
+) -> list[str]:
+    """Build the resume banner lines shown after `[session] Resumed ...`."""
+    header = result.header
+    started = format_session_time(header.started_at if header is not None else "")
+    last = "unknown"
+    if result.path.exists():
+        mtime = datetime.fromtimestamp(result.path.stat().st_mtime, timezone.utc)
+        last = format_session_time(mtime.isoformat())
+    repaired = sum(1 for msg in result.messages if msg.meta.get("synthetic"))
+    lines = [
+        f"[session] Started {started}, last activity {last}.",
+        f"[session] Mode: {mode}. Domain grants: none.",
+        "[session] Note: files in the workspace may have changed since this session started.",
+    ]
+    if repaired:
+        lines.append(
+            f"[session] Note: repaired {repaired} interrupted tool call(s) with a synthetic result."
+        )
+    header_provider = header.provider if header is not None else ""
+    header_model = header.model if header is not None else ""
+    if (header_provider and header_provider != provider) or (
+        header_model and header_model != model
+    ):
+        lines.append(
+            "[session] Note: the session header used "
+            f"{header_provider or 'unknown'}/{header_model or 'unknown'}; "
+            f"this run uses {provider}/{model}."
+        )
+    return lines
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -929,73 +1116,85 @@ def run_interactive_chat(
     rules_loader: RulesLoader | None = None,
     verbose: bool = False,
     key_input_fn: Callable[[str], str] | None = None,
+    resume: str | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
     active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
     read_input = input_fn if input_fn is not None else input
-    session_id: str
-    session_status: str
-    session_notices: list[str] = []
-    legacy_session = False
-    file_messages: list[Message] = []
-
-    if new_session:
-        session_id = store.create_session_id()
-        agent.messages = []
-        session_status = f"Started new session {session_id}."
-    else:
-        recent_id = store.get_most_recent_session_id()
-        if recent_id:
-            try:
-                loaded = store.load_session(recent_id)
-                file_messages = list(loaded.messages)
-                loaded_messages, was_truncated = store.truncate_history(loaded.messages)
-                agent.messages = loaded_messages
-                session_id = recent_id
-                session_notices = list(loaded.notices)
-                legacy_session = loaded.legacy
-                trunc_note = (
-                    " (earlier history truncated to context budget)"
-                    if was_truncated
-                    else ""
-                )
-                session_status = (
-                    f"Resumed session {session_id} ({len(loaded_messages)} messages){trunc_note}."
-                )
-            except SessionCorruptionError as err:
-                session_id = store.create_session_id()
-                agent.messages = []
-                session_status = (
-                    f"Warning: could not load previous session ({err}). "
-                    f"Started new session {session_id}."
-                )
-        else:
-            session_id = store.create_session_id()
-            agent.messages = []
-            session_status = f"Started new session {session_id}."
-
     model_name = getattr(agent.provider, "model", None) or (
         loaded_config.config.model if loaded_config is not None else agent.provider.name
     )
     provider_name = getattr(agent.provider, "name", "unknown")
-    writer = store.open_writer(
-        session_id,
-        provider=str(provider_name),
-        model=str(model_name),
-        written=list(file_messages),
-    )
-    if legacy_session:
-        writer.rewrite(file_messages)
-        store.retire_legacy_file(session_id)
-        file_messages = list(file_messages)
 
-    def persist_message(message: Message) -> None:
-        """Append one event to the session file as it happens."""
-        writer.append_message(message)
-        file_messages.append(message)
+    session_id: str
+    session_status: str
+    session_notices: list[str] = []
+    resumed: SessionLoadResult | None = None
+    load_failed = False
 
-    agent.on_message = persist_message
+    if resume is not None:
+        try:
+            session_id = resolve_resume_id(store, resume)
+            resumed = load_session_for_resume(store, session_id, agent.workspace_root)
+        except SessionSelectionError as err:
+            print(f"Error: {err}", file=sys.stderr)
+            return 2
+    elif not new_session:
+        recent_id = latest_session_for_workspace(store, agent.workspace_root)
+        if recent_id:
+            try:
+                resumed = store.load_session(recent_id)
+                session_id = recent_id
+            except SessionCorruptionError as err:
+                session_id = store.create_session_id()
+                agent.messages = []
+                load_failed = True
+                session_status = (
+                    f"Warning: could not load previous session ({err}). "
+                    f"Started new session {session_id}."
+                )
+        if resumed is None and not load_failed:
+            session_id = store.create_session_id()
+            agent.messages = []
+            session_status = f"Started new session {session_id}."
+    else:
+        session_id = store.create_session_id()
+        agent.messages = []
+        session_status = f"Started new session {session_id}."
+
+    live: LiveSession
+    compacted_notice = ""
+    if resumed is not None:
+        live = LiveSession(
+            store,
+            session_id,
+            provider=str(provider_name),
+            model=str(model_name),
+            messages=resumed.messages,
+            legacy=resumed.legacy,
+        )
+        file_count = len(resumed.messages)
+        agent.messages = list(resumed.messages)
+        session_notices = list(resumed.notices)
+        session_status = f"Resumed session {session_id} ({file_count} messages)."
+        compaction = compact_messages(
+            agent, window_tokens=agent.config.context_window_tokens, force=False
+        )
+        if compaction.compacted:
+            compacted_notice = f"{compaction.notice} ({compaction.method})"
+            live.rewrite(agent.messages)
+        if estimate_history_chars(agent.messages) > store.max_context_chars:
+            truncated_messages, was_truncated = store.truncate_history(agent.messages)
+            if was_truncated:
+                agent.messages = truncated_messages
+                session_status += " (earlier history trimmed to context budget)"
+    else:
+        live = LiveSession(
+            store, session_id, provider=str(provider_name), model=str(model_name)
+        )
+    agent.on_message = live.persist
+    store.prune_old_sessions(protected={session_id})
     active_rules = (
         rules_loader or agent.rules_loader or RulesLoader(workspace_root=agent.workspace_root)
     )
@@ -1021,8 +1220,21 @@ def run_interactive_chat(
     elif agent.config.no_web:
         print("No-web mode: network tools disabled.")
     print(f"[session] {session_status}")
+    if resumed is not None:
+        policy = agent.executor.policy
+        mode_now = policy.mode if isinstance(policy, PermissionEngine) else "custom"
+        for line in resume_banner_lines(
+            resumed,
+            current_id=session_id,
+            mode=mode_now,
+            provider=str(provider_name),
+            model=str(model_name),
+        ):
+            print(line)
     for notice in session_notices:
         print(f"[session] {notice}")
+    if compacted_notice:
+        print(f"[context] {compacted_notice}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
 
     while True:
@@ -1041,6 +1253,28 @@ def run_interactive_chat(
 
         if user_input.lower() == "/undo":
             handle_undo_command(active_backup_store, input_fn=read_input)
+            continue
+
+        if user_input.lower() == "/sessions":
+            summaries = store.list_session_summaries(limit=20)
+            print(format_sessions_list(summaries, live.session_id, agent.workspace_root))
+            continue
+
+        if user_input.lower() == "/clear":
+            new_id = store.create_session_id()
+            agent.messages = []
+            live = LiveSession(
+                store,
+                new_id,
+                provider=str(getattr(agent.provider, "name", provider_name)),
+                model=str(getattr(agent.provider, "model", None) or model_name),
+            )
+            agent.on_message = live.persist
+            store.prune_old_sessions(protected={new_id})
+            print(
+                f"[session] Cleared. Started new session {new_id}. "
+                "Mode, grants, rules and provider are kept."
+            )
             continue
 
         if user_input.lower() == "/mode" or user_input.lower().startswith("/mode "):
@@ -1097,8 +1331,7 @@ def run_interactive_chat(
             )
             if res_c.compacted:
                 print(f"[context] {res_c.notice} ({res_c.method})")
-                writer.rewrite(agent.messages)
-                file_messages = list(agent.messages)
+                live.rewrite(agent.messages)
             else:
                 print("[context] Nothing to compact yet.")
             continue
@@ -1132,12 +1365,12 @@ def run_interactive_chat(
             )
             renderer.end_turn(result.text)
             # Every event was appended already; catch any missed message
-            writer.ensure(file_messages)
+            live.ensure()
         except KeyboardInterrupt:
             # Ctrl+C during generation cancels cleanly and returns to prompt
             cancel_event.set()
             renderer.on_cancel()
-            writer.ensure(file_messages)
+            live.ensure()
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
             print(f"\n{mask_secrets(str(exc), turn_secrets)}\n", file=sys.stderr)
@@ -1227,8 +1460,38 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {mask_secrets(str(exc))}", file=sys.stderr)
         return 1
 
+    if args.resume is not None and args.new:
+        print(
+            "Error: --resume and --new cannot be used together. "
+            "Use --resume to continue a session or --new to start one.",
+            file=sys.stderr,
+        )
+        return 2
+
     if args.task and args.task.strip().lower() != "chat":
-        return run_single_task(agent, args.task, verbose=args.verbose)
+        if args.resume is None:
+            return run_single_task(agent, args.task, verbose=args.verbose)
+        store = SessionStore(workspace=agent.workspace_root)
+        try:
+            session_id = resolve_resume_id(store, args.resume)
+            resumed = load_session_for_resume(store, session_id, agent.workspace_root)
+        except SessionSelectionError as err:
+            print(f"Error: {err}", file=sys.stderr)
+            return 2
+        agent.messages = list(resumed.messages)
+        live = LiveSession(
+            store,
+            session_id,
+            provider=str(getattr(agent.provider, "name", "unknown")),
+            model=str(getattr(agent.provider, "model", None) or loaded_cfg.config.model),
+            messages=resumed.messages,
+            legacy=resumed.legacy,
+        )
+        agent.on_message = live.persist
+        print(f"[session] Resumed session {session_id} ({len(resumed.messages)} messages).")
+        code = run_single_task(agent, args.task, verbose=args.verbose, reset=False)
+        live.ensure()
+        return code
 
     return run_interactive_chat(
         agent,
@@ -1236,6 +1499,7 @@ def main(argv: list[str] | None = None) -> int:
         loaded_config=loaded_cfg,
         rules_loader=rules_loader,
         verbose=args.verbose,
+        resume=args.resume,
     )
 
 

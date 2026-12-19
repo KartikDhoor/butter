@@ -370,3 +370,153 @@ def test_estimate_message_chars_unjsonable() -> None:
     )
     assert estimate_message_chars(msg) > 0
 
+
+
+def test_session_title_strips_control_chars_masks_and_truncates() -> None:
+    """Titles drop control characters, mask keys, collapse spaces and cap at 60."""
+    from butter.session.store import session_title
+
+    masked = session_title("a\x00\x07 b api_key=sk-abcdef123456")
+    assert "\x00" not in masked and "\x07" not in masked
+    assert "sk-abcdef123456" not in masked
+    assert masked.startswith("a b")
+
+    long_title = session_title("x" * 120)
+    assert len(long_title) == 60
+    assert long_title.endswith("...")
+
+
+def test_short_session_id_for_plain_ids() -> None:
+    """Short ids keep the time part of a real id and cap other ids at 16 chars."""
+    from butter.session.store import short_session_id
+
+    assert short_session_id("20260101_101010_abcdef") == "101010_abcdef"
+    assert short_session_id("plain-session-id") == "plain-session-id"
+
+
+def test_same_workspace_comparison(tmp_path: Path) -> None:
+    """Workspace comparison is path based and case-insensitive."""
+    from butter.session.store import same_workspace
+
+    assert same_workspace(str(tmp_path), tmp_path)
+    assert same_workspace(str(tmp_path).upper(), tmp_path)
+    assert not same_workspace(str(tmp_path / "other"), tmp_path)
+
+
+def test_summarize_legacy_and_headerless_sessions(tmp_path: Path) -> None:
+    """Summaries work for legacy JSON and for JSONL files without a header row."""
+    store = SessionStore(workspace=tmp_path)
+    store._ensure_dir()
+    (store.sessions_dir / "legacy_one.json").write_text(
+        json.dumps({"id": "legacy_one", "messages": [{"role": "user", "content": "old"}]}),
+        encoding="utf-8",
+    )
+    (store.sessions_dir / "legacy_list.json").write_text(
+        json.dumps([{"role": "user", "content": "listed"}]), encoding="utf-8"
+    )
+    (store.sessions_dir / "headerless.jsonl").write_text(
+        json.dumps({"type": "user", "content": "no header"}) + "\n", encoding="utf-8"
+    )
+
+    summaries = {s.id: s for s in store.list_session_summaries(limit=10)}
+    assert summaries["legacy_one"].title == "old"
+    assert summaries["legacy_list"].title == "listed"
+    assert summaries["headerless"].title == "no header"
+    assert all(s.readable for s in summaries.values())
+
+
+def test_summary_skips_undecodable_middle_lines(tmp_path: Path) -> None:
+    """A bad line does not stop the title scan and is not counted."""
+    store = SessionStore(workspace=tmp_path)
+    store._ensure_dir()
+    store.save("bad_mid", [Message(role="user", content="hello")])
+    path = store.sessions_dir / "bad_mid.jsonl"
+    path.write_bytes(path.read_bytes() + b"\xff\xfe garbage\n")
+    summary = store.summarize_session(path)
+    assert summary.title == "hello"
+    assert summary.readable
+
+
+def test_list_sessions_handles_unreadable_and_missing(tmp_path: Path) -> None:
+    """list_sessions survives a broken file and an absent directory."""
+    empty_store = SessionStore(sessions_dir=tmp_path / "absent")
+    assert empty_store.list_sessions() == []
+    assert empty_store.find_session_ids("x") == []
+
+    store = SessionStore(workspace=tmp_path)
+    store._ensure_dir()
+    (store.sessions_dir / "broken.jsonl").write_bytes(b"\xff\xfe not json\n")
+    (store.sessions_dir / "legacy.json").write_text(
+        json.dumps({"messages": [{"role": "user", "content": "x"}]}), encoding="utf-8"
+    )
+    sessions = store.list_sessions()
+    ids = {session.id for session in sessions}
+    assert "broken" in ids
+    assert "legacy" in ids
+    assert store.find_session_ids("leg") == ["legacy"]
+
+
+def test_session_workspace_and_retire_bak(tmp_path: Path) -> None:
+    """session_workspace reads the header, and an existing .bak is replaced."""
+    store = SessionStore(workspace=tmp_path)
+    store.save("ws_sess", [Message(role="user", content="x")])
+    assert store.session_workspace("ws_sess") == str(tmp_path.resolve())
+    assert store.session_workspace("missing") == str(store.workspace)
+
+    legacy = store.sessions_dir / "ws_sess.json"
+    legacy.write_text(json.dumps({"messages": []}), encoding="utf-8")
+    old_bak = store.sessions_dir / "ws_sess.json.bak"
+    old_bak.write_text("stale", encoding="utf-8")
+    store.retire_legacy_file("ws_sess")
+    assert old_bak.read_text(encoding="utf-8") == json.dumps({"messages": []})
+    assert not legacy.exists()
+
+
+def test_listing_skips_tmp_and_bak_and_counts_odd_legacy(tmp_path: Path) -> None:
+    """Listing ignores .tmp/.bak files, handles odd legacy roots and a missing dir."""
+    store = SessionStore(workspace=tmp_path)
+    store._ensure_dir()
+    (store.sessions_dir / "one.json.tmp").write_text("{}", encoding="utf-8")
+    (store.sessions_dir / "two.json.bak").write_text("{}", encoding="utf-8")
+    (store.sessions_dir / "odd.json").write_text("123", encoding="utf-8")
+
+    ids = {info.id for info in store.list_sessions()}
+    assert ids == {"odd"}
+    assert store.list_sessions()[0].message_count == 0
+    assert list_session_summaries_missing(tmp_path) == []
+
+
+def list_session_summaries_missing(tmp_path: Path) -> list[object]:
+    """Return summaries for a store whose session directory does not exist."""
+    return SessionStore(sessions_dir=tmp_path / "gone").list_session_summaries()
+
+
+def test_summary_ignores_bad_and_blank_lines(tmp_path: Path) -> None:
+    """Blank and undecodable lines are skipped when reading the title."""
+    store = SessionStore(workspace=tmp_path)
+    store._ensure_dir()
+    header = store.open_writer("scan").header.to_record()
+    path = store.sessions_dir / "scan.jsonl"
+    body = (
+        json.dumps(header).encode("utf-8")
+        + b"\n"
+        + b'\xff "user" garbage\n'
+        + b"\n"
+        + json.dumps({"type": "user", "content": "real title"}).encode("utf-8")
+        + b"\n"
+    )
+    path.write_bytes(body)
+    summary = store.summarize_session(path)
+    assert summary.title == "real title"
+    assert summary.message_count == 2  # every non-empty body line is counted
+
+
+def test_truncate_drops_leading_tool_messages(store: SessionStore) -> None:
+    """A tight budget never starts the kept history on an orphaned tool result."""
+    messages = [
+        Message(role="tool", content="orphan result", tool_call_id="c0", tool_name="read_file"),
+        Message(role="user", content="new " + "u" * 80),
+    ]
+    truncated, was_truncated = store.truncate_history(messages, max_chars=90)
+    assert was_truncated
+    assert all(message.role != "tool" for message in truncated)

@@ -14,6 +14,7 @@ from butter.session.store import (
     SessionInfo,
     SessionNotFoundError,
     SessionStore,
+    SessionSummary,
     estimate_history_chars,
     estimate_message_chars,
 )
@@ -31,6 +32,7 @@ __all__ = [
     "SessionInfo",
     "SessionNotFoundError",
     "SessionStore",
+    "SessionSummary",
     "estimate_history_chars",
     "estimate_message_chars",
     "mask_secrets",

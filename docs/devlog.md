@@ -2737,3 +2737,37 @@ Header fields; per-event append plus one fsync per record with no rewrite; trunc
 - A cut record is detected only at the end of the file. A torn write in the middle (possible only after a failed fsync on some filesystems) is treated as corruption and copied to `.corrupt`; the record before it is kept.
 - `truncate_history()` is still a view for the model, but the CLI does not re-save a truncated view over the full file; after a truncated resume, the file keeps the full history and new events are appended.
 - The 20-point kill test takes about 100 s of the suite, mostly process start plus the slow tool.
+
+## Session 4.8 — 2026-12-19
+
+**Roadmap:** Part 4, Phase 4, Session 4.8 — Goal: "--resume, /sessions, /clear"; Done when: "Resume restores the conversation".
+
+**Related spec:** Part 2 Section 3 (F1, `--resume` reopens the most recent session for this project; the flags table lists `--resume`), Part 2 Section 10 F7 (session memory and resume, `/sessions`, `/clear` keeps rules and memory; AC-F7-1), Part 2 Section 15 (retention: last 30 sessions), Part 3 Section 16 (layout, retention) and ADR-7. No conflict. `--resume <id>` and unique prefixes are additions on top of the spec; plain `butter` still resumes the latest session for the workspace, as before, because the spec does not require a new session by default.
+
+**What changed**
+- `--resume [ID]`: no value resumes the newest session for this workspace; a full id or a unique prefix resumes that one; an ambiguous prefix lists the matches; no sessions gives a clear message; `--resume` with `--new` exits 2; a session whose header workspace is not this workspace is refused with the other workspace in the message. `--resume <id> <task>` runs a single task against the loaded history (`run_single_task(reset=False)`).
+- Resume banner: session id, message count, started and last activity (file mtime), mode, "Domain grants: none", the changed-files note, "repaired N interrupted tool call(s)" when the loader added a synthetic result, and a note (not an error) when the provider or model differs from the header.
+- Compaction check at load: `compact_messages(force=False)` runs against the current window before the turn; when it compacts, the file is rewritten through the atomic writer. The character-budget truncation stays as a fallback view.
+- `/sessions`: up to 20 rows, newest first: short id (time and random suffix), started, last, message count, title from the first user message (control characters removed, secrets masked, 60 chars), current session marked `*`. Reads only the header line, the first user record and a line count. A file with no readable header or an invalid first line shows as `(unreadable)`.
+- Pruning (`max_retained_sessions=30`): `prune_old_sessions(protected=...)` never deletes a protected id; the CLI protects the current session at start, after `/clear` and on every save.
+- `/clear`: new session id, new session file, `agent.messages = []`; mode, grants, provider, rules and the backup store stay. The old file stays resumable.
+- `/undo` after `/clear`: backups are keyed by the `BackupStore` session id in `.butter/backups/<session>/<n>-<relpath>` and the undo stack is one workspace-wide `.butter/backups/index.json`. `/undo` reads the top entry of that stack, not the current session, so it already restored edits made before `/clear`; no code change was needed, and a test now proves it (write, `/clear`, `/undo` restores the original file).
+
+**Tests (`tests/test_resume.py`, 18 tests; 7 added to `tests/test_session.py`)**
+Resume round trip appends to the same file; `--resume <id>`; unique prefix; ambiguous prefix; wrong workspace; no sessions; `--resume` with `--new`; banner content; mode and grants not restored; provider/model difference note; interrupted tool repair note; single-task resume; oversize history compacts on load with the small `qwen2.5-coder:1.5b` preset and a 1,200-token window; `/sessions` format, control-character stripping, secret masking and current marking; unreadable file; 20-row cap; prune keeps the protected session; `/clear` then `/undo` restores the original file and keeps trusted mode; `/clear` leaves the old file resumable; title and short-id helpers, legacy and headerless summaries, tmp/bak skipping.
+
+**Live 3B check (qwen2.5-coder:3b, workspace `D:/butter-live48`, 1 run per step)**
+- Session 1 (`--new`): `Read notes.txt and tell me in one short sentence what it contains.` -> `[tool] read_file(path='notes.txt') -> ok (2 lines, 41 chars)`, answer: "The `notes.txt` file contains a brief summary of the current project status." Then `exit`.
+- Session 2 (`--resume`): banner showed `Resumed session 20261219_123410_9627d1 (4 messages).`, `Mode: ask. Domain grants: none.`, the changed-files note. Question: `Which file did you read earlier?` -> "You read the `notes.txt` file earlier." (from context, no tool call). `/sessions` printed 1 row, current marked `*`, `6 msg`.
+- Session 3 (`--resume`, then `/clear`): `[session] Cleared. Started new session 20261219_123503_6e3c53. Mode, grants, rules and provider are kept.` Question: `Which file did you read earlier?` -> "I last read the file `utils.py` at line 10." The 3B did **not** re-read and made the file up: with an empty context it answered from memory.
+
+**Checks (`.venv`):**
+- `python -m pytest -q`: **931 passed, 3 skipped, 0 failed**.
+- `ruff check src tests`: All checks passed. `mypy src`: no issues in 44 source files.
+- Combined statement+branch coverage: `tools/` **1469/1496 = 98.20%** (branch 95.69%); `permissions/` **308/310 = 99.35%** (branch 99.22%); `agent/` 567/577 = 98.27%; `session/` 609/639 = 95.31% (`store.py` 95%).
+
+**Follow-ups**
+- Session files are still not locked: two Butter processes on one `.jsonl` can append at once. In 4.8 `/clear` starts a new file, so two windows diverge on the next `/clear` instead of merging.
+- `/sessions` counts every non-empty body line as a message, including a cut tail line; the row is a quick view, not a parse of the file.
+- After a resumed history is truncated to the character budget, the file keeps the full history and only the model view is trimmed.
+- `/resume` as a slash command is not implemented (only `--resume`); the slash table lists `/resume, /sessions`. Add `/resume <id>` with 4.9 or the TUI if needed.

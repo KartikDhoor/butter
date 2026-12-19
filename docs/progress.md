@@ -1,6 +1,6 @@
 # Butter Roadmap Progress Tracker
 
-Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.8.
+Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.9.
 
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
@@ -77,7 +77,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.8.
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 
-## Phase 4: Web Tools and Session Memory (12 sessions, 7 of 12 done)
+## Phase 4: Web Tools and Session Memory (12 sessions, 8 of 12 done)
 - [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md` (later superseded by ADR-13 after the 4.2 burst test: 12 of 15 queries returned HTTP 202 challenge pages)
 - [x] Session 4.2 (2026-12-17): `web_search` tool with exact-query/backend permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; keyed Tavily and Exa backends behind `SearchBackend`, `[web] search_backend` + key config/env with masking, no default backend, clear errors; live 3B checks (assistant: no-backend preview, 1 run; user: Exa backend query with type "lite" returned ok, 1 run; first max_results=10 rejected by schema, retry with max_results=8 returned ok); ADR-13 in `docs/adr/ADR-13-search-backends.md`
 - [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2) Part 8 already plans this as Sessions 8.20-8.21.
@@ -87,7 +87,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.8.
 - [x] Session 4.5 (2026-12-19): `wrap_untrusted` and the sanitizer applied by the executor after the output cap; system rule +17 tokens; compaction never copies untrusted text; 10 injection fixtures; obedient-model tests prove the gates; live 3B showed no measurable change from the wrapper
 - [x] Session 4.6 (2026-12-19): `fetch_url` grants keyed by host:port, session-only, explicit [a] label, `/grants` revoke and clear, audit events
 - [x] Session 4.7 (2026-12-19): JSONL sessions with a crash-safe loader (truncated last line, orphan tool call repair, legacy migration), 20-point hard-kill test
-- [ ] **Session 4.8:** `--resume`, `/sessions`, `/clear`
+- [x] Session 4.8 (2026-12-19): `--resume` (latest for this workspace, full id or unique prefix, refused across workspaces, refused with `--new`, works in single-task mode), resume banner (id, count, started and last activity, mode, "domain grants: none", changed-files note, repaired orphan call, provider/model note), compaction check on load, `/sessions` (20 rows, cleaned and masked title, current marked, unreadable shown), prune keeps the current session, `/clear` starts a new file and keeps mode, grants, provider and the undo stack
 - [ ] **Session 4.9:** `MEMORY.md` + `/remember` (persists facts across sessions)
 - [ ] **Session 4.10 [HW]:** Web task suite (Task 7 + 3 new web tasks) with timings
 - [ ] **Session 4.11:** Friendly error table (Part 2, Section 17) implemented + tested
