@@ -86,6 +86,7 @@ from butter.ui import (
     RichRenderer,
     ThinkingDelta,
     ToolFinished,
+    format_status_footer,
 )
 from butter.ui.events import format_tool_activity
 
@@ -1121,6 +1122,22 @@ def _should_use_tui(plain: bool = False) -> bool:
     return bool(getattr(sys.stdout, "isatty", lambda: False)())
 
 
+def _agent_status_footer(agent: Agent) -> str:
+    """Compute the live status footer string for the active agent state."""
+    model_now = getattr(agent.provider, "model", None) or agent.provider.name
+    mode_now = str(getattr(agent.executor.policy, "mode", "ask"))
+    tokens_now = agent.token_estimator.estimate_messages(
+        agent.messages, tools=agent._visible_tools(), model=model_now
+    )
+    return format_status_footer(
+        tokens_used=tokens_now,
+        window_tokens=agent.config.context_window_tokens,
+        mode=mode_now,
+        provider_name=agent.provider.name,
+        model_name=model_now,
+    )
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -1140,7 +1157,10 @@ def run_interactive_chat(
     if input_fn is not None:
         read_input = input_fn
     elif _should_use_tui():
-        read_input = PromptInput(history_path=agent.workspace_root / ".butter" / "history")
+        read_input = PromptInput(
+            history_path=agent.workspace_root / ".butter" / "history",
+            bottom_toolbar=lambda: _agent_status_footer(agent),
+        )
     else:
         read_input = input
     model_name = getattr(agent.provider, "model", None) or (
@@ -1459,6 +1479,19 @@ def run_interactive_chat(
                 cancel_event=cancel_event,
             )
             renderer.end_turn(result.text)
+            if isinstance(renderer, RichRenderer):
+                footer_model = getattr(agent.provider, "model", None) or agent.provider.name
+                footer_mode = str(getattr(agent.executor.policy, "mode", "ask"))
+                footer_tokens = agent.token_estimator.estimate_messages(
+                    agent.messages, tools=agent._visible_tools(), model=footer_model
+                )
+                renderer.render_footer(
+                    tokens_used=footer_tokens,
+                    window_tokens=agent.config.context_window_tokens,
+                    mode=footer_mode,
+                    provider_name=agent.provider.name,
+                    model_name=footer_model,
+                )
             # Every event was appended already; catch any missed message
             live.ensure()
         except KeyboardInterrupt:

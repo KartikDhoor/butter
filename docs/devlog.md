@@ -3315,3 +3315,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.7 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.7: "Status footer: tokens, mode, provider" | **Done when:** "Footer updates as mode/tokens change".
+
+### What happened
+- Added `format_status_footer()` and `RichRenderer.render_footer()` in `src/butter/ui/tui.py` (exported in `src/butter/ui/__init__.py`) displaying `tokens: <used>/<window> (<pct>%) | mode: <mode> | provider: <provider>:<model>`.
+- Added `bottom_toolbar: Callable[[], str] | None = None` to `PromptInput` in `src/butter/ui/input.py`.
+- Added `_agent_status_footer(agent)` in `src/butter/cli.py`, wired it into `PromptInput`'s `bottom_toolbar`, and called `renderer.render_footer(...)` at the end of `RichRenderer` turns in `run_interactive_chat()`.
+- Added `tests/test_status_footer.py` (2 tests covering `format_status_footer`, `RichRenderer.render_footer`, and live `PromptInput` `bottom_toolbar` updates when mode and message tokens change).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 52 source files`
+- `pytest --tb=short -q`: **1047 passed, 3 skipped** in 177.34s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)

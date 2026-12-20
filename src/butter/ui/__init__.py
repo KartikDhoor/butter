@@ -30,6 +30,7 @@ from butter.ui.tui import (
     RISK_STYLES,
     RichRenderer,
     collapse_lines,
+    format_status_footer,
 )
 
 __all__ = [
@@ -54,6 +55,7 @@ __all__ = [
     "ToolRequested",
     "build_key_bindings",
     "collapse_lines",
+    "format_status_footer",
     "render_diff",
     "render_unified_diff_text",
 ]

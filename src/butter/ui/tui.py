@@ -41,6 +41,21 @@ def collapse_lines(text: str, max_lines: int = COLLAPSE_MAX_LINES) -> tuple[str,
     return f"{preview}\n... ({hidden} more lines; type /expand to view)", hidden
 
 
+def format_status_footer(
+    tokens_used: int,
+    window_tokens: int,
+    mode: str,
+    provider_name: str,
+    model_name: str,
+) -> str:
+    """Format the live status footer line with tokens, mode, and provider."""
+    pct = round(100 * tokens_used / window_tokens) if window_tokens > 0 else 0
+    return (
+        f"tokens: {tokens_used}/{window_tokens} ({pct}%) | "
+        f"mode: {mode} | provider: {provider_name}:{model_name}"
+    )
+
+
 def _console_width(console: Console) -> int:
     """Return explicit Console._width when set, otherwise console.width."""
     explicit = getattr(console, "_width", None)
@@ -149,6 +164,24 @@ class RichRenderer:
             )
         )
         return True
+
+    def render_footer(
+        self,
+        tokens_used: int,
+        window_tokens: int,
+        mode: str,
+        provider_name: str,
+        model_name: str,
+    ) -> None:
+        """Render the dim status footer line."""
+        line = format_status_footer(
+            tokens_used=tokens_used,
+            window_tokens=window_tokens,
+            mode=mode,
+            provider_name=provider_name,
+            model_name=model_name,
+        )
+        self.console.print(Text(line, style="dim"))
 
     def on_event(self, event: Event) -> None:
         """Handle an EventBus event."""

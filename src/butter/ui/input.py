@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,7 @@ class PromptInput:
         commands: Iterable[str] = DEFAULT_SLASH_COMMANDS,
         ptk_input: Any = None,
         ptk_output: Any = None,
+        bottom_toolbar: Callable[[], str] | None = None,
     ) -> None:
         history: History
         if history_path is not None:
@@ -103,6 +104,7 @@ class PromptInput:
             complete_while_typing=True,
             input=ptk_input,
             output=ptk_output,
+            bottom_toolbar=bottom_toolbar,
         )
 
     def __call__(self, prompt: str = "butter> ") -> str:
