@@ -3533,3 +3533,19 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
    - **`/undo` note for MCP tools:** **Deferred** (`/undo` restores only built-in `BackupStore` entries; external MCP writes do not yet emit a `/undo` note).
 7. **Live re-check (user-reported, 2026-12-20):** Persistence, `isError` shown as failed, inactive tool blocked with no prompt, and `build_agent` 9.6 s all passed. Observed **7B "announce then stop" pattern**: `qwen2.5-coder:7b` narrated its intended action and stopped with `finish_reason="stop"` without emitting a tool call.
 - Added `tests/test_mcp_live_fixes.py` (4 tests); full suite **1086 passed, 3 skipped**, `ruff` & `mypy` clean, `permissions/` **99.36%**, `tools/` **97.63%**, `session/` **95.22%**, `agent/` **98.19%**.
+
+## Session 6.1 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.1: "README v1: pitch, install, 5-minute quickstart, terminal recording" | **Done when:** "A friend follows it without help" (local part; recording and fresh-machine test are TODO(user)).
+
+### What happened
+- Rewrote `README.md` with the pitch, why Butter, verified checkout install and quickstart, cloud and offline paths, tool table, permissions in 30 seconds, the Part 5 honest-limitations list verbatim, docs links, contributing, and MIT license link.
+- Added `docs/getting-started.md` (first-session walkthrough with real output from a Windows 11 / Python 3.13 / Ollama 0.20.7 run) and `docs/recording-script.md` (exact 90-second recording steps).
+- Left the hero recording as `TODO(user):` in the README; no invented benchmark rows (headline 3B/7B/Gemini rows marked `TODO(user):`), no invented URLs or names.
+- Verified documented commands: `butter --version`, `python -m butter --version`, `ollama pull`, live 3B chat in a temp workspace (permission prompt shown), `/mode plan`, and `--offline` banner.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 136.04s
+- Coverage gates: `permissions/` **99%** (>=99), `tools/` **98%** (>=96.5), `session/` **95%** (>=95), `agent/` **98%**

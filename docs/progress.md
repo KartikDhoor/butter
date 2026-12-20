@@ -1,6 +1,6 @@
 # Butter Roadmap Progress Tracker
 
-Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phase 4 Exit Gate OPEN on live Task 7/web pass).
+Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase 6 local work on branch phase6-release; 6.11/6.12 pending).
 
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
@@ -117,7 +117,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [ ] **Session 5.18:** Buffer day
 
 ## Phase 6: Packaging, VS Code, Docs, Release (14 sessions)
-- [ ] **Session 6.1:** README v1: pitch, install, 5-minute quickstart, terminal recording
+- [x] **Session 6.1 (2026-12-20):** README v1: pitch, install, 5-minute quickstart (commands verified against Ollama 3B), docs/getting-started.md, docs/recording-script.md; terminal recording left as TODO(user)
 - [ ] **Session 6.2:** Docs: rules guide, permissions guide, providers guide
 - [ ] **Session 6.3:** Docs: tool-authoring guide + MCP guide
 - [ ] **Session 6.4:** Packaging: build wheel, `pipx` install test, verify `butter-agent` name on PyPI
