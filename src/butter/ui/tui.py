@@ -11,6 +11,8 @@ from rich.text import Text
 
 from butter.core import Risk, ToolCall, ToolResult
 from butter.session.audit import mask_secrets, mask_value
+from butter.ui.diff import render_diff as _render_diff
+from butter.ui.diff import render_unified_diff_text as _render_unified_diff_text
 from butter.ui.events import (
     ContextNotice,
     Event,
@@ -24,6 +26,13 @@ from butter.ui.events import (
     format_tool_activity,
 )
 from butter.ui.spinner import ElapsedSpinner
+
+
+def _console_width(console: Console) -> int:
+    """Return explicit Console._width when set, otherwise console.width."""
+    explicit = getattr(console, "_width", None)
+    return explicit if isinstance(explicit, int) and explicit > 0 else console.width
+
 
 RISK_STYLES: dict[Risk, tuple[str, str]] = {
     Risk.READ: ("cyan", "READ"),
@@ -160,3 +169,31 @@ class RichRenderer:
         self.spinner.stop()
         self._thinking_parts.clear()
         self.console.print(Text("[Generation cancelled by user]", style="red"))
+
+    def render_diff(self, old_text: str, new_text: str, path: str = "file") -> None:
+        """Render a diff panel adapted to the active console width."""
+        renderable = _render_diff(
+            old_text, new_text, path=path, width=_console_width(self.console)
+        )
+        self.console.print(
+            Panel(
+                renderable,
+                title=f"[yellow]DIFF[/yellow] · {path}",
+                title_align="left",
+                border_style="yellow",
+            )
+        )
+
+    def render_diff_preview(self, diff_text: str, title: str = "Diff Preview") -> None:
+        """Render an existing unified-diff string adapted to console width."""
+        renderable = _render_unified_diff_text(
+            diff_text, width=_console_width(self.console)
+        )
+        self.console.print(
+            Panel(
+                renderable,
+                title=title,
+                title_align="left",
+                border_style="yellow",
+            )
+        )

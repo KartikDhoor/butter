@@ -100,7 +100,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [x] **Session 5.2 (2026-12-20):** `rich` renderer: `RichRenderer` + `RISK_STYLES` (`READ`/`WRITE`/`EXEC`/`NETWORK`/`MCP`) in `src/butter/ui/tui.py` rendering thinking/answer/tool panels with secret masking, TTY/plain routing (`_should_use_tui`), verified via `Console(record=True)` tests
 - [x] **Session 5.3 (2026-12-20):** `prompt_toolkit` input: history, multi-line, slash completion
 - [x] **Session 5.4 (2026-12-20):** Spinner/elapsed-timer render thread (`ElapsedSpinner` + `ProviderCallStarted`/`ProviderCallFinished` events)
-- [ ] **Session 5.5:** Diff rendering (unified / side-by-side by width)
+- [x] **Session 5.5 (2026-12-20):** Diff rendering (unified <120 cols / side-by-side >=120 cols via `ui/diff.py` + `RichRenderer`)
 - [ ] **Session 5.6:** Collapsed results + `/expand` (long results collapse to 15 lines)
 - [ ] **Session 5.7:** Status footer: tokens, mode, provider
 - [ ] **Session 5.8:** `--plain` renderer + `NO_COLOR` (zero ANSI codes in plain mode)

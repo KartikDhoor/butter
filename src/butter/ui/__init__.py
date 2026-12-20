@@ -1,5 +1,10 @@
 """Butter UI package."""
 
+from butter.ui.diff import (
+    SIDE_BY_SIDE_MIN_WIDTH,
+    render_diff,
+    render_unified_diff_text,
+)
 from butter.ui.events import (
     ContextNotice,
     Event,
@@ -35,10 +40,13 @@ __all__ = [
     "ProviderCallStarted",
     "RISK_STYLES",
     "RichRenderer",
+    "SIDE_BY_SIDE_MIN_WIDTH",
     "SlashCompleter",
     "TaskFinished",
     "ThinkingDelta",
     "ToolFinished",
     "ToolRequested",
     "build_key_bindings",
+    "render_diff",
+    "render_unified_diff_text",
 ]

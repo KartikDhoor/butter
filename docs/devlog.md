@@ -3274,3 +3274,23 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **797/814 = 97.91%** (stmts 592/602, branches 205/212)
+
+
+## Session 5.5 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.5: "Diff rendering (unified / side-by-side by width)" | **Done when:** "Wide terminal shows side-by-side; narrow shows unified".
+
+### What happened
+- Added `src/butter/ui/diff.py` with `SIDE_BY_SIDE_MIN_WIDTH = 120`, `render_diff()`, and `render_unified_diff_text()`, rendering colorized unified diffs when width `< 120` and a two-column side-by-side Rich `Table` (`Before` / `After`) when width `>= 120`.
+- Added `RichRenderer.render_diff()` and `RichRenderer.render_diff_preview()` in `src/butter/ui/tui.py` (using explicit `Console._width` when set, otherwise `console.width`), and exported the helpers in `src/butter/ui/__init__.py`.
+- Added `tests/test_diff_render.py` (4 tests using `Console(record=True, width=80)` and `Console(record=True, width=160)`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 52 source files`
+- `pytest --tb=short -q`: **1042 passed, 3 skipped** in 184.34s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **797/814 = 97.91%** (stmts 592/602, branches 205/212)
