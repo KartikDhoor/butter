@@ -27,6 +27,19 @@ from butter.ui.events import (
 )
 from butter.ui.spinner import ElapsedSpinner
 
+SIDE_BY_SIDE_MIN_WIDTH = 120
+COLLAPSE_MAX_LINES = 15
+
+
+def collapse_lines(text: str, max_lines: int = COLLAPSE_MAX_LINES) -> tuple[str, int]:
+    """Collapse text beyond max_lines, returning (display_text, hidden_count)."""
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text, 0
+    hidden = len(lines) - max_lines
+    preview = "\n".join(lines[:max_lines])
+    return f"{preview}\n... ({hidden} more lines; type /expand to view)", hidden
+
 
 def _console_width(console: Console) -> int:
     """Return explicit Console._width when set, otherwise console.width."""
@@ -52,13 +65,17 @@ class RichRenderer:
         verbose: bool = False,
         extra_secrets: tuple[str, ...] = (),
         enable_spinner: bool | None = None,
+        collapse_max_lines: int = COLLAPSE_MAX_LINES,
     ) -> None:
         self.console = console if console is not None else Console()
         self.verbose = verbose
         self.extra_secrets = extra_secrets
+        self.collapse_max_lines = max(1, collapse_max_lines)
         self._thinking_parts: list[str] = []
         self._tool_risks: dict[str, Risk | None] = {}
         self._rendered_any_text = False
+        self.last_tool_title: str | None = None
+        self.last_tool_output: str | None = None
         self.spinner = ElapsedSpinner(
             self.console,
             enabled=enable_spinner,
@@ -101,7 +118,13 @@ class RichRenderer:
         if not result.ok:
             color = "red"
         body = mask_secrets(format_tool_activity(call, result), self.extra_secrets)
+        safe_output = mask_secrets(result.output, self.extra_secrets)
         status = "ok" if result.ok else "failed"
+        self.last_tool_title = f"{risk_label} · {call.name} ({status})"
+        self.last_tool_output = safe_output
+        collapsed, hidden = collapse_lines(safe_output, self.collapse_max_lines)
+        if hidden > 0:
+            body = f"{body}\n{collapsed}"
         self.console.print(
             Panel(
                 Text(body),
@@ -110,6 +133,22 @@ class RichRenderer:
                 border_style=color,
             )
         )
+
+    def expand_last(self) -> bool:
+        """Render the full last tool output if available; return True if rendered."""
+        if self.last_tool_output is None:
+            self.console.print(Text("No tool output to expand.", style="dim"))
+            return False
+        title = Text(f"{self.last_tool_title or 'Tool'} [expanded]")
+        self.console.print(
+            Panel(
+                Text(self.last_tool_output),
+                title=title,
+                title_align="left",
+                border_style="cyan",
+            )
+        )
+        return True
 
     def on_event(self, event: Event) -> None:
         """Handle an EventBus event."""

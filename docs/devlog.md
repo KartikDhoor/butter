@@ -3294,3 +3294,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **797/814 = 97.91%** (stmts 592/602, branches 205/212)
+
+
+## Session 5.6 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.6: "Collapsed results + `/expand` (long results collapse to 15 lines)" | **Done when:** "Long `read_file` collapses; `/expand` shows all".
+
+### What happened
+- Added `COLLAPSE_MAX_LINES = 15` and `collapse_lines()` in `src/butter/ui/tui.py` (exported in `src/butter/ui/__init__.py`).
+- Updated `RichRenderer.on_tool_activity()` to store `last_tool_title` and `last_tool_output` (secret-masked) and collapse tool outputs longer than 15 lines to 15 lines + `... (N more lines; type /expand to view)`.
+- Added `RichRenderer.expand_last()` and wired `/expand` into `run_interactive_chat()` in `src/butter/cli.py` (capturing the last `ToolFinished` masked output across turns for both TUI and plain modes).
+- Added `tests/test_expand.py` (3 tests covering `collapse_lines()`, `RichRenderer` 15-line collapse + `/expand` with secret masking, and `run_interactive_chat` `/expand`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 52 source files`
+- `pytest --tb=short -q`: **1045 passed, 3 skipped** in 176.17s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)

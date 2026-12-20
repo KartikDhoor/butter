@@ -25,9 +25,15 @@ from butter.ui.input import (
     build_key_bindings,
 )
 from butter.ui.spinner import ElapsedSpinner
-from butter.ui.tui import RISK_STYLES, RichRenderer
+from butter.ui.tui import (
+    COLLAPSE_MAX_LINES,
+    RISK_STYLES,
+    RichRenderer,
+    collapse_lines,
+)
 
 __all__ = [
+    "COLLAPSE_MAX_LINES",
     "ContextNotice",
     "DEFAULT_SLASH_COMMANDS",
     "ElapsedSpinner",
@@ -47,6 +53,7 @@ __all__ = [
     "ToolFinished",
     "ToolRequested",
     "build_key_bindings",
+    "collapse_lines",
     "render_diff",
     "render_unified_diff_text",
 ]

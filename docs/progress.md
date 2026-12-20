@@ -101,7 +101,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [x] **Session 5.3 (2026-12-20):** `prompt_toolkit` input: history, multi-line, slash completion
 - [x] **Session 5.4 (2026-12-20):** Spinner/elapsed-timer render thread (`ElapsedSpinner` + `ProviderCallStarted`/`ProviderCallFinished` events)
 - [x] **Session 5.5 (2026-12-20):** Diff rendering (unified <120 cols / side-by-side >=120 cols via `ui/diff.py` + `RichRenderer`)
-- [ ] **Session 5.6:** Collapsed results + `/expand` (long results collapse to 15 lines)
+- [x] **Session 5.6 (2026-12-20):** Collapsed results + `/expand` (long tool results collapse to 15 lines in `RichRenderer`, full masked output via `/expand`)
 - [ ] **Session 5.7:** Status footer: tokens, mode, provider
 - [ ] **Session 5.8:** `--plain` renderer + `NO_COLOR` (zero ANSI codes in plain mode)
 - [ ] **Session 5.9:** Slash command registry; implement the remaining commands (all 19 from Part 2)

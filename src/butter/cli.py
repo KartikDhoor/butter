@@ -1257,6 +1257,8 @@ def run_interactive_chat(
     if compacted_notice:
         print(f"[context] {compacted_notice}")
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
+    last_tool_title: str | None = None
+    last_tool_output: str | None = None
 
     while True:
         try:
@@ -1391,6 +1393,21 @@ def run_interactive_chat(
                 print("[rules] Usage: /rule <instruction text>")
             continue
 
+        if user_input.lower() == "/expand":
+            if last_tool_output is None:
+                print("No tool output to expand.")
+            elif _should_use_tui():
+                exp_renderer = RichRenderer(
+                    verbose=verbose, extra_secrets=_provider_secrets(agent)
+                )
+                exp_renderer.last_tool_title = last_tool_title
+                exp_renderer.last_tool_output = last_tool_output
+                exp_renderer.expand_last()
+            else:
+                print(f"--- {last_tool_title or 'Tool'} [expanded] ---")
+                print(last_tool_output)
+            continue
+
         if user_input.lower() == "/help":
             print(
                 "Available commands: /help, /mode, /grants, /provider, /model, "
@@ -1410,6 +1427,7 @@ def run_interactive_chat(
             continue
 
         unsub: Callable[[], None] | None = None
+        unsub_capture: Callable[[], None] | None = None
         renderer: TerminalStreamRenderer | RichRenderer | None = None
         try:
             turn_secrets = _provider_secrets(agent)
@@ -1420,6 +1438,15 @@ def run_interactive_chat(
             )
             cancel_event = threading.Event()
             unsub = agent.event_bus.subscribe(renderer.on_event)
+
+            def _capture_last_tool(event: Any) -> None:
+                nonlocal last_tool_title, last_tool_output
+                if hasattr(event, "result") and hasattr(event, "call"):
+                    status = "ok" if event.result.ok else "failed"
+                    last_tool_title = f"{event.call.name} ({status})"
+                    last_tool_output = mask_secrets(event.result.output, turn_secrets)
+
+            unsub_capture = agent.event_bus.subscribe(_capture_last_tool)
             # Ensure system prompt is present when resuming
             if agent.messages and agent.messages[0].role != "system":
                 agent.messages.insert(
@@ -1458,6 +1485,8 @@ def run_interactive_chat(
         finally:
             if unsub is not None:
                 unsub()
+            if unsub_capture is not None:
+                unsub_capture()
 
     return 0
 
