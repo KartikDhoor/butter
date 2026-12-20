@@ -142,7 +142,7 @@ class RichRenderer:
             body = f"{body}\n{collapsed}"
         self.console.print(
             Panel(
-                Text(body),
+                Text(body, overflow="fold"),
                 title=f"[{color}]{risk_label}[/{color}] · {call.name} ({status})",
                 title_align="left",
                 border_style=color,

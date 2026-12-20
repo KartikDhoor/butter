@@ -111,7 +111,9 @@ def format_tool_activity(call: ToolCall, result: ToolResult) -> str:
 
     if not result.ok:
         first_line = result.output.splitlines()[0] if result.output else "Unknown error"
-        summary = f"       -> [error] {first_line[:80]}"
+        if len(first_line) > 80:
+            first_line = first_line[:77] + "..."
+        summary = f"       -> [error] {first_line}"
     else:
         lines = len(result.output.splitlines())
         chars = len(result.output)

@@ -132,18 +132,12 @@ class ToolRegistry:
         kept_mcp = mcp_candidates[:mcp_slots]
         return kept_builtins + kept_mcp
 
-    def mcp_budget_report(
+    def list_mcp_tools(
         self, mode: str = "ask", offline: bool = True
-    ) -> tuple[list[Tool], list[Tool], int]:
-        """Return (active_mcp, excluded_mcp, available_mcp_slots) under current mode."""
-        all_allowed = self.for_model(mode=mode, offline=offline, enforce_budget=False)
-        builtins_count = sum(1 for t in all_allowed if not getattr(t, "is_mcp", False))
-        mcp_slots = min(MAX_MCP_TOOLS, max(0, MAX_TOTAL_TOOLS - builtins_count))
-        active = self.for_model(mode=mode, offline=offline, enforce_budget=True)
-        active_mcp = [t for t in active if getattr(t, "is_mcp", False)]
-        active_names = {t.name for t in active_mcp}
+    ) -> list[Tool]:
+        """Return all allowed MCP tools in fixed deterministic order (independent of selection)."""
         risk_rank = {Risk.READ: 0, Risk.MCP: 1, Risk.NETWORK: 2}
-        all_mcp = sorted(
+        return sorted(
             (
                 t
                 for t in self._tools.values()
@@ -157,6 +151,18 @@ class ToolRegistry:
                 str(getattr(t, "remote_name", t.name)),
             ),
         )
+
+    def mcp_budget_report(
+        self, mode: str = "ask", offline: bool = True
+    ) -> tuple[list[Tool], list[Tool], int]:
+        """Return (active_mcp, excluded_mcp, available_mcp_slots) under current mode."""
+        all_allowed = self.for_model(mode=mode, offline=offline, enforce_budget=False)
+        builtins_count = sum(1 for t in all_allowed if not getattr(t, "is_mcp", False))
+        mcp_slots = min(MAX_MCP_TOOLS, max(0, MAX_TOTAL_TOOLS - builtins_count))
+        active = self.for_model(mode=mode, offline=offline, enforce_budget=True)
+        active_mcp = [t for t in active if getattr(t, "is_mcp", False)]
+        active_names = {t.name for t in active_mcp}
+        all_mcp = self.list_mcp_tools(mode=mode, offline=offline)
         excluded_mcp = [t for t in all_mcp if t.name not in active_names]
         return active_mcp, excluded_mcp, mcp_slots
 

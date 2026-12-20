@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from rich.console import Console
+
 from butter.agent import Agent, AgentConfig
 from butter.cli import run_interactive_chat
 from butter.core import Message, Risk, ToolCall, ToolResult
@@ -15,6 +17,7 @@ from butter.mcp import McpEventLoop, McpManager, McpServerConfig, McpStdioClient
 from butter.permissions import PermissionEngine
 from butter.providers.base import ChatResponse, Provider
 from butter.tools import Tool, ToolExecutor, ToolRegistry
+from butter.ui import RichRenderer
 
 
 class _McpStubTool(Tool):
@@ -243,3 +246,35 @@ def test_mcp_manager_parallel_connect_and_selection_persistence(tmp_path: Path) 
         assert [t.name for t in reg3.for_model(mode="ask", offline=False)] == ["s2__write_one"]
     finally:
         mgr3.close()
+
+
+def test_tools_select_numbering_stays_fixed(tmp_path: Path, capsys: Any) -> None:
+    """Selecting item #3 must not move it to #1 on the next /tools select listing."""
+    reg = ToolRegistry()
+    reg.register(_McpStubTool("fs", "alpha", Risk.MCP))
+    reg.register(_McpStubTool("fs", "beta", Risk.MCP))
+    reg.register(_McpStubTool("fs", "gamma", Risk.MCP))
+    agent = Agent(
+        provider=_InactiveCallProvider(target_tool="fs__alpha"),
+        executor=ToolExecutor(reg, PermissionEngine(mode="ask"), tmp_path),
+        config=AgentConfig(max_turns=2),
+        workspace_root=tmp_path,
+    )
+    inputs = iter(["/tools select 3", "/tools select", "", "/exit"])
+    assert run_interactive_chat(agent, new_session=True, input_fn=lambda _p: next(inputs)) == 0
+    out = capsys.readouterr().out
+    assert "[ ] 1. fs__alpha" in out
+    assert "[ ] 2. fs__beta" in out
+    assert "[x] 3. fs__gamma" in out
+
+
+def test_long_error_text_ellipsized_and_folded_in_panel() -> None:
+    """Long single-line errors ellipsize in summary and fold cleanly inside Rich panel."""
+    console = Console(record=True, width=80, force_terminal=True)
+    renderer = RichRenderer(console=console)
+    long_err = "E" * 120
+    call = ToolCall(id="c1", name="fs__read", arguments={})
+    renderer.on_tool_activity(call, ToolResult(ok=False, output=long_err), risk=Risk.MCP)
+    out = console.export_text()
+    assert "..." in out
+    assert "MCP · fs__read (failed)" in out

@@ -3522,9 +3522,14 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 
 
 ### Live MCP fixes (2026-12-20, post-5.16 handoff)
-1. **Deterministic MCP tool order & read-only default** (`src/butter/tools/registry.py`): `for_model()` and `mcp_budget_report()` sort MCP tools by `(risk_rank, server_name, remote_name)` (`Risk.READ` < `Risk.MCP` < `Risk.NETWORK`), and when no explicit selection is active, only `Risk.READ` MCP tools are exposed by default.
+1. **Deterministic MCP tool order & default selection = none** (`src/butter/tools/registry.py`): `for_model()` and `mcp_budget_report()` sort MCP tools by `(risk_rank, server_name, remote_name)` (`Risk.READ` < `Risk.MCP` < `Risk.NETWORK`). Because no MCP tool is classified read-only by default (unless `readonly_tools` is configured on `network=false`), the default active MCP selection is **none (0 tools)** until the user enables up to 6 slots via `/tools select` (fixed numbering via `list_mcp_tools()`).
 2. **Immediate `/tools select` enforcement on running agent** (`src/butter/agent/loop.py`, `src/butter/tools/executor.py`): `Agent.build_system_prompt()` includes `mcp_selection()` in its cache key, and `ToolExecutor.run()` rejects inactive MCP tools (`Tool '<name>' is not available...`) before permission/execution.
-3. **`is_error=True` mapping** (`src/butter/mcp/client.py`): `call_tool()` checks both `is_error` (Python `mcp` SDK Pydantic attribute) and `isError` so MCP tool errors map to `ok=False`.
+3. **`is_error=True` mapping** (`src/butter/mcp/client.py`): `call_tool()` checks both `is_error` (Python `mcp` SDK Pydantic attribute) and `isError` so MCP tool errors map to `ok=False`. Long error lines in `RichRenderer.on_tool_activity` are ellipsized (`...`) and folded inside the panel (`overflow="fold"`).
 4. **Parallel MCP server connect** (`src/butter/mcp/manager.py`): `McpManager.start_all()` now connects configured servers concurrently using `ThreadPoolExecutor` over the shared `McpEventLoop` (previously sequential: 15s warm / 42s cold).
 5. **Persisted selection** (`src/butter/mcp/manager.py`, `src/butter/cli.py`): `/tools select` saves to `<workspace>/.butter/mcp_selection.json` and `McpManager.start_all()` restores it on startup.
+6. **Status of follow-ups:**
+   - **Untrusted-content marker:** **Done** (`McpToolAdapter.untrusted_output = True`, `ToolExecutor.run()` wraps `ok=True` MCP outputs in `UNTRUSTED_CONTENT` with `Source: mcp://<server>/<tool>`).
+   - **Start-up `TimeoutError` message:** **Deferred** (`McpManager._connect_one` catches `TimeoutError` and records `status="failed"` with `TimeoutError: `).
+   - **`/undo` note for MCP tools:** **Deferred** (`/undo` restores only built-in `BackupStore` entries; external MCP writes do not yet emit a `/undo` note).
+7. **Live re-check (user-reported, 2026-12-20):** Persistence, `isError` shown as failed, inactive tool blocked with no prompt, and `build_agent` 9.6 s all passed. Observed **7B "announce then stop" pattern**: `qwen2.5-coder:7b` narrated its intended action and stopped with `finish_reason="stop"` without emitting a tool call.
 - Added `tests/test_mcp_live_fixes.py` (4 tests); full suite **1086 passed, 3 skipped**, `ruff` & `mypy` clean, `permissions/` **99.36%**, `tools/` **97.63%**, `session/` **95.22%**, `agent/` **98.19%**.

@@ -1356,7 +1356,7 @@ def _run_interactive_chat_impl(
         active_mcp, excluded_mcp, mcp_slots = reg.mcp_budget_report(
             mode=mode_str, offline=offline_flag
         )
-        all_mcp = active_mcp + excluded_mcp
+        all_mcp = reg.list_mcp_tools(mode=mode_str, offline=offline_flag)
 
         if trimmed.lower() == "select" or trimmed.lower().startswith("select "):
             if not all_mcp:
