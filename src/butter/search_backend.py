@@ -13,7 +13,6 @@ from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-from bs4 import BeautifulSoup
 
 DEFAULT_MAX_RESULTS = 5
 MAX_RESULTS_LIMIT = 8
@@ -205,6 +204,8 @@ class DuckDuckGoLiteBackend:
 
     def _parse(self, page: str, limit: int) -> list[SearchResult]:
         """Parse DuckDuckGo Lite HTML into SearchResult entries."""
+        from bs4 import BeautifulSoup
+
         soup = BeautifulSoup(page, "html.parser")
         results: list[SearchResult] = []
         for link in soup.select("a.result-link"):

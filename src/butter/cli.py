@@ -9,6 +9,7 @@ import json
 import os
 import sys
 import threading
+import time
 import tomllib
 import traceback
 from collections.abc import Callable
@@ -173,6 +174,12 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Disable Rich TUI panels and colors (plain text output).",
+    )
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        default=False,
+        help="Print startup and execution phase timings to stderr.",
     )
     parser.add_argument(
         "task",
@@ -1809,6 +1816,7 @@ def _log_cli_error(
 
 def main(argv: list[str] | None = None) -> int:
     """Main CLI entry point."""
+    t_start = time.perf_counter()
     parser = create_parser()
     args = parser.parse_args(argv)
 
@@ -1871,6 +1879,7 @@ def main(argv: list[str] | None = None) -> int:
                 loaded_cfg.sources["model"] = (
                     f"provider default ({provider_name.strip().lower()})"
                 )
+        t_cfg_done = time.perf_counter()
         rules_loader = RulesLoader(workspace_root=ws_path)
         try:
             agent = build_agent(
@@ -1898,6 +1907,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Log: {log_path}", file=sys.stderr)
             return get_exit_code(exc, kind=kind)
 
+        t_agent_done = time.perf_counter()
         if args.resume is not None and args.new:
             print(
                 "Error: --resume and --new cannot be used together. "
@@ -1906,15 +1916,31 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
+        def _emit_profile() -> None:
+            if args.profile:
+                t_end = time.perf_counter()
+                cfg_ms = (t_cfg_done - t_start) * 1000.0
+                agent_ms = (t_agent_done - t_cfg_done) * 1000.0
+                run_ms = (t_end - t_agent_done) * 1000.0
+                total_ms = (t_end - t_start) * 1000.0
+                print(
+                    f"[profile] config={cfg_ms:.1f}ms | build_agent={agent_ms:.1f}ms "
+                    f"| run={run_ms:.1f}ms | total={total_ms:.1f}ms",
+                    file=sys.stderr,
+                )
+
         if args.task and args.task.strip().lower() != "chat":
             if args.resume is None:
-                return run_single_task(agent, args.task, verbose=args.verbose)
+                code = run_single_task(agent, args.task, verbose=args.verbose)
+                _emit_profile()
+                return code
             store = SessionStore(workspace=agent.workspace_root)
             try:
                 session_id = resolve_resume_id(store, args.resume)
                 resumed = load_session_for_resume(store, session_id, agent.workspace_root)
             except SessionSelectionError as err:
                 print(f"Error: {err}", file=sys.stderr)
+                _emit_profile()
                 return 2
             agent.messages = list(resumed.messages)
             live = LiveSession(
@@ -1931,9 +1957,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             code = run_single_task(agent, args.task, verbose=args.verbose, reset=False)
             live.ensure()
+            _emit_profile()
             return code
 
-        return run_interactive_chat(
+        code = run_interactive_chat(
             agent,
             new_session=args.new,
             loaded_config=loaded_cfg,
@@ -1942,6 +1969,8 @@ def main(argv: list[str] | None = None) -> int:
             resume=args.resume,
             plain=args.plain,
         )
+        _emit_profile()
+        return code
     except KeyboardInterrupt:
         print(f"\n{format_user_error('keyboard_interrupt')}", file=sys.stderr)
         return 130

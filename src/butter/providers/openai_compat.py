@@ -14,18 +14,6 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    NotFoundError,
-    OpenAI,
-    PermissionDeniedError,
-    RateLimitError,
-)
-
 from butter.core import Message, ToolCall
 from butter.providers.base import (
     AuthError,
@@ -42,6 +30,8 @@ from butter.providers.base import (
 from butter.providers.ollama import OllamaProvider, _parse_json_lenient
 from butter.providers.presets import lookup_preset
 from butter.session.audit import mask_secrets
+
+OpenAI: Any = None
 
 
 def _mask_url_credentials(url: str) -> str:
@@ -115,6 +105,17 @@ def _map_openai_error(
     exc: Exception, base_url: str, model: str, api_key: str = ""
 ) -> ProviderError:
     """Convert an OpenAI SDK exception into a Butter typed ProviderError."""
+    from openai import (
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        AuthenticationError,
+        BadRequestError,
+        NotFoundError,
+        PermissionDeniedError,
+        RateLimitError,
+    )
+
     safe_url = _mask_url_credentials(base_url)
     extra_secrets = (api_key,) if api_key else ()
     detail = mask_secrets(_extract_error_message(exc), extra_secrets=extra_secrets)
@@ -199,11 +200,19 @@ class OpenAICompatProvider:
         )
         self._tool_calling = preset.tool_calling
         self.timeout = timeout
-        self._client = client or OpenAI(
-            base_url=self.base_url,
-            api_key=self.api_key,
-            timeout=self.timeout,
-        )
+        if client is not None:
+            self._client = client
+        else:
+            client_cls = OpenAI
+            if client_cls is None:
+                from openai import OpenAI as _OpenAI
+
+                client_cls = _OpenAI
+            self._client = client_cls(
+                base_url=self.base_url,
+                api_key=self.api_key,
+                timeout=self.timeout,
+            )
 
     def _format_messages(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert Butter Message history into OpenAI chat completions message dicts."""

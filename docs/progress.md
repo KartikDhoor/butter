@@ -111,8 +111,8 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [x] **Session 5.12 (2026-12-20):** MCP `call_tool` path (`wrap_untrusted` with `mcp://<server>/<tool>`, timeout handling, 6000-char caps)
 - [x] **Session 5.13 (2026-12-20):** MCP failure isolation (`McpManager` per-server isolation, `--offline`/`--no-web` network server disabling, `/mcp` + `/mcp restart [name]`)
 - [x] **Session 5.14 (2026-12-20):** Tool-budget (16) selector UI (`MAX_TOTAL_TOOLS = 16`, `MAX_MCP_TOOLS = 6` slots after built-ins, `ToolRegistry.set_mcp_selection()`, `/tools select`)
-- [ ] **Session 5.15 [HW]:** Second real MCP server end-to-end
-- [ ] **Session 5.16:** Performance pass with `--profile`; fix top 3 hotspots (Part 3, Section 20)
+- [x] **Session 5.15 [HW] (2026-12-20, automated):** Two-server Python stdio MCP end-to-end test (`fs` + `mem` via `McpManager` + `Agent.run`); live `npx` `server-filesystem` / `server-memory` check in 5.16 HANDOFF
+- [x] **Session 5.16 (2026-12-20):** Performance pass with `--profile`; fixed top 3 hotspots (lazy `openai`, lazy `bs4`, `Agent.build_system_prompt()` cache; `import_ms` 7847.5 -> 3153.8 ms, `sys_prompt` 208.8 -> 6.9 / 0.07 ms)
 - [ ] **Session 5.17 [HW]:** Full 10-task suite on 7B and on Gemini (`docs/benchmarks.md`)
 - [ ] **Session 5.18:** Buffer day
 

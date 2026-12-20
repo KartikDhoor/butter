@@ -12,7 +12,6 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from bs4 import BeautifulSoup
 
 from butter.core import Risk, ToolResult
 from butter.session.audit import has_secret_pattern
@@ -139,6 +138,8 @@ def _validate_content_type(media_type: str) -> None:
 
 def _html_to_text(html_text: str) -> str:
     """Drop script, style, nav, and footer, then collapse whitespace."""
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(html_text, "html.parser")
     for tag in soup(["script", "style", "nav", "footer"]):
         tag.decompose()

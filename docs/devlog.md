@@ -3493,3 +3493,29 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2040/2090 = 97.61%** (stmts 1513/1540, branches 527/550)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **800/815 = 98.16%** (stmts 594/603, branches 206/212)
+
+
+## Sessions 5.15–5.16 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.15 ("Second real MCP server end-to-end") & Session 5.16 ("Performance pass with `--profile`; fix top 3 hotspots (Part 3, Section 20)").
+
+### What happened
+- **Session 5.15 (automated):** Added `test_two_mcp_servers_end_to_end` in `tests/test_perf_and_multi_mcp.py` exercising two concurrent stdio Python MCP servers (`fs` and `mem`) through `McpManager` + `Agent.run()` with permission prompts, `UNTRUSTED_CONTENT` wrapping, and 16-tool budget. Live `pip install -e ".[mcp]"` + `npx` `@modelcontextprotocol/server-filesystem` / `@modelcontextprotocol/server-memory` checks are batched into the 5.16 HANDOFF checklist.
+- **Session 5.16 (`--profile` & top 3 hotspots):**
+  - Profiled startup with `cProfile`: `butter.cli` import took **7847.5 ms** (`openai` SDK import alone was **4871 ms**), and `Agent.build_system_prompt()` took **208.8 ms** on first call.
+  - **Hotspot #1:** Lazy-imported `openai` in `src/butter/providers/openai_compat.py` (preserving module-level `OpenAI: Any = None` for monkeypatch compatibility).
+  - **Hotspot #2:** Lazy-imported `BeautifulSoup` (`bs4`) in `src/butter/tools/fetch_url.py` and `src/butter/search_backend.py`.
+  - **Hotspot #3:** Added cache-keyed `Agent.build_system_prompt()` in `src/butter/agent/loop.py` (keyed on mode, offline/no_web, short_descriptions, touched_paths, memory mtime, registry size, and session rule count).
+  - Measured after fixes: `import_ms` **7847.5 ms -> 3153.8 ms** (-60%), `build_agent_ms` **13.2 ms -> 7.4 ms**, `sys_prompt_ms` **208.8 ms -> 6.9 ms** (first call) / **0.070 ms** (cached turns).
+  - Added `--profile` CLI flag in `src/butter/cli.py` printing `[profile] config=...ms | build_agent=...ms | run=...ms | total=...ms` to stderr.
+  - Added 3 Session 5.16 tests in `tests/test_perf_and_multi_mcp.py` (lazy `openai`/`bs4` subprocess check, prompt cache hit/invalidation, and `--profile` CLI flag).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1082 passed, 3 skipped** in 137.24s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2040/2090 = 97.61%** (stmts 1513/1540, branches 527/550)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **814/829 = 98.19%** (stmts 606/615, branches 208/214)

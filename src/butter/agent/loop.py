@@ -170,6 +170,7 @@ class Agent:
         self.token_estimator = token_estimator or TokenEstimator()
         self._touched_paths: list[str] = []
         self._read_cache: dict[tuple[str, int | None, int | None], tuple[int, int]] = {}
+        self._sys_prompt_cache: tuple[tuple[Any, ...], str] | None = None
 
         if workspace_root:
             self.workspace_root = Path(workspace_root).resolve()
@@ -240,6 +241,25 @@ class Agent:
         if self.config.system_prompt_override:
             return self.config.system_prompt_override
 
+        policy_mode = getattr(self.executor.policy, "mode", "ask")
+        mem_mtime: int | None = None
+        try:
+            mem_mtime = self.memory.path.stat().st_mtime_ns
+        except OSError:
+            mem_mtime = None
+        cache_key = (
+            policy_mode,
+            self.config.offline,
+            self.config.no_web,
+            self.config.short_descriptions,
+            tuple(self._touched_paths),
+            mem_mtime,
+            len(self.executor.registry),
+            len(getattr(self.rules_loader, "_session_rules", ())),
+        )
+        if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
+            return self._sys_prompt_cache[1]
+
         base = build_system_prompt(
             workspace_root=self.workspace_root,
             tools=self._visible_tools(),
@@ -253,7 +273,9 @@ class Agent:
         memory_text = self.memory.render_for_prompt()
         if memory_text:
             parts.append(memory_text)
-        return "\n\n".join(parts)
+        rendered = "\n\n".join(parts)
+        self._sys_prompt_cache = (cache_key, rendered)
+        return rendered
 
     def _resolve_read_key(
         self, call: ToolCall
