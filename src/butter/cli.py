@@ -33,6 +33,7 @@ from butter.mcp import McpManager, save_mcp_selection
 from butter.memory import MemoryError, format_memory_list
 from butter.permissions import (
     NeedsAsk,
+    PathEscape,
     PermissionEngine,
     PermissionMode,
     PermissionPolicy,
@@ -182,12 +183,74 @@ def create_parser() -> argparse.ArgumentParser:
         help="Print startup and execution phase timings to stderr.",
     )
     parser.add_argument(
+        "--file",
+        default=None,
+        metavar="PATH",
+        help="Attach a workspace file as editor context for the task or first prompt.",
+    )
+    parser.add_argument(
+        "--selection",
+        default=None,
+        metavar="TEXT",
+        help="Attach selected editor text as context for the task or first prompt.",
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default=None,
         help="Single task description to execute. If omitted or 'chat', enters interactive mode.",
     )
     return parser
+
+
+MAX_EDITOR_FILE_CHARS = 20_000
+
+
+def load_editor_context(
+    workspace_root: Path,
+    file_path: str | None,
+    selection: str | None,
+) -> str:
+    """Build a prompt context block from --file and/or --selection.
+
+    The file path is confined to the workspace. Raises ValueError with a short
+    user-facing message when the input cannot be used.
+    """
+    if not file_path and not selection:
+        return ""
+    guard = WorkspaceGuard(workspace_root)
+    sections: list[str] = ["## Editor context"]
+    if file_path:
+        try:
+            resolved = guard.resolve_inside(file_path)
+        except PathEscape as exc:
+            raise ValueError(
+                f"--file path '{file_path}' is outside the workspace '{guard.root}'."
+            ) from exc
+        if not resolved.exists():
+            raise ValueError(f"--file path not found: '{file_path}'.")
+        if not resolved.is_file():
+            raise ValueError(f"--file path is not a file: '{file_path}'.")
+        try:
+            raw = resolved.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"Cannot read --file '{file_path}': {exc}") from exc
+        if b"\x00" in raw:
+            raise ValueError(f"--file '{file_path}' looks like a binary file.")
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"--file '{file_path}' is not valid UTF-8 text.") from exc
+        rel = resolved.relative_to(guard.root).as_posix()
+        if len(content) > MAX_EDITOR_FILE_CHARS:
+            content = (
+                content[:MAX_EDITOR_FILE_CHARS]
+                + f"\n[truncated to first {MAX_EDITOR_FILE_CHARS} characters]"
+            )
+        sections.append(f"File: {rel}\n```\n{content}\n```")
+    if selection:
+        sections.append(f"Selected text:\n```\n{selection}\n```")
+    return "\n\n".join(sections)
 
 
 class TerminalStreamRenderer:
@@ -1168,6 +1231,7 @@ def run_interactive_chat(
     key_input_fn: Callable[[str], str] | None = None,
     resume: str | None = None,
     plain: bool = False,
+    editor_context: str = "",
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     prev_butter_plain = os.environ.get("BUTTER_PLAIN")
@@ -1186,6 +1250,7 @@ def run_interactive_chat(
             key_input_fn=key_input_fn,
             resume=resume,
             plain=plain,
+            editor_context=editor_context,
         )
     finally:
         mgr = getattr(agent, "mcp_manager", None)
@@ -1210,6 +1275,7 @@ def _run_interactive_chat_impl(
     key_input_fn: Callable[[str], str] | None = None,
     resume: str | None = None,
     plain: bool = False,
+    editor_context: str = "",
 ) -> int:
     """Inner implementation of run_interactive_chat."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
@@ -1669,6 +1735,7 @@ def _run_interactive_chat_impl(
     slash_registry.register("/exit", "/exit", "Exit Butter", _cmd_exit)
     slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
 
+    pending_editor_context = editor_context
     while True:
         try:
             user_input = read_input("butter> ").strip()
@@ -1727,8 +1794,12 @@ def _run_interactive_chat_impl(
                     0, Message(role="system", content=agent.build_system_prompt())
                 )
 
+            turn_input = user_input
+            if pending_editor_context:
+                turn_input = f"{pending_editor_context}\n\n{user_input}"
+                pending_editor_context = ""
             result = agent.run(
-                user_input,
+                turn_input,
                 reset=False,
                 cancel_event=cancel_event,
             )
@@ -1932,9 +2003,22 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
 
+        editor_context = ""
+        if args.file or args.selection:
+            try:
+                editor_context = load_editor_context(
+                    agent.workspace_root, args.file, args.selection
+                )
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+
         if args.task and args.task.strip().lower() != "chat":
+            task_text = (
+                f"{editor_context}\n\n{args.task}" if editor_context else args.task
+            )
             if args.resume is None:
-                code = run_single_task(agent, args.task, verbose=args.verbose)
+                code = run_single_task(agent, task_text, verbose=args.verbose)
                 _emit_profile()
                 return code
             store = SessionStore(workspace=agent.workspace_root)
@@ -1958,7 +2042,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"[session] Resumed session {session_id} ({len(resumed.messages)} messages)."
             )
-            code = run_single_task(agent, args.task, verbose=args.verbose, reset=False)
+            code = run_single_task(agent, task_text, verbose=args.verbose, reset=False)
             live.ensure()
             _emit_profile()
             return code
@@ -1971,6 +2055,7 @@ def main(argv: list[str] | None = None) -> int:
             verbose=args.verbose,
             resume=args.resume,
             plain=args.plain,
+            editor_context=editor_context,
         )
         _emit_profile()
         return code

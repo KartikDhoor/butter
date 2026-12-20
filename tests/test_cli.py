@@ -324,3 +324,147 @@ def test_cli_interactive_chat_ctrl_c_during_generation(
     assert len(list(sessions_dir.glob("*.jsonl"))) == 1
 
 
+
+
+def test_cli_editor_flags_parse() -> None:
+    """Test --file and --selection flags are parsed."""
+    parser = create_parser()
+    args = parser.parse_args(["--file", "calc.py", "--selection", "x = 1", "Explain"])
+    assert args.file == "calc.py"
+    assert args.selection == "x = 1"
+    assert args.task == "Explain"
+
+
+def test_load_editor_context_file_and_selection(tmp_path: Path) -> None:
+    """Test editor context block includes file text and selection."""
+    from butter.cli import load_editor_context
+
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    context = load_editor_context(tmp_path, "calc.py", "return a + b")
+    assert context.startswith("## Editor context")
+    assert "File: calc.py" in context
+    assert "def add(a, b):" in context
+    assert "Selected text:" in context
+    assert "return a + b" in context
+
+
+def test_load_editor_context_selection_only(tmp_path: Path) -> None:
+    """Test selection-only context works without a file."""
+    from butter.cli import load_editor_context
+
+    context = load_editor_context(tmp_path, None, "hello")
+    assert "## Editor context" in context
+    assert "Selected text:\n```\nhello\n```" in context
+
+
+def test_load_editor_context_truncates_large_file(tmp_path: Path) -> None:
+    """Test large files are cut to the documented limit."""
+    from butter.cli import MAX_EDITOR_FILE_CHARS, load_editor_context
+
+    (tmp_path / "big.txt").write_text("a" * (MAX_EDITOR_FILE_CHARS + 50), encoding="utf-8")
+    context = load_editor_context(tmp_path, "big.txt", None)
+    assert f"[truncated to first {MAX_EDITOR_FILE_CHARS} characters]" in context
+    assert "a" * (MAX_EDITOR_FILE_CHARS + 1) not in context
+
+
+def test_load_editor_context_errors(tmp_path: Path) -> None:
+    """Test missing, outside, binary, and non-UTF8 files raise ValueError."""
+    from butter.cli import load_editor_context
+
+    with pytest.raises(ValueError, match="not found"):
+        load_editor_context(tmp_path, "missing.py", None)
+    with pytest.raises(ValueError, match="outside the workspace"):
+        load_editor_context(tmp_path, "../outside.py", None)
+    (tmp_path / "bin.dat").write_bytes(b"abc\x00def")
+    with pytest.raises(ValueError, match="binary"):
+        load_editor_context(tmp_path, "bin.dat", None)
+    (tmp_path / "latin.txt").write_bytes(b"\xff\xfeabc")
+    with pytest.raises(ValueError, match="not valid UTF-8"):
+        load_editor_context(tmp_path, "latin.txt", None)
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    with pytest.raises(ValueError, match="not a file"):
+        load_editor_context(tmp_path, "sub", None)
+
+
+def test_cli_single_task_with_file_context(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test --file and --selection are added to a single task."""
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    fake_provider = FakeProvider(responses=["Looks fine."])
+    captured: dict[str, Any] = {}
+
+    def fake_run(agent: Any, task: str, **kwargs: Any) -> int:
+        captured["task"] = task
+        return 0
+
+    with (
+        patch("butter.cli.OllamaProvider", return_value=fake_provider),
+        patch("butter.cli.run_single_task", side_effect=fake_run),
+    ):
+        code = main(
+            [
+                "--workspace",
+                str(tmp_path),
+                "--new",
+                "--file",
+                "calc.py",
+                "--selection",
+                "return a + b",
+                "Explain this",
+            ]
+        )
+    assert code == 0
+    task = captured["task"]
+    assert "File: calc.py" in task
+    assert "def add(a, b):" in task
+    assert "Selected text:" in task
+    assert task.endswith("Explain this")
+
+
+def test_cli_missing_file_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Test a bad --file path fails before the provider runs."""
+    fake_provider = FakeProvider(responses=[])
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        code = main(["--workspace", str(tmp_path), "--new", "--file", "nope.py", "Explain"])
+    assert code == 2
+    captured = capsys.readouterr()
+    assert "not found" in captured.err
+
+
+def test_cli_interactive_editor_context_first_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test interactive mode adds editor context to the first prompt only."""
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    fake_provider = FakeProvider(responses=["first reply", "second reply"])
+    prompts = iter(["first question", "second question", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(prompts))
+    with patch("butter.cli.OllamaProvider", return_value=fake_provider):
+        code = main(
+            [
+                "--workspace",
+                str(tmp_path),
+                "--new",
+                "--plain",
+                "--file",
+                "calc.py",
+                "--selection",
+                "return a + b",
+                "chat",
+            ]
+        )
+    assert code == 0
+    assert len(fake_provider.recorded_calls) == 2
+    first_user = [m for m in fake_provider.recorded_calls[0].messages if m.role == "user"]
+    second_user = [m for m in fake_provider.recorded_calls[1].messages if m.role == "user"]
+    assert len(first_user) == 1
+    assert "Editor context" in first_user[0].content
+    assert "File: calc.py" in first_user[0].content
+    assert "first question" in first_user[0].content
+    assert len(second_user) == 2
+    assert "Editor context" in second_user[0].content
+    assert second_user[1].content == "second question"

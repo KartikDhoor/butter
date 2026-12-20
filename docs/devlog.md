@@ -3634,3 +3634,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 139.64s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+## Session 6.7 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.7: "VS Code integration (`--file`, `--selection`, tasks.json example)" | **Done when:** "`Explain current file` works from VS Code".
+
+### What happened
+- Added `--file PATH` and `--selection TEXT` flags to `src/butter/cli.py` and helper `load_editor_context`.
+  - `--file` resolves inside the workspace with `WorkspaceGuard`; missing, outside-workspace, directory, binary, and non-UTF-8 files fail with `Error: ...` and exit code 2 before any provider call.
+  - File text is cut at `MAX_EDITOR_FILE_CHARS = 20000` with a visible truncation note.
+  - A single task receives the context block before the task text. Interactive mode (`chat`) adds it to the first prompt only.
+- Added `examples/vscode/tasks.json` with three tasks: Explain current file, Ask about selection, Chat in terminal. Validated as JSON (`tasks.json OK`).
+- Documented the flags and the tasks example in `docs/getting-started.md`.
+- Added 8 tests in `tests/test_cli.py` (parse, context build, selection-only, truncation, error cases, single task injection, missing file exit 2, interactive first-prompt injection).
+- Live run in a temp workspace with `qwen2.5-coder:3b`: `butter --new --plain --model qwen2.5-coder:3b --file calc.py "Explain this file in one sentence."` -> exit 0, model answered "This file contains a function named `add` that takes two parameters and returns their sum."
+- **Not verified:** running the tasks from the VS Code UI (no VS Code UI test here). TODO(user): copy `examples/vscode/tasks.json` to `.vscode/tasks.json` and run "Butter: Explain current file".
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1096 passed, 3 skipped** in 134.87s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**

@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "butterTask",
+      "type": "promptString",
+      "description": "What should Butter do?",
+      "default": "Explain this file."
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Butter: Explain current file",
+      "type": "process",
+      "command": "butter",
+      "args": [
+        "--file",
+        "${file}",
+        "Explain this file. Point out the main parts and any risks."
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Butter: Ask about selection",
+      "type": "process",
+      "command": "butter",
+      "args": [
+        "--file",
+        "${file}",
+        "--selection",
+        "${selectedText}",
+        "${input:butterTask}"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Butter: Chat in terminal",
+      "type": "process",
+      "command": "butter",
+      "args": ["chat"],
+      "problemMatcher": []
+    }
+  ]
+}

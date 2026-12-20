@@ -1,4 +1,6 @@
-# Butter Roadmap Progress Tracker
+.
+
+3# Butter Roadmap Progress Tracker
 
 Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase 6 local work on branch phase6-release; 6.11/6.12 pending).
 
@@ -123,7 +125,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase
 - [x] **Session 6.4 (2026-12-20):** Packaging: built wheel + sdist, `twine check` passed, fresh temp-venv install and stub-provider smoke passed, temp `pipx` install passed; PyPI GET: `butter-agent` 404 (available)
 - [x] **Session 6.5 (2026-12-20):** Windows install script (`scripts/install-windows.ps1`, tested into temp dir with wheel) + `docs/troubleshooting.md`
 - [x] **Session 6.6 (2026-12-20):** GitHub Actions CI (`.github/workflows/ci.yml`, Windows + Linux, Python 3.11-3.13) + `scripts/check_coverage.py` + `CONTRIBUTING.md`; YAML parsed locally, real CI run not possible here
-- [ ] **Session 6.7:** VS Code `tasks.json` integration + `--file` / `--selection` flags
+- [x] **Session 6.7 (2026-12-20):** VS Code `tasks.json` integration + `--file` / `--selection` flags (live `--file` run verified; VS Code UI run TODO(user))
 - [ ] **Session 6.8:** VS Code extension skeleton (launches Butter in terminal)
 - [ ] **Session 6.9:** Extension: ask-about-selection, open-Butter-terminal, diff view for backups
 - [ ] **Session 6.10:** Security review checklist run-through; fix findings (`docs/security.md`)

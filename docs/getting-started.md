@@ -164,3 +164,24 @@ project. The global rules folder is `~/.butter/rules/`.
   installed Butter, or run `python -m butter`.
 
 More fixes are in [`troubleshooting.md`](troubleshooting.md).
+
+## Use Butter from an editor (VS Code)
+
+Butter can take editor context with two flags:
+
+```bash
+butter --file src/calc.py "Explain this file."
+butter --file src/calc.py --selection "return a + b" "Review this selection."
+```
+
+- `--file PATH` attaches a workspace file (UTF-8 text, cut at 20,000 characters).
+  Paths outside the workspace or binary files are refused with exit code 2.
+- `--selection TEXT` attaches selected text.
+- With a single task, the context is added before the task. In interactive mode
+  (`butter chat`), the context is added to the first prompt only.
+
+Copy `examples/vscode/tasks.json` into `.vscode/tasks.json` of your project to
+get three tasks: **Butter: Explain current file**, **Butter: Ask about
+selection**, and **Butter: Chat in terminal**. The example assumes `butter` is
+on PATH (see the install steps above). Run the tasks from **Terminal > Run
+Task**.
