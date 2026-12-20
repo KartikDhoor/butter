@@ -3566,3 +3566,19 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 134.24s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+## Session 6.3 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.3: "Docs: tool-authoring guide + MCP guide" | **Done when:** "The add-a-tool tutorial works end to end".
+
+### What happened
+- Added `docs/tools.md`: built-in tool reference (arguments, caps, risk classes), slash command table from `src/butter/cli.py`, and the 16-tool budget (10 built-in + 6 MCP slots).
+- Added `docs/tool-authoring.md` and runnable `examples/custom_tool_demo.py` (`word_count` tool). Ran `python examples/custom_tool_demo.py`: `ok: True`, output `README.md: 201 lines, 1271 words, 8413 chars`; covers metadata contract, executor pipeline, preview, and common problems.
+- Added `docs/mcp.md` from the real code and live-check findings: `mcp.toml` global/project merge and strict env allowlist, `<server>__<tool>` namespacing, risk classification, always-prompt rule, tool budget and `/tools select`, default selection none, persisted `.butter/mcp_selection.json`, untrusted `mcp://` wrapping, `isError` -> failed result, output cap/timeouts, `/mcp` and `/mcp restart`, parallel connect and failure isolation, and the note that `/undo` does not cover MCP tools (deferred in 5.16).
+- Verified live in a temp workspace with `tests/fixtures/mcp_test_server.py`: `/mcp` showed `demo: connected`, `/tools` showed `MCP budget: 1/6 slots active (4 excluded)` with `demo__read_note` active, and `/tools select 2` selected `demo__big_output`.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 136.11s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
