@@ -1340,7 +1340,68 @@ def _run_interactive_chat_impl(
     def _cmd_help(_arg: str) -> None:
         print(slash_registry.format_help())
 
-    def _cmd_tools(_arg: str) -> None:
+    def _cmd_tools(arg: str) -> None:
+        trimmed = arg.strip()
+        reg = agent.executor.registry
+        policy_mode = getattr(agent.executor.policy, "mode", "ask")
+        mode_str = policy_mode if isinstance(policy_mode, str) else "ask"
+        offline_flag = agent.config.offline or agent.config.no_web
+        active_mcp, excluded_mcp, mcp_slots = reg.mcp_budget_report(
+            mode=mode_str, offline=offline_flag
+        )
+        all_mcp = active_mcp + excluded_mcp
+
+        if trimmed.lower() == "select" or trimmed.lower().startswith("select "):
+            if not all_mcp:
+                print("No MCP tools available to select.")
+                return
+            sel_arg = trimmed[len("select") :].strip()
+            if not sel_arg:
+                print(f"MCP tools (max {mcp_slots} active slots; total tool budget 16):")
+                active_names = {t.name for t in active_mcp}
+                for idx, tool in enumerate(all_mcp, 1):
+                    mark = "x" if tool.name in active_names else " "
+                    print(f"  [{mark}] {idx}. {tool.name} [{tool.risk.value}]")
+                sel_arg = read_input(
+                    "Select MCP tool numbers (comma-separated, 'all', or 'none'): "
+                ).strip()
+            if not sel_arg:
+                print("Selection unchanged.")
+                return
+            if sel_arg.lower() == "none":
+                reg.set_mcp_selection(())
+                print("Disabled all MCP tools for model exposure (0 active).")
+                return
+            if sel_arg.lower() == "all":
+                chosen = [t.name for t in all_mcp[:mcp_slots]]
+                reg.set_mcp_selection(chosen)
+                print(f"Selected {len(chosen)}/{mcp_slots} MCP tool(s): {', '.join(chosen)}")
+                return
+            chosen_names: list[str] = []
+            for part in sel_arg.split(","):
+                token = part.strip()
+                if not token:
+                    continue
+                if token.isdigit():
+                    pos = int(token) - 1
+                    if 0 <= pos < len(all_mcp):
+                        t_name = all_mcp[pos].name
+                        if t_name not in chosen_names:
+                            chosen_names.append(t_name)
+                elif any(t.name == token for t in all_mcp):
+                    if token not in chosen_names:
+                        chosen_names.append(token)
+            if len(chosen_names) > mcp_slots:
+                print(
+                    f"[tools] Note: capped selection to {mcp_slots} MCP slots "
+                    f"(dropped {len(chosen_names) - mcp_slots})."
+                )
+                chosen_names = chosen_names[:mcp_slots]
+            reg.set_mcp_selection(chosen_names)
+            shown = ", ".join(chosen_names) if chosen_names else "none"
+            print(f"Selected {len(chosen_names)}/{mcp_slots} MCP tool(s): {shown}")
+            return
+
         tools_now = agent._visible_tools()
         if not tools_now:
             print("No tools available in the current mode.")
@@ -1349,6 +1410,11 @@ def _run_interactive_chat_impl(
         for tool in tools_now:
             short = getattr(tool, "description_short", "") or tool.description.splitlines()[0]
             print(f"  {tool.name:<14} [{tool.risk.value:<7}] {short}")
+        if all_mcp:
+            print(
+                f"MCP budget: {len(active_mcp)}/{mcp_slots} slots active "
+                f"({len(excluded_mcp)} excluded). Use /tools select to choose."
+            )
 
     def _cmd_rules(_arg: str) -> None:
         handle_rules_command(active_rules)
@@ -1556,7 +1622,9 @@ def _run_interactive_chat_impl(
         return False
 
     slash_registry.register("/help", "/help", "Show available slash commands", _cmd_help)
-    slash_registry.register("/tools", "/tools", "List active tools and risk levels", _cmd_tools)
+    slash_registry.register(
+        "/tools", "/tools [select]", "List active tools or select MCP tools", _cmd_tools
+    )
     slash_registry.register("/rules", "/rules", "Show active rules and token budget", _cmd_rules)
     slash_registry.register("/rule", "/rule <text>", "Add a session rule", _cmd_rule)
     slash_registry.register(

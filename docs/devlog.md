@@ -3472,3 +3472,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2002/2052 = 97.56%** (stmts 1483/1510, branches 519/542)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **800/815 = 98.16%** (stmts 594/603, branches 206/212)
+
+
+## Session 5.14 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.14: "Tool-budget (16) selector UI" | **Done when:** "At most 16 tools sent to model".
+
+### What happened
+- Added `MAX_TOTAL_TOOLS = 16`, `MAX_BUILTIN_TOOLS = 10`, and `MAX_MCP_TOOLS = 6` in `src/butter/tools/registry.py` (exported in `src/butter/tools/__init__.py`).
+- Updated `ToolRegistry.for_model()` to cap exposed tools at 16 (at most 6 MCP slots after built-ins) and added `set_mcp_selection()`, `mcp_selection()`, and `mcp_budget_report()`.
+- Updated `/tools` and added `/tools select [numbers|all|none]` in `src/butter/cli.py` to display the MCP slot budget and interactively or directly select which MCP tools are exposed to the model.
+- Added `tests/test_tool_budget_selector.py` (2 tests covering the 16-tool / 6-MCP-slot cap, selection persistence, and `/tools select` CLI flow).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1078 passed, 3 skipped** in 174.67s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2040/2090 = 97.61%** (stmts 1513/1540, branches 527/550)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **800/815 = 98.16%** (stmts 594/603, branches 206/212)

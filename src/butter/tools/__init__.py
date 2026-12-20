@@ -17,7 +17,14 @@ from butter.tools.read_tools import (
     SearchFilesTool,
     create_default_registry,
 )
-from butter.tools.registry import DuplicateToolError, ToolNotFoundError, ToolRegistry
+from butter.tools.registry import (
+    MAX_BUILTIN_TOOLS,
+    MAX_MCP_TOOLS,
+    MAX_TOTAL_TOOLS,
+    DuplicateToolError,
+    ToolNotFoundError,
+    ToolRegistry,
+)
 from butter.tools.repair import DEFAULT_ALIAS_MAP, repair_tool_arguments
 from butter.tools.shell import BUILTIN_DENYLIST_RULES, CommandDenylist, RunCommandTool
 from butter.tools.validator import (
@@ -40,6 +47,9 @@ __all__ = [
     "ErrorHintRule",
     "FetchUrlTool",
     "ListFilesTool",
+    "MAX_BUILTIN_TOOLS",
+    "MAX_MCP_TOOLS",
+    "MAX_TOTAL_TOOLS",
     "ReadFileTool",
     "RunCommandTool",
     "SchemaValidationError",

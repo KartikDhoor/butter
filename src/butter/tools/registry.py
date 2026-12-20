@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Iterator
+from collections.abc import Iterable, Iterator
 
 from butter.core import Risk
 from butter.tools.base import Tool
+
+MAX_TOTAL_TOOLS = 16
+MAX_BUILTIN_TOOLS = 10
+MAX_MCP_TOOLS = 6
 
 
 class DuplicateToolError(ValueError):
@@ -21,6 +25,15 @@ class ToolRegistry:
 
     def __init__(self) -> None:
         self._tools: dict[str, Tool] = {}
+        self._enabled_mcp_tools: set[str] | None = None
+
+    def set_mcp_selection(self, names: Iterable[str] | None) -> None:
+        """Restrict exposed MCP tools to `names` (or None for automatic cap)."""
+        self._enabled_mcp_tools = set(names) if names is not None else None
+
+    def mcp_selection(self) -> set[str] | None:
+        """Return the active MCP tool allow-selection, or None if automatic."""
+        return set(self._enabled_mcp_tools) if self._enabled_mcp_tools is not None else None
 
     def register(self, tool: Tool) -> None:
         """Register a new tool.
@@ -68,29 +81,63 @@ class ToolRegistry:
         """Return a sorted list of registered tool names."""
         return sorted(self._tools.keys())
 
-    def for_model(self, mode: str = "ask", offline: bool = True) -> list[Tool]:
+    def for_model(
+        self,
+        mode: str = "ask",
+        offline: bool = True,
+        enforce_budget: bool = True,
+    ) -> list[Tool]:
         """Return subset of tools suitable for model exposure under current mode.
 
-        Per Part 3 Section 8.2:
+        Per Part 3 Section 8.2 and Part 7/8 tool budget (16 total: 10 built-ins + 6 MCP):
         - In 'plan' mode: only READ risk tools are exposed to the model.
         - In 'offline' mode: NETWORK risk tools are filtered out.
-        - 'Tools the model cannot call are never shown to it.'
-
-        Args:
-            mode: Operating mode ('ask', 'trusted', 'locked', 'plan').
-            offline: True if network access is restricted.
-
-        Returns:
-            List of allowed tools.
+        - When `enforce_budget` is True, total exposed tools are capped at 16
+          (with at most 6 MCP tool slots after built-ins).
         """
-        allowed: list[Tool] = []
+        builtins: list[Tool] = []
+        mcp_candidates: list[Tool] = []
         for tool in self._tools.values():
             if mode == "plan" and tool.risk != Risk.READ:
                 continue
             if offline and tool.risk == Risk.NETWORK:
                 continue
-            allowed.append(tool)
-        return allowed
+            if getattr(tool, "is_mcp", False):
+                mcp_candidates.append(tool)
+            else:
+                builtins.append(tool)
+
+        if not enforce_budget:
+            if self._enabled_mcp_tools is not None:
+                mcp_candidates = [t for t in mcp_candidates if t.name in self._enabled_mcp_tools]
+            return builtins + mcp_candidates
+
+        kept_builtins = builtins[:MAX_TOTAL_TOOLS]
+        mcp_slots = min(MAX_MCP_TOOLS, max(0, MAX_TOTAL_TOOLS - len(kept_builtins)))
+        if self._enabled_mcp_tools is not None:
+            mcp_candidates = [t for t in mcp_candidates if t.name in self._enabled_mcp_tools]
+        kept_mcp = mcp_candidates[:mcp_slots]
+        return kept_builtins + kept_mcp
+
+    def mcp_budget_report(
+        self, mode: str = "ask", offline: bool = True
+    ) -> tuple[list[Tool], list[Tool], int]:
+        """Return (active_mcp, excluded_mcp, available_mcp_slots) under current mode."""
+        all_allowed = self.for_model(mode=mode, offline=offline, enforce_budget=False)
+        builtins_count = sum(1 for t in all_allowed if not getattr(t, "is_mcp", False))
+        mcp_slots = min(MAX_MCP_TOOLS, max(0, MAX_TOTAL_TOOLS - builtins_count))
+        active = self.for_model(mode=mode, offline=offline, enforce_budget=True)
+        active_mcp = [t for t in active if getattr(t, "is_mcp", False)]
+        active_names = {t.name for t in active_mcp}
+        all_mcp = [
+            t
+            for t in self._tools.values()
+            if getattr(t, "is_mcp", False)
+            and not (mode == "plan" and t.risk != Risk.READ)
+            and not (offline and t.risk == Risk.NETWORK)
+        ]
+        excluded_mcp = [t for t in all_mcp if t.name not in active_names]
+        return active_mcp, excluded_mcp, mcp_slots
 
     def __getitem__(self, name: str) -> Tool:
         return self.get_tool(name)
