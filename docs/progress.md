@@ -109,7 +109,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [x] **Session 5.10 (2026-12-20):** MCP config parsing (`mcp.toml` global/project merge, strict env allowlist) + `McpEventLoop` background thread
 - [x] **Session 5.11 (2026-12-20):** MCP stdio client (`McpStdioClient`, lazy `mcp` SDK import + `McpSdkMissingError`, `McpToolAdapter` with namespacing/risk/env isolation, `PermissionEngine` always-prompt guard)
 - [x] **Session 5.12 (2026-12-20):** MCP `call_tool` path (`wrap_untrusted` with `mcp://<server>/<tool>`, timeout handling, 6000-char caps)
-- [ ] **Session 5.13:** MCP failure isolation + `/mcp`, `/mcp restart`
+- [x] **Session 5.13 (2026-12-20):** MCP failure isolation (`McpManager` per-server isolation, `--offline`/`--no-web` network server disabling, `/mcp` + `/mcp restart [name]`)
 - [ ] **Session 5.14:** Tool-budget (16) selector UI
 - [ ] **Session 5.15 [HW]:** Second real MCP server end-to-end
 - [ ] **Session 5.16:** Performance pass with `--profile`; fix top 3 hotspots (Part 3, Section 20)

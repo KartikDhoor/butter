@@ -28,6 +28,7 @@ from butter.agent import (
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.errors import classify, format_user_error, get_exit_code
+from butter.mcp import McpManager
 from butter.memory import MemoryError, format_memory_list
 from butter.permissions import (
     NeedsAsk,
@@ -378,6 +379,8 @@ def build_agent(
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
     )
+    mcp_mgr = McpManager(workspace_root=guard.root, offline=offline, no_web=no_web)
+    mcp_mgr.start_all(registry)
     return Agent(
         provider=active_provider,
         executor=executor,
@@ -390,6 +393,7 @@ def build_agent(
         ),
         workspace_root=guard.root,
         rules_loader=active_rules,
+        mcp_manager=mcp_mgr,
     )
 
 
@@ -1177,6 +1181,9 @@ def run_interactive_chat(
             plain=plain,
         )
     finally:
+        mgr = getattr(agent, "mcp_manager", None)
+        if mgr is not None:
+            mgr.close()
         if plain:
             if prev_butter_plain is None:
                 os.environ.pop("BUTTER_PLAIN", None)
@@ -1411,8 +1418,25 @@ def _run_interactive_chat_impl(
                 f"tools={preset_val.tool_calling}"
             )
 
-    def _cmd_mcp(_arg: str) -> None:
-        print("No MCP servers configured.")
+    def _cmd_mcp(arg: str) -> None:
+        mgr = getattr(agent, "mcp_manager", None)
+        trimmed = arg.strip()
+        if trimmed.lower() == "restart" or trimmed.lower().startswith("restart "):
+            target = trimmed[len("restart") :].strip()
+            if mgr is None:
+                print("No MCP servers configured.")
+                return
+            try:
+                mgr.restart(target, agent.executor.registry)
+            except KeyError as err:
+                print(f"Error: {err}", file=sys.stderr)
+                return
+            print(mgr.format_status())
+            return
+        if mgr is not None:
+            print(mgr.format_status())
+        else:
+            print("No MCP servers configured.")
 
     def _cmd_config(_arg: str) -> None:
         active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
@@ -1544,7 +1568,9 @@ def _run_interactive_chat_impl(
     )
     slash_registry.register("/model", "/model [name]", "Show or switch model", _cmd_model)
     slash_registry.register("/models", "/models", "List active model and presets", _cmd_models)
-    slash_registry.register("/mcp", "/mcp", "List configured MCP servers", _cmd_mcp)
+    slash_registry.register(
+        "/mcp", "/mcp [restart [name]]", "List or restart MCP servers", _cmd_mcp
+    )
     slash_registry.register("/config", "/config", "Show effective configuration", _cmd_config)
     slash_registry.register(
         "/context", "/context", "Show context window token budget", _cmd_context

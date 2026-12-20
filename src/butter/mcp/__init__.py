@@ -14,14 +14,17 @@ from butter.mcp.config import (
     load_mcp_config,
 )
 from butter.mcp.loop import McpEventLoop
+from butter.mcp.manager import McpManager, McpServerStatus
 
 __all__ = [
     "BUILTIN_TOOL_NAMES",
     "McpConfigError",
     "McpEventLoop",
+    "McpManager",
     "McpRemoteToolInfo",
     "McpSdkMissingError",
     "McpServerConfig",
+    "McpServerStatus",
     "McpStdioClient",
     "McpToolAdapter",
     "build_server_env",

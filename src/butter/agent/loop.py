@@ -158,11 +158,13 @@ class Agent:
         token_estimator: TokenEstimator | None = None,
         on_message: Callable[[Message], None] | None = None,
         event_bus: EventBus | None = None,
+        mcp_manager: Any = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
         self.on_message = on_message
         self.event_bus = event_bus if event_bus is not None else EventBus()
+        self.mcp_manager = mcp_manager
         self.config = config or AgentConfig()
         self.rules_loader = rules_loader
         self.token_estimator = token_estimator or TokenEstimator()

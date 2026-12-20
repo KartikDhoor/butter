@@ -3449,3 +3449,26 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2002/2052 = 97.56%** (stmts 1483/1510, branches 519/542)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.13 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.13: "MCP failure isolation + `/mcp`, `/mcp restart`" | **Done when:** "Broken server doesn't crash Butter".
+
+### What happened
+- Added `src/butter/mcp/manager.py` (`McpManager`, `McpServerStatus`), exported in `src/butter/mcp/__init__.py`:
+  - `start_all(registry)` isolates per-server failures (bad config, missing `mcp` SDK, crash on startup, collision) so healthy servers still connect and Butter never crashes.
+  - Disables `network=true` servers without spawning them when `--offline` or `--no-web` is active.
+  - `restart(target, registry)` cleanly unregisters old tools, closes the old client, reloads `mcp.toml`, and reconnects one named server or `all`.
+- Wired `mcp_manager` into `Agent.__init__` (`src/butter/agent/loop.py`), `build_agent()`, `run_interactive_chat()` (`finally: mgr.close()`), and `/mcp` / `/mcp restart [name]` in `src/butter/cli.py`.
+- Added `tests/test_mcp_manager.py` (3 tests covering per-server failure isolation, offline network-server blocking, invalid `mcp.toml` isolation, and `/mcp` + `/mcp restart` CLI flow).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1076 passed, 3 skipped** in 182.43s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2002/2052 = 97.56%** (stmts 1483/1510, branches 519/542)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **800/815 = 98.16%** (stmts 594/603, branches 206/212)
