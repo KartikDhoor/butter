@@ -28,6 +28,8 @@ from butter.ui.events import (
     ContextNotice,
     Event,
     EventBus,
+    ProviderCallFinished,
+    ProviderCallStarted,
     TaskFinished,
     ThinkingDelta,
     ToolFinished,
@@ -436,13 +438,17 @@ class Agent:
                     on_delta(delta)
 
             stream_filter = _ToolCallStreamBuffer(_emit_delta)
-            chat_response = self._chat_with_retry(
-                messages=prompt_messages,
-                tools=tools,
-                on_delta=stream_filter.on_delta,
-                cancel_event=cancel_event,
-                on_notice=on_notice,
-            )
+            self._emit(ProviderCallStarted())
+            try:
+                chat_response = self._chat_with_retry(
+                    messages=prompt_messages,
+                    tools=tools,
+                    on_delta=stream_filter.on_delta,
+                    cancel_event=cancel_event,
+                    on_notice=on_notice,
+                )
+            finally:
+                self._emit(ProviderCallFinished())
             if chat_response is None:
                 return self._finish(
                     text="Cancelled.",

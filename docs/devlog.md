@@ -3252,3 +3252,25 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)
+
+
+## Session 5.4 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.4: "Spinner/elapsed-timer render thread" | **Done when:** "Elapsed time updates every 100 ms; stops cleanly".
+
+### What happened
+- Added `src/butter/ui/spinner.py` with `ElapsedSpinner` (background thread updating a Rich `Status` every 100 ms with elapsed seconds while a provider call is in flight, no-op when `console.is_terminal` is False unless explicitly enabled).
+- Added `ProviderCallStarted` and `ProviderCallFinished` to `src/butter/ui/events.py` and exported them + `ElapsedSpinner` in `src/butter/ui/__init__.py`.
+- Emitted `ProviderCallStarted` / `ProviderCallFinished` (`try ... finally`) around `self._chat_with_retry(...)` in `src/butter/agent/loop.py` (plain `TerminalStreamRenderer` ignores them, preserving exact plain output).
+- Wired `ElapsedSpinner` into `RichRenderer` in `src/butter/ui/tui.py` so it starts on `ProviderCallStarted` and stops cleanly on `ThinkingDelta`, `ToolRequested`, `PermissionNeeded`, `ToolFinished`, `ContextNotice`, `TaskFinished`, `ProviderCallFinished`, `end_turn`, or `on_cancel`.
+- Added `tests/test_spinner.py` (5 tests covering 100 ms elapsed-time ticks, disabled no-op, slow provider + `Agent.run()` delta stop, provider error cleanup, and permission/cancel/finish stop).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 51 source files`
+- `pytest --tb=short -q` (run outside sandbox for `test_guarded_backend_opens_a_socket_to_the_validated_address`, which hits `WinError 10013` in sandboxed loopback): **1038 passed, 3 skipped** in 185.40s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **797/814 = 97.91%** (stmts 592/602, branches 205/212)

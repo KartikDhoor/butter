@@ -14,12 +14,16 @@ from butter.session.audit import mask_secrets, mask_value
 from butter.ui.events import (
     ContextNotice,
     Event,
+    PermissionNeeded,
+    ProviderCallFinished,
+    ProviderCallStarted,
     TaskFinished,
     ThinkingDelta,
     ToolFinished,
     ToolRequested,
     format_tool_activity,
 )
+from butter.ui.spinner import ElapsedSpinner
 
 RISK_STYLES: dict[Risk, tuple[str, str]] = {
     Risk.READ: ("cyan", "READ"),
@@ -38,6 +42,7 @@ class RichRenderer:
         console: Console | None = None,
         verbose: bool = False,
         extra_secrets: tuple[str, ...] = (),
+        enable_spinner: bool | None = None,
     ) -> None:
         self.console = console if console is not None else Console()
         self.verbose = verbose
@@ -45,6 +50,10 @@ class RichRenderer:
         self._thinking_parts: list[str] = []
         self._tool_risks: dict[str, Risk | None] = {}
         self._rendered_any_text = False
+        self.spinner = ElapsedSpinner(
+            self.console,
+            enabled=enable_spinner,
+        )
 
     def _flush_thinking(self, title: str = "Assistant", border_style: str = "blue") -> None:
         """Render buffered model text inside a Rich panel and clear the buffer."""
@@ -95,20 +104,30 @@ class RichRenderer:
 
     def on_event(self, event: Event) -> None:
         """Handle an EventBus event."""
-        if isinstance(event, ThinkingDelta):
+        if isinstance(event, ProviderCallStarted):
+            self.spinner.start(label=event.label)
+        elif isinstance(event, ProviderCallFinished):
+            self.spinner.stop()
+        elif isinstance(event, ThinkingDelta):
+            self.spinner.stop()
             if event.text:
                 self._thinking_parts.append(event.text)
-        elif isinstance(event, ToolRequested):
-            self._tool_risks[event.call.id] = event.risk
+        elif isinstance(event, (ToolRequested, PermissionNeeded)):
+            self.spinner.stop()
+            if isinstance(event, ToolRequested):
+                self._tool_risks[event.call.id] = event.risk
         elif isinstance(event, ToolFinished):
+            self.spinner.stop()
             self._flush_thinking(title="Thinking", border_style="dim")
             risk = self._tool_risks.pop(event.call.id, None)
             self.on_tool_activity(event.call, event.result, risk=risk)
         elif isinstance(event, ContextNotice):
+            self.spinner.stop()
             self._flush_thinking(title="Thinking", border_style="dim")
             safe_msg = mask_secrets(event.message, self.extra_secrets)
             self.console.print(Text.assemble(("[context] ", "yellow"), safe_msg))
         elif isinstance(event, TaskFinished):
+            self.spinner.stop()
             border = "green" if event.reason == "done" else "yellow"
             if self._thinking_parts:
                 self._flush_thinking(title="Butter", border_style=border)
@@ -126,6 +145,7 @@ class RichRenderer:
 
     def end_turn(self, result_text: str = "") -> None:
         """Flush any remaining buffered text at the end of a turn."""
+        self.spinner.stop()
         if self._thinking_parts:
             self._flush_thinking(title="Butter", border_style="green")
         elif not self._rendered_any_text and result_text:
@@ -137,5 +157,6 @@ class RichRenderer:
 
     def on_cancel(self) -> None:
         """Render cancellation notice."""
+        self.spinner.stop()
         self._thinking_parts.clear()
         self.console.print(Text("[Generation cancelled by user]", style="red"))

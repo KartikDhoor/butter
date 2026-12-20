@@ -6,6 +6,8 @@ from butter.ui.events import (
     EventBus,
     EventCallback,
     PermissionNeeded,
+    ProviderCallFinished,
+    ProviderCallStarted,
     TaskFinished,
     ThinkingDelta,
     ToolFinished,
@@ -17,16 +19,20 @@ from butter.ui.input import (
     SlashCompleter,
     build_key_bindings,
 )
+from butter.ui.spinner import ElapsedSpinner
 from butter.ui.tui import RISK_STYLES, RichRenderer
 
 __all__ = [
     "ContextNotice",
     "DEFAULT_SLASH_COMMANDS",
+    "ElapsedSpinner",
     "Event",
     "EventBus",
     "EventCallback",
     "PermissionNeeded",
     "PromptInput",
+    "ProviderCallFinished",
+    "ProviderCallStarted",
     "RISK_STYLES",
     "RichRenderer",
     "SlashCompleter",

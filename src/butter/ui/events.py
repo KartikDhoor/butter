@@ -23,6 +23,18 @@ class ThinkingDelta(Event):
 
 
 @dataclass(frozen=True)
+class ProviderCallStarted(Event):
+    """Emitted right before a provider chat request begins."""
+
+    label: str = "Thinking"
+
+
+@dataclass(frozen=True)
+class ProviderCallFinished(Event):
+    """Emitted after a provider chat request returns, cancels, or errors."""
+
+
+@dataclass(frozen=True)
 class ToolRequested(Event):
     """Emitted before executing a tool call."""
 
