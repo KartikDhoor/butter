@@ -108,7 +108,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [ ] **Manual check pending (5.3–5.9):** Tab completion, Up-arrow history, spinner, 80/160 columns, `Alt+Enter`/`Ctrl+J`, pasted multi-line input, live footer after `/mode` (Windows Terminal + `cmd.exe`)
 - [x] **Session 5.10 (2026-12-20):** MCP config parsing (`mcp.toml` global/project merge, strict env allowlist) + `McpEventLoop` background thread
 - [x] **Session 5.11 (2026-12-20):** MCP stdio client (`McpStdioClient`, lazy `mcp` SDK import + `McpSdkMissingError`, `McpToolAdapter` with namespacing/risk/env isolation, `PermissionEngine` always-prompt guard)
-- [ ] **Session 5.12:** MCP `call_tool` path: untrusted wrapper, timeout, caps
+- [x] **Session 5.12 (2026-12-20):** MCP `call_tool` path (`wrap_untrusted` with `mcp://<server>/<tool>`, timeout handling, 6000-char caps)
 - [ ] **Session 5.13:** MCP failure isolation + `/mcp`, `/mcp restart`
 - [ ] **Session 5.14:** Tool-budget (16) selector UI
 - [ ] **Session 5.15 [HW]:** Second real MCP server end-to-end

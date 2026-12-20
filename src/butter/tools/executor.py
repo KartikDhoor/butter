@@ -38,6 +38,11 @@ DEFAULT_PATH_KEYS = {
 
 def _untrusted_source(tool: Tool, args: dict[str, Any]) -> str:
     """Name the origin of an untrusted result for the wrapper header."""
+    if getattr(tool, "is_mcp", False):
+        server = getattr(tool, "server_name", None)
+        remote = getattr(tool, "remote_name", None)
+        if isinstance(server, str) and isinstance(remote, str):
+            return f"mcp://{server}/{remote}"
     for key in ("url", "query"):
         value = args.get(key)
         if isinstance(value, str) and value.strip():
@@ -310,12 +315,13 @@ class ToolExecutor:
 
         # Step 5.25: UNTRUSTED WRAPPER (after the cap, so it cannot be truncated)
         if final_result.ok and tool.untrusted:
+            default_kind = "MCP tool output" if getattr(tool, "is_mcp", False) else "tool output"
             final_result = ToolResult(
                 ok=True,
                 output=wrap_untrusted(
                     final_result.output,
                     source=_untrusted_source(tool, call_args),
-                    kind=UNTRUSTED_KINDS.get(tool.name, "tool output"),
+                    kind=UNTRUSTED_KINDS.get(tool.name, default_kind),
                 ),
                 truncated_from=final_result.truncated_from,
                 changed_files=final_result.changed_files,

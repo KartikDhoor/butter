@@ -3429,3 +3429,23 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.12 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.12: "MCP `call_tool` path: untrusted wrapper, timeout, caps" | **Done when:** "MCP output wrapped, capped, timeout kills".
+
+### What happened
+- Hardened `McpStdioClient.call_tool()` in `src/butter/mcp/client.py` with `TimeoutError` handling, exception-to-`ToolResult(ok=False)` isolation, and `DEFAULT_MCP_MAX_OUTPUT_CHARS = 6000` truncation (`truncated_from`).
+- Updated `src/butter/tools/executor.py` so `is_mcp=True` tools wrap `ok=True` output via `wrap_untrusted(..., source="mcp://<server>/<tool>", kind="MCP tool output")` after `cap_step` (so closing markers can never be truncated).
+- Extended `tests/fixtures/mcp_test_server.py` (`slow_tool`, `big_output`) and added `tests/test_mcp_call_tool.py` (2 tests covering denial, `mcp://` untrusted wrapping, 6000-char cap + marker/template sanitization, server `isError=True`, and timeout recovery).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 57 source files`
+- `pytest --tb=short -q`: **1073 passed, 3 skipped** in 180.18s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2002/2052 = 97.56%** (stmts 1483/1510, branches 519/542)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)

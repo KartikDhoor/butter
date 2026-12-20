@@ -13,6 +13,8 @@ from butter.mcp.config import McpServerConfig, build_server_env
 from butter.mcp.loop import McpEventLoop
 from butter.tools.base import Tool
 
+DEFAULT_MCP_MAX_OUTPUT_CHARS = 6000
+
 BUILTIN_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "read_file",
@@ -65,6 +67,7 @@ class McpToolAdapter(Tool):
 
     is_mcp: bool = True
     untrusted_output: bool | None = True
+    max_output_chars: int = DEFAULT_MCP_MAX_OUTPUT_CHARS
 
     def __init__(
         self,
@@ -197,8 +200,13 @@ class McpStdioClient:
 
         return self.event_loop.run(_list(), timeout=self.server.timeout_seconds)
 
-    def call_tool(self, remote_name: str, arguments: dict[str, Any]) -> ToolResult:
-        """Invoke a remote MCP tool (basic path; timeout/caps hardened in 5.12)."""
+    def call_tool(
+        self,
+        remote_name: str,
+        arguments: dict[str, Any],
+        max_output_chars: int = DEFAULT_MCP_MAX_OUTPUT_CHARS,
+    ) -> ToolResult:
+        """Invoke a remote MCP tool with timeout, error isolation, and output cap."""
         if not self.connected or self._session is None:
             return ToolResult(
                 ok=False,
@@ -208,17 +216,41 @@ class McpStdioClient:
         async def _call() -> Any:
             return await self._session.call_tool(remote_name, arguments)
 
-        resp = self.event_loop.run(_call(), timeout=self.server.timeout_seconds)
+        try:
+            resp = self.event_loop.run(_call(), timeout=self.server.timeout_seconds)
+        except TimeoutError:
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"MCP tool '{remote_name}' on server '{self.server.name}' "
+                    f"timed out after {self.server.timeout_seconds:g}s."
+                ),
+            )
+        except Exception as exc:
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"MCP tool '{remote_name}' on server '{self.server.name}' "
+                    f"failed: {type(exc).__name__}: {exc}"
+                ),
+            )
+
         is_err = bool(getattr(resp, "isError", False))
         content = getattr(resp, "content", None)
         if isinstance(content, list):
-            parts = [
-                str(getattr(c, "text", c)) for c in content
-            ]
+            parts = [str(getattr(c, "text", c)) for c in content]
             text = "\n".join(parts)
         else:
             text = str(resp)
-        return ToolResult(ok=not is_err, output=text)
+
+        truncated_from: int | None = None
+        if len(text) > max_output_chars:
+            truncated_from = len(text)
+            text = (
+                text[:max_output_chars]
+                + f"\n... [Output truncated from {truncated_from} to {max_output_chars} chars]"
+            )
+        return ToolResult(ok=not is_err, output=text, truncated_from=truncated_from)
 
     def to_butter_tools(self) -> list[McpToolAdapter]:
         """Convert advertised MCP tools into Butter Tool adapters."""
