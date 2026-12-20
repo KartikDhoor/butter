@@ -3189,3 +3189,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 
 ### Phase 4 Exit Gate status
 - **OPEN:** Resume works after a hard kill (verified in 4.7/4.8), but live web validation Task 7 / W1–W3 on local 7B is still 0.0/3 and Gemini Task 7 is 0.0/1.
+
+
+## Session 5.1 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.1: "Event bus refactor: the loop emits events, prints are banned" | **Done when:** "All output flows through events".
+
+### What happened
+- Added `src/butter/ui/__init__.py` and `src/butter/ui/events.py` with `EventBus` (`subscribe`, `unsubscribe`, `emit`) and typed event dataclasses (`Event`, `ThinkingDelta`, `ToolRequested`, `PermissionNeeded`, `ToolFinished`, `ContextNotice`, `TaskFinished`).
+- Wired `event_bus: EventBus | None = None` into `Agent.__init__` and `Agent.run()` in `src/butter/agent/loop.py` (`_emit`, `_emit_notice`, `_finish`), emitting `ThinkingDelta`, `ToolRequested`, `ToolFinished`, `ContextNotice`, and `TaskFinished` while keeping legacy callbacks intact.
+- Added `TerminalStreamRenderer.on_event()` in `src/butter/cli.py` and subscribed it to `agent.event_bus` in `run_single_task()` and `run_interactive_chat()`, preserving the exact plain output format.
+- Added `tests/test_event_bus.py` (4 tests: `EventBus` mechanics, `Agent.run()` event sequence, AST no-`print()` check across `src/butter/agent/*.py`, and `run_single_task` plain-format lock via `EventBus`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 48 source files`
+- `pytest --tb=short -q`: **1026 passed, 3 skipped** in 160.28s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)

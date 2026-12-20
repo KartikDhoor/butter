@@ -24,6 +24,15 @@ from butter.core import Message, Risk, ToolCall, ToolResult
 from butter.memory import MemoryStore
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
+from butter.ui.events import (
+    ContextNotice,
+    Event,
+    EventBus,
+    TaskFinished,
+    ThinkingDelta,
+    ToolFinished,
+    ToolRequested,
+)
 
 
 @dataclass
@@ -146,10 +155,12 @@ class Agent:
         rules_loader: Any = None,
         token_estimator: TokenEstimator | None = None,
         on_message: Callable[[Message], None] | None = None,
+        event_bus: EventBus | None = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
         self.on_message = on_message
+        self.event_bus = event_bus if event_bus is not None else EventBus()
         self.config = config or AgentConfig()
         self.rules_loader = rules_loader
         self.token_estimator = token_estimator or TokenEstimator()
@@ -163,6 +174,45 @@ class Agent:
 
         self.memory = MemoryStore(self.workspace_root)
         self.messages: list[Message] = []
+
+    def _emit(self, event: Event) -> None:
+        """Emit an event on the agent's EventBus."""
+        self.event_bus.emit(event)
+
+    def _emit_notice(
+        self, message: str, on_notice: Callable[[str], None] | None = None
+    ) -> None:
+        """Emit a ContextNotice and forward to legacy on_notice callback."""
+        self._emit(ContextNotice(message=message))
+        if on_notice is not None:
+            on_notice(message)
+
+    def _finish(
+        self,
+        *,
+        text: str,
+        finish_reason: str,
+        turns: int,
+        tool_calls_count: int,
+        provider_finish_reason: str | None = None,
+    ) -> AgentResult:
+        """Emit TaskFinished and build the final AgentResult."""
+        self._emit(
+            TaskFinished(
+                reason=finish_reason,
+                turns=turns,
+                tool_calls_count=tool_calls_count,
+                text=text,
+            )
+        )
+        return AgentResult(
+            text=text,
+            finish_reason=finish_reason,
+            turns=turns,
+            messages=list(self.messages),
+            tool_calls_count=tool_calls_count,
+            provider_finish_reason=provider_finish_reason,
+        )
 
     def _record(self, message: Message) -> None:
         """Append one message and notify the persistence callback."""
@@ -288,15 +338,16 @@ class Agent:
                         self.config.retry_base_delay * (2 ** (attempt - 1)),
                         self.config.retry_max_delay,
                     )
-                if on_notice is not None:
-                    if isinstance(exc, RateLimited):
-                        label = "Rate limited by provider"
-                    else:
-                        label = "Provider temporarily unavailable"
-                    on_notice(
-                        f"{label}. Waiting {delay:g} s "
-                        f"(attempt {attempt}/{self.config.retry_max_retries})."
-                    )
+                label = (
+                    "Rate limited by provider"
+                    if isinstance(exc, RateLimited)
+                    else "Provider temporarily unavailable"
+                )
+                notice_msg = (
+                    f"{label}. Waiting {delay:g} s "
+                    f"(attempt {attempt}/{self.config.retry_max_retries})."
+                )
+                self._emit_notice(notice_msg, on_notice)
                 if cancel_event is not None:
                     if cancel_event.wait(delay):
                         return None
@@ -353,11 +404,10 @@ class Agent:
 
         for turn in range(1, self.config.max_turns + 1):
             if cancel_event and cancel_event.is_set():
-                return AgentResult(
+                return self._finish(
                     text="Cancelled.",
                     finish_reason="cancelled",
                     turns=turn,
-                    messages=list(self.messages),
                     tool_calls_count=total_tool_calls,
                 )
 
@@ -368,8 +418,8 @@ class Agent:
                 keep_recent_turns=self.config.compaction_keep_turns,
                 trigger_ratio=self.config.compaction_trigger_ratio,
             )
-            if compaction.compacted and on_notice is not None:
-                on_notice(compaction.notice)
+            if compaction.compacted:
+                self._emit_notice(compaction.notice, on_notice)
 
             model_name = getattr(self.provider, "model", None) or self.provider.name
             prompt_messages = build_prompt_messages(
@@ -379,20 +429,25 @@ class Agent:
             estimated_prompt = self.token_estimator.estimate_messages(
                 prompt_messages, tools=tools, model=model_name
             )
-            stream_filter = _ToolCallStreamBuffer(on_delta) if on_delta is not None else None
+
+            def _emit_delta(delta: str) -> None:
+                self._emit(ThinkingDelta(text=delta))
+                if on_delta is not None:
+                    on_delta(delta)
+
+            stream_filter = _ToolCallStreamBuffer(_emit_delta)
             chat_response = self._chat_with_retry(
                 messages=prompt_messages,
                 tools=tools,
-                on_delta=stream_filter.on_delta if stream_filter is not None else None,
+                on_delta=stream_filter.on_delta,
                 cancel_event=cancel_event,
                 on_notice=on_notice,
             )
             if chat_response is None:
-                return AgentResult(
+                return self._finish(
                     text="Cancelled.",
                     finish_reason="cancelled",
                     turns=turn,
-                    messages=list(self.messages),
                     tool_calls_count=total_tool_calls,
                 )
             if chat_response.usage is not None and chat_response.usage.prompt_tokens > 0:
@@ -402,18 +457,16 @@ class Agent:
                     actual_prompt_tokens=chat_response.usage.prompt_tokens,
                 )
             assistant_msg = chat_response.message
-            if stream_filter is not None:
-                stream_filter.finalize(has_tool_calls=bool(assistant_msg.tool_calls))
+            stream_filter.finalize(has_tool_calls=bool(assistant_msg.tool_calls))
             self._record(assistant_msg)
 
             if chat_response.finish_reason == "cancelled" or (
                 cancel_event and cancel_event.is_set()
             ):
-                return AgentResult(
+                return self._finish(
                     text="Cancelled.",
                     finish_reason="cancelled",
                     turns=turn,
-                    messages=list(self.messages),
                     tool_calls_count=total_tool_calls,
                 )
 
@@ -430,21 +483,18 @@ class Agent:
                         text = f"{text}\n\n[notice: {notice}]"
                     else:
                         text = f"[notice: {notice}]"
-                    if on_notice is not None:
-                        on_notice(notice)
-                    return AgentResult(
+                    self._emit_notice(notice, on_notice)
+                    return self._finish(
                         text=text,
                         finish_reason="truncated",
                         turns=turn,
-                        messages=list(self.messages),
                         tool_calls_count=total_tool_calls,
                         provider_finish_reason=raw_finish,
                     )
-                return AgentResult(
+                return self._finish(
                     text=assistant_msg.content,
                     finish_reason="done",
                     turns=turn,
-                    messages=list(self.messages),
                     tool_calls_count=total_tool_calls,
                     provider_finish_reason=raw_finish,
                 )
@@ -466,18 +516,24 @@ class Agent:
                     consecutive_identical = 1
 
                 if consecutive_identical >= self.config.max_repeated_halt:
-                    return AgentResult(
+                    return self._finish(
                         text=(
                             f"Stopped after {consecutive_identical} identical consecutive calls "
                             f"to '{call.name}'."
                         ),
                         finish_reason="stuck",
                         turns=turn,
-                        messages=list(self.messages),
                         tool_calls_count=total_tool_calls,
                     )
 
                 total_tool_calls += 1
+                tool_obj = self.executor.registry.get(call.name)
+                self._emit(
+                    ToolRequested(
+                        call=call,
+                        risk=getattr(tool_obj, "risk", None) if tool_obj is not None else None,
+                    )
+                )
                 path_arg = call.arguments.get("path")
                 if isinstance(path_arg, str) and path_arg and path_arg not in self._touched_paths:
                     self._touched_paths.append(path_arg)
@@ -491,7 +547,6 @@ class Agent:
                         )
                 result = self._maybe_duplicate_read(call)
                 if result is None:
-                    tool_obj = self.executor.registry.get(call.name)
                     network_disabled = self.config.offline or self.config.no_web
                     if (
                         network_disabled
@@ -510,6 +565,7 @@ class Agent:
                         result = self.executor.run(call)
                         self._record_read_cache(call, result)
 
+                self._emit(ToolFinished(call=call, result=result))
                 if on_tool_activity is not None:
                     on_tool_activity(call, result)
 
@@ -528,11 +584,10 @@ class Agent:
                             meta={"ok": False},
                         )
                     )
-                    return AgentResult(
+                    return self._finish(
                         text="Stopped by user at permission prompt.",
                         finish_reason="cancelled",
                         turns=turn,
-                        messages=list(self.messages),
                         tool_calls_count=total_tool_calls,
                     )
 
@@ -588,22 +643,20 @@ class Agent:
                     consecutive_failures >= self.config.max_failures
                     or consecutive_denials_by_tool.get(call.name, 0) >= self.config.max_failures
                 ):
-                    return AgentResult(
+                    return self._finish(
                         text=(
                             f"Stopped after {self.config.max_failures} failed tool calls. "
                             f"Last error: {result.output}"
                         ),
                         finish_reason="stuck",
                         turns=turn,
-                        messages=list(self.messages),
                         tool_calls_count=total_tool_calls,
                     )
 
         # 4. Reached max turns limit
-        return AgentResult(
+        return self._finish(
             text=f"Reached the {self.config.max_turns}-turn limit. Say 'continue' to keep going.",
             finish_reason="turn_limit",
             turns=self.config.max_turns,
-            messages=list(self.messages),
             tool_calls_count=total_tool_calls,
         )

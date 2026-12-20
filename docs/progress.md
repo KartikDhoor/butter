@@ -96,7 +96,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [ ] Session 4.13 - close the Phase 4 gate (added by the user, not in the roadmap): get live web Task 7 and W1–W3 passing on 7B and Gemini, then close the Phase 4 Exit Gate.
 
 ## Phase 5: TUI and MCP (18 sessions)
-- [ ] **Session 5.1:** Event bus refactor: the loop emits events, prints are banned
+- [x] **Session 5.1 (2026-12-20):** Event bus refactor: `EventBus` + typed events (`ThinkingDelta`, `ToolRequested`, `PermissionNeeded`, `ToolFinished`, `ContextNotice`, `TaskFinished`) in `src/butter/ui/events.py`; `Agent` emits events with zero `print()` calls in `agent/`; `cli.py` routes `TerminalStreamRenderer` through `EventBus` keeping exact plain format
 - [ ] **Session 5.2:** `rich` renderer: thinking panels, tool panels, risk colors
 - [ ] **Session 5.3:** `prompt_toolkit` input: history, multi-line, slash completion
 - [ ] **Session 5.4:** Spinner/elapsed-timer render thread

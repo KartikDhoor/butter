@@ -79,6 +79,12 @@ from butter.tools import (
     WriteFileTool,
     create_default_registry,
 )
+from butter.ui.events import (
+    ContextNotice,
+    Event,
+    ThinkingDelta,
+    ToolFinished,
+)
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
 
@@ -254,6 +260,20 @@ class TerminalStreamRenderer:
         self.stdout.flush()
         self.cursor_at_start_of_line = True
 
+    def on_event(self, event: Event) -> None:
+        """Render an EventBus event using the plain terminal format."""
+        if isinstance(event, ThinkingDelta):
+            self.on_delta(event.text)
+        elif isinstance(event, ToolFinished):
+            self.on_tool_activity(event.call, event.result)
+        elif isinstance(event, ContextNotice):
+            if not self.cursor_at_start_of_line:
+                self.stdout.write("\n")
+                self.cursor_at_start_of_line = True
+            self.stdout.write(f"\n[context] {event.message}\n")
+            self.stdout.flush()
+            self.cursor_at_start_of_line = True
+
 
 def print_tool_activity(call: ToolCall, result: ToolResult) -> None:
     """Print tool activity callback during agent execution."""
@@ -404,14 +424,12 @@ def run_single_task(
     secrets = _provider_secrets(agent)
     renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=secrets)
     cancel_event = threading.Event()
+    unsub = agent.event_bus.subscribe(renderer.on_event)
     try:
         result = agent.run(
             task,
             reset=reset,
             cancel_event=cancel_event,
-            on_tool_activity=renderer.on_tool_activity,
-            on_delta=renderer.on_delta,
-            on_notice=lambda msg: print(f"\n[context] {msg}"),
         )
         renderer.end_turn(result.text)
         return 0 if result.finish_reason != "stuck" else 1
@@ -431,6 +449,8 @@ def run_single_task(
         if verbose:
             print(mask_secrets(traceback.format_exc(), secrets), file=sys.stderr)
         return get_exit_code(exc)
+    finally:
+        unsub()
 
 
 def handle_undo_command(
@@ -1395,10 +1415,12 @@ def run_interactive_chat(
             )
             continue
 
+        unsub: Callable[[], None] | None = None
         try:
             turn_secrets = _provider_secrets(agent)
             renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=turn_secrets)
             cancel_event = threading.Event()
+            unsub = agent.event_bus.subscribe(renderer.on_event)
             # Ensure system prompt is present when resuming
             if agent.messages and agent.messages[0].role != "system":
                 agent.messages.insert(
@@ -1409,9 +1431,6 @@ def run_interactive_chat(
                 user_input,
                 reset=False,
                 cancel_event=cancel_event,
-                on_tool_activity=renderer.on_tool_activity,
-                on_delta=renderer.on_delta,
-                on_notice=lambda msg: print(f"\n[context] {msg}"),
             )
             renderer.end_turn(result.text)
             # Every event was appended already; catch any missed message
@@ -1436,6 +1455,9 @@ def run_interactive_chat(
             print(f"\n{msg}\n", file=sys.stderr)
             if verbose:
                 print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
+        finally:
+            if unsub is not None:
+                unsub()
 
     return 0
 
