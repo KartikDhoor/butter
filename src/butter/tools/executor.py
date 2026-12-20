@@ -252,6 +252,30 @@ class ToolExecutor:
             )
             return result
 
+        if getattr(tool, "is_mcp", False):
+            policy_mode = getattr(self.policy, "mode", "ask")
+            mode_str = policy_mode if isinstance(policy_mode, str) else "ask"
+            active_names = {
+                t.name for t in self.registry.for_model(mode=mode_str, offline=False)
+            }
+            if tool.name not in active_names:
+                call_args = dict(raw_arguments) if isinstance(raw_arguments, dict) else {}
+                inactive_res = ToolResult(
+                    ok=False,
+                    output=(
+                        f"Tool '{tool.name}' is not available (excluded by MCP tool "
+                        "selection or 16-tool budget). Use /tools select to enable it."
+                    ),
+                )
+                self.log_step(
+                    tool_name=tool.name,
+                    args=call_args,
+                    decision=None,
+                    result=inactive_res,
+                    step="inactive_mcp_tool",
+                )
+                return inactive_res
+
         # Step 1: REPAIR & VALIDATE
         repaired_args, _ = repair_tool_arguments(tool, raw_arguments)
         call_args = repaired_args

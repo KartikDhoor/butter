@@ -235,7 +235,7 @@ class McpStdioClient:
                 ),
             )
 
-        is_err = bool(getattr(resp, "isError", False))
+        is_err = bool(getattr(resp, "is_error", False) or getattr(resp, "isError", False))
         content = getattr(resp, "content", None)
         if isinstance(content, list):
             parts = [str(getattr(c, "text", c)) for c in content]

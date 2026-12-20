@@ -29,7 +29,7 @@ from butter.agent import (
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.errors import classify, format_user_error, get_exit_code
-from butter.mcp import McpManager
+from butter.mcp import McpManager, save_mcp_selection
 from butter.memory import MemoryError, format_memory_list
 from butter.permissions import (
     NeedsAsk,
@@ -1377,11 +1377,13 @@ def _run_interactive_chat_impl(
                 return
             if sel_arg.lower() == "none":
                 reg.set_mcp_selection(())
+                save_mcp_selection(agent.workspace_root, ())
                 print("Disabled all MCP tools for model exposure (0 active).")
                 return
             if sel_arg.lower() == "all":
                 chosen = [t.name for t in all_mcp[:mcp_slots]]
                 reg.set_mcp_selection(chosen)
+                save_mcp_selection(agent.workspace_root, chosen)
                 print(f"Selected {len(chosen)}/{mcp_slots} MCP tool(s): {', '.join(chosen)}")
                 return
             chosen_names: list[str] = []
@@ -1405,6 +1407,7 @@ def _run_interactive_chat_impl(
                 )
                 chosen_names = chosen_names[:mcp_slots]
             reg.set_mcp_selection(chosen_names)
+            save_mcp_selection(agent.workspace_root, chosen_names)
             shown = ", ".join(chosen_names) if chosen_names else "none"
             print(f"Selected {len(chosen_names)}/{mcp_slots} MCP tool(s): {shown}")
             return

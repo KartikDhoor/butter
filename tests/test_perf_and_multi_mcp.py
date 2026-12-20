@@ -58,7 +58,8 @@ def test_two_mcp_servers_end_to_end(tmp_path: Path) -> None:
     srv_path = FIXTURE_SERVER.as_posix()
     py_exe = sys.executable.replace("\\", "/")
     (ws / ".butter" / "mcp.toml").write_text(
-        f'[servers.fs]\ncommand = "{py_exe}"\nargs = ["{srv_path}"]\ntools_allow = ["echo"]\n\n'
+        f'[servers.fs]\ncommand = "{py_exe}"\nargs = ["{srv_path}"]\n'
+        f'tools_allow = ["echo"]\nreadonly_tools = ["echo"]\n\n'
         f'[servers.mem]\ncommand = "{py_exe}"\nargs = ["{srv_path}"]\n'
         f'tools_allow = ["read_note"]\nreadonly_tools = ["read_note"]\n',
         encoding="utf-8",

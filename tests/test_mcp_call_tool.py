@@ -17,6 +17,7 @@ def test_mcp_call_tool_untrusted_wrapper_cap_and_denial(tmp_path: Path) -> None:
         name="demo",
         command=sys.executable,
         args=(str(FIXTURE_SERVER),),
+        readonly_tools=("echo", "big_output"),
         timeout_seconds=5.0,
     )
     with McpEventLoop() as loop:
@@ -71,6 +72,7 @@ def test_mcp_call_tool_timeout_returns_graceful_error(tmp_path: Path) -> None:
         name="demo",
         command=sys.executable,
         args=(str(FIXTURE_SERVER),),
+        readonly_tools=("slow_tool",),
         timeout_seconds=5.0,
     )
     with McpEventLoop() as loop:
@@ -81,6 +83,7 @@ def test_mcp_call_tool_timeout_returns_graceful_error(tmp_path: Path) -> None:
                 name="demo",
                 command=sys.executable,
                 args=(str(FIXTURE_SERVER),),
+                readonly_tools=("slow_tool",),
                 timeout_seconds=0.15,
             )
             reg = ToolRegistry()

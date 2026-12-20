@@ -92,8 +92,10 @@ class ToolRegistry:
         Per Part 3 Section 8.2 and Part 7/8 tool budget (16 total: 10 built-ins + 6 MCP):
         - In 'plan' mode: only READ risk tools are exposed to the model.
         - In 'offline' mode: NETWORK risk tools are filtered out.
-        - When `enforce_budget` is True, total exposed tools are capped at 16
-          (with at most 6 MCP tool slots after built-ins).
+        - MCP tools are ordered deterministically by (risk, server_name, tool_name).
+        - By default (when no explicit selection is set), only read-only MCP tools
+          (Risk.READ) are active; /tools select can enable any allowed MCP tools
+          up to the 6-slot MCP / 16-total budget.
         """
         builtins: list[Tool] = []
         mcp_candidates: list[Tool] = []
@@ -107,6 +109,15 @@ class ToolRegistry:
             else:
                 builtins.append(tool)
 
+        risk_rank = {Risk.READ: 0, Risk.MCP: 1, Risk.NETWORK: 2}
+        mcp_candidates.sort(
+            key=lambda t: (
+                risk_rank.get(t.risk, 9),
+                str(getattr(t, "server_name", "")),
+                str(getattr(t, "remote_name", t.name)),
+            )
+        )
+
         if not enforce_budget:
             if self._enabled_mcp_tools is not None:
                 mcp_candidates = [t for t in mcp_candidates if t.name in self._enabled_mcp_tools]
@@ -116,6 +127,8 @@ class ToolRegistry:
         mcp_slots = min(MAX_MCP_TOOLS, max(0, MAX_TOTAL_TOOLS - len(kept_builtins)))
         if self._enabled_mcp_tools is not None:
             mcp_candidates = [t for t in mcp_candidates if t.name in self._enabled_mcp_tools]
+        else:
+            mcp_candidates = [t for t in mcp_candidates if t.risk == Risk.READ]
         kept_mcp = mcp_candidates[:mcp_slots]
         return kept_builtins + kept_mcp
 
@@ -129,13 +142,21 @@ class ToolRegistry:
         active = self.for_model(mode=mode, offline=offline, enforce_budget=True)
         active_mcp = [t for t in active if getattr(t, "is_mcp", False)]
         active_names = {t.name for t in active_mcp}
-        all_mcp = [
-            t
-            for t in self._tools.values()
-            if getattr(t, "is_mcp", False)
-            and not (mode == "plan" and t.risk != Risk.READ)
-            and not (offline and t.risk == Risk.NETWORK)
-        ]
+        risk_rank = {Risk.READ: 0, Risk.MCP: 1, Risk.NETWORK: 2}
+        all_mcp = sorted(
+            (
+                t
+                for t in self._tools.values()
+                if getattr(t, "is_mcp", False)
+                and not (mode == "plan" and t.risk != Risk.READ)
+                and not (offline and t.risk == Risk.NETWORK)
+            ),
+            key=lambda t: (
+                risk_rank.get(t.risk, 9),
+                str(getattr(t, "server_name", "")),
+                str(getattr(t, "remote_name", t.name)),
+            ),
+        )
         excluded_mcp = [t for t in all_mcp if t.name not in active_names]
         return active_mcp, excluded_mcp, mcp_slots
 

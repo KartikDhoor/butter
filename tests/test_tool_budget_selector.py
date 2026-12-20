@@ -31,7 +31,7 @@ class _FakeMcpTool(Tool):
     description = "MCP tool"
     description_short = "MCP tool"
     parameters: dict[str, Any] = {"type": "object", "properties": {}}
-    risk = Risk.MCP
+    risk = Risk.READ
 
     def __init__(self, name: str) -> None:
         self.name = name

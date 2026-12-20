@@ -14,7 +14,12 @@ from butter.mcp.config import (
     load_mcp_config,
 )
 from butter.mcp.loop import McpEventLoop
-from butter.mcp.manager import McpManager, McpServerStatus
+from butter.mcp.manager import (
+    McpManager,
+    McpServerStatus,
+    load_mcp_selection,
+    save_mcp_selection,
+)
 
 __all__ = [
     "BUILTIN_TOOL_NAMES",
@@ -29,4 +34,6 @@ __all__ = [
     "McpToolAdapter",
     "build_server_env",
     "load_mcp_config",
+    "load_mcp_selection",
+    "save_mcp_selection",
 ]

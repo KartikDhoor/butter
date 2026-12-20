@@ -247,6 +247,10 @@ class Agent:
             mem_mtime = self.memory.path.stat().st_mtime_ns
         except OSError:
             mem_mtime = None
+        mcp_sel = self.executor.registry.mcp_selection()
+        mcp_sel_key = (
+            None if mcp_sel is None else tuple(sorted(mcp_sel))
+        )
         cache_key = (
             policy_mode,
             self.config.offline,
@@ -256,6 +260,7 @@ class Agent:
             mem_mtime,
             len(self.executor.registry),
             len(getattr(self.rules_loader, "_session_rules", ())),
+            mcp_sel_key,
         )
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
