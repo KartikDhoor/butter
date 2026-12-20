@@ -3355,3 +3355,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.9 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.9: "Slash command registry; implement the remaining commands (all 19 from Part 2)" | **Done when:** "All 19 commands work".
+
+### What happened
+- Added `src/butter/ui/commands.py` with `SlashCommandSpec` and `SlashCommandRegistry` (`register`, `names`, `specs`, `dispatch`, `format_help`), exported in `src/butter/ui/__init__.py`.
+- Replaced the inline slash-command `if` chain in `run_interactive_chat()` (`src/butter/cli.py`) with `SlashCommandRegistry`, registering all 19 Part 2 commands (`/help`, `/tools`, `/rules`, `/rule <text>`, `/remember <text>`, `/mode`, `/provider`, `/model`, `/models`, `/mcp`, `/config`, `/context`, `/compact`, `/clear`, `/resume <id>`, `/sessions`, `/undo`, `/expand`, `/log`, `/exit`) plus `/preset`, `/grants`, and `/quit`.
+- Implemented `/tools` (mode-filtered tools + risk + short description), `/models` (active model + presets), `/mcp` (placeholder for 5.10–5.14), `/log` (audit log path + last 10 lines), and `/resume <id>` (reusing `resolve_resume_id` / `load_session_for_resume` with workspace guard, resume banner, and `turn_running` guard).
+- Added `tests/test_slash_commands.py` (3 tests covering `SlashCommandRegistry`, `/help` with all 19 Part 2 commands, `/tools`, `/models`, `/mcp`, `/log`, and `/resume <id>` including cross-workspace refusal).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 53 source files`
+- `pytest --tb=short -q`: **1053 passed, 3 skipped** in 173.43s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)

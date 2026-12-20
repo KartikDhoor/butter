@@ -104,7 +104,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 - [x] **Session 5.6 (2026-12-20):** Collapsed results + `/expand` (long tool results collapse to 15 lines in `RichRenderer`, full masked output via `/expand`)
 - [x] **Session 5.7 (2026-12-20):** Status footer: tokens, mode, provider (`format_status_footer`, `RichRenderer.render_footer`, `PromptInput` `bottom_toolbar`)
 - [x] **Session 5.8 (2026-12-20):** `--plain` renderer + `NO_COLOR` (zero ANSI codes in plain mode, non-TTY/single-task format locked)
-- [ ] **Session 5.9:** Slash command registry; implement the remaining commands (all 19 from Part 2)
+- [x] **Session 5.9 (2026-12-20):** Slash command registry (`SlashCommandRegistry`); implemented all 19 Part 2 commands (`/help`, `/tools`, `/models`, `/mcp`, `/log`, `/resume <id>` with workspace guard, plus existing commands)
 - [ ] **Session 5.10:** MCP config parsing + background event-loop thread
 - [ ] **Session 5.11:** MCP stdio client: connect, `list_tools`, convert to Butter tools
 - [ ] **Session 5.12:** MCP `call_tool` path: untrusted wrapper, timeout, caps

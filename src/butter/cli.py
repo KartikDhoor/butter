@@ -84,6 +84,7 @@ from butter.ui import (
     Event,
     PromptInput,
     RichRenderer,
+    SlashCommandRegistry,
     ThinkingDelta,
     ToolFinished,
     format_status_footer,
@@ -1286,6 +1287,244 @@ def run_interactive_chat(
     print("Type a prompt to begin, or 'exit' / Ctrl+C to quit.\n")
     last_tool_title: str | None = None
     last_tool_output: str | None = None
+    turn_running = False
+
+    slash_registry = SlashCommandRegistry()
+
+    def _cmd_help(_arg: str) -> None:
+        print(slash_registry.format_help())
+
+    def _cmd_tools(_arg: str) -> None:
+        tools_now = agent._visible_tools()
+        if not tools_now:
+            print("No tools available in the current mode.")
+            return
+        print(f"Active tools ({len(tools_now)}):")
+        for tool in tools_now:
+            short = getattr(tool, "description_short", "") or tool.description.splitlines()[0]
+            print(f"  {tool.name:<14} [{tool.risk.value:<7}] {short}")
+
+    def _cmd_rules(_arg: str) -> None:
+        handle_rules_command(active_rules)
+
+    def _cmd_rule(arg: str) -> None:
+        if arg:
+            added = active_rules.add_session_rule(arg)
+            print(f"[rules] Added session rule '{added.name}' ({added.tokens} tok).")
+        else:
+            print("[rules] Usage: /rule <instruction text>")
+
+    def _cmd_remember(arg: str) -> None:
+        memory = agent.memory
+        if not arg:
+            print(format_memory_list(memory))
+            return
+        try:
+            saved = memory.add(arg)
+        except MemoryError as err:
+            print(f"[memory] {err}")
+            return
+        logger = agent.executor.audit_logger
+        if logger is not None:
+            logger.log_event(
+                "memory_add", {"length": len(saved.text), "facts": memory.count()}
+            )
+        print(
+            f"[memory] Saved a {len(saved.text)}-character fact. "
+            f"{memory.count()} fact(s) in {memory.path.as_posix()}"
+        )
+        warning = memory.soft_cap_warning()
+        if warning:
+            print(f"[memory] {warning}")
+
+    def _cmd_mode(arg: str) -> None:
+        handle_mode_command(agent, arg)
+
+    def _cmd_grants(arg: str) -> None:
+        handle_grants_command(agent, arg)
+
+    def _cmd_provider(arg: str) -> None:
+        handle_provider_command(
+            agent,
+            arg,
+            input_fn=read_input,
+            key_input_fn=key_input_fn,
+            loaded_config=loaded_config,
+        )
+
+    def _cmd_model(arg: str) -> None:
+        handle_model_command(
+            agent,
+            arg,
+            input_fn=read_input,
+            key_input_fn=key_input_fn,
+            loaded_config=loaded_config,
+        )
+
+    def _cmd_models(_arg: str) -> None:
+        active_model = getattr(agent.provider, "model", None) or agent.provider.name
+        print(f"Active model: {active_model} (provider: {agent.provider.name})")
+        print("Configured presets:")
+        for preset_key, preset_val in PRESETS.items():
+            marker = "*" if preset_key == active_model else " "
+            print(
+                f" {marker} {preset_key:<20} num_ctx={preset_val.num_ctx} "
+                f"tools={preset_val.tool_calling}"
+            )
+
+    def _cmd_mcp(_arg: str) -> None:
+        print("No MCP servers configured.")
+
+    def _cmd_config(_arg: str) -> None:
+        active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
+        handle_config_command(active_cfg)
+
+    def _cmd_context(_arg: str) -> None:
+        handle_context_command(agent, window_tokens=agent.config.context_window_tokens)
+
+    def _cmd_preset(arg: str) -> None:
+        handle_preset_command(agent, arg)
+        if loaded_config is not None:
+            loaded_config.config.num_ctx = agent.config.context_window_tokens
+            loaded_config.sources["num_ctx"] = f"preset ({agent.config.preset_name})"
+
+    def _cmd_compact(_arg: str) -> None:
+        res_c = compact_messages(
+            agent, window_tokens=agent.config.context_window_tokens, force=True
+        )
+        if res_c.compacted:
+            print(f"[context] {res_c.notice} ({res_c.method})")
+            live.rewrite(agent.messages)
+        else:
+            print("[context] Nothing to compact yet.")
+
+    def _cmd_clear(_arg: str) -> None:
+        nonlocal live
+        new_id = store.create_session_id()
+        agent.messages = []
+        live = LiveSession(
+            store,
+            new_id,
+            provider=str(getattr(agent.provider, "name", provider_name)),
+            model=str(getattr(agent.provider, "model", None) or model_name),
+        )
+        agent.on_message = live.persist
+        store.prune_old_sessions(protected={new_id})
+        print(
+            f"[session] Cleared. Started new session {new_id}. "
+            "Mode, grants, rules and provider are kept."
+        )
+
+    def _cmd_resume(arg: str) -> None:
+        nonlocal live, session_id
+        if turn_running:
+            print("Error: Cannot /resume while a turn is running.", file=sys.stderr)
+            return
+        if not arg:
+            print("Usage: /resume <id> (use /sessions to list IDs)")
+            return
+        try:
+            target_id = resolve_resume_id(store, arg)
+            resumed_new = load_session_for_resume(store, target_id, agent.workspace_root)
+        except SessionSelectionError as err:
+            print(f"Error: {err}", file=sys.stderr)
+            return
+        session_id = target_id
+        agent.messages = list(resumed_new.messages)
+        live = LiveSession(
+            store,
+            session_id,
+            provider=str(getattr(agent.provider, "name", provider_name)),
+            model=str(getattr(agent.provider, "model", None) or model_name),
+            messages=resumed_new.messages,
+            legacy=resumed_new.legacy,
+        )
+        agent.on_message = live.persist
+        store.prune_old_sessions(protected={session_id})
+        print(f"[session] Resumed session {session_id} ({len(resumed_new.messages)} messages).")
+        policy_now = agent.executor.policy
+        mode_cur = policy_now.mode if isinstance(policy_now, PermissionEngine) else "custom"
+        for line in resume_banner_lines(
+            resumed_new,
+            current_id=session_id,
+            mode=mode_cur,
+            provider=str(getattr(agent.provider, "name", provider_name)),
+            model=str(getattr(agent.provider, "model", None) or model_name),
+        ):
+            print(line)
+        for notice in resumed_new.notices:
+            print(f"[session] {notice}")
+
+    def _cmd_sessions(_arg: str) -> None:
+        summaries = store.list_session_summaries(limit=20)
+        print(format_sessions_list(summaries, live.session_id, agent.workspace_root))
+
+    def _cmd_undo(_arg: str) -> None:
+        handle_undo_command(active_backup_store, input_fn=read_input)
+
+    def _cmd_expand(_arg: str) -> None:
+        if last_tool_output is None:
+            print("No tool output to expand.")
+        elif _should_use_tui(plain=plain):
+            exp_renderer = RichRenderer(
+                verbose=verbose, extra_secrets=_provider_secrets(agent)
+            )
+            exp_renderer.last_tool_title = last_tool_title
+            exp_renderer.last_tool_output = last_tool_output
+            exp_renderer.expand_last()
+        else:
+            print(f"--- {last_tool_title or 'Tool'} [expanded] ---")
+            print(last_tool_output)
+
+    def _cmd_log(_arg: str) -> None:
+        logger = agent.executor.audit_logger
+        log_file = logger.log_path if logger is not None else None
+        if log_file is None or not log_file.exists():
+            log_dir = agent.workspace_root / ".butter" / "log"
+            print(f"Audit log directory: {log_dir.as_posix()} (no active log file yet)")
+            return
+        print(f"Audit log: {log_file.as_posix()}")
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        for tail_line in lines[-10:]:
+            print(f"  {tail_line}")
+
+    def _cmd_exit(_arg: str) -> bool:
+        print("Goodbye!")
+        return False
+
+    slash_registry.register("/help", "/help", "Show available slash commands", _cmd_help)
+    slash_registry.register("/tools", "/tools", "List active tools and risk levels", _cmd_tools)
+    slash_registry.register("/rules", "/rules", "Show active rules and token budget", _cmd_rules)
+    slash_registry.register("/rule", "/rule <text>", "Add a session rule", _cmd_rule)
+    slash_registry.register(
+        "/remember", "/remember <text>", "Save a project memory fact", _cmd_remember
+    )
+    slash_registry.register("/mode", "/mode [name]", "Show or switch permission mode", _cmd_mode)
+    slash_registry.register(
+        "/provider", "/provider [name]", "Show or switch provider", _cmd_provider
+    )
+    slash_registry.register("/model", "/model [name]", "Show or switch model", _cmd_model)
+    slash_registry.register("/models", "/models", "List active model and presets", _cmd_models)
+    slash_registry.register("/mcp", "/mcp", "List configured MCP servers", _cmd_mcp)
+    slash_registry.register("/config", "/config", "Show effective configuration", _cmd_config)
+    slash_registry.register(
+        "/context", "/context", "Show context window token budget", _cmd_context
+    )
+    slash_registry.register("/compact", "/compact", "Compact conversation history", _cmd_compact)
+    slash_registry.register("/clear", "/clear", "Start a fresh session", _cmd_clear)
+    slash_registry.register("/resume", "/resume <id>", "Resume a saved session by ID", _cmd_resume)
+    slash_registry.register("/sessions", "/sessions", "List saved sessions", _cmd_sessions)
+    slash_registry.register("/undo", "/undo", "Undo the last file write/edit", _cmd_undo)
+    slash_registry.register("/expand", "/expand", "Expand the last tool output", _cmd_expand)
+    slash_registry.register("/log", "/log", "Show audit log path and recent entries", _cmd_log)
+    slash_registry.register(
+        "/preset", "/preset [name]", "Show or apply a model preset", _cmd_preset
+    )
+    slash_registry.register(
+        "/grants", "/grants [clear]", "Show or clear session grants", _cmd_grants
+    )
+    slash_registry.register("/exit", "/exit", "Exit Butter", _cmd_exit)
+    slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
 
     while True:
         try:
@@ -1297,150 +1536,14 @@ def run_interactive_chat(
         if not user_input:
             continue
 
-        if user_input.lower() in ("exit", "quit", "/exit", "/quit"):
+        if user_input.lower() in ("exit", "quit"):
             print("Goodbye!")
             break
 
-        if user_input.lower() == "/undo":
-            handle_undo_command(active_backup_store, input_fn=read_input)
-            continue
-
-        if user_input.lower() == "/sessions":
-            summaries = store.list_session_summaries(limit=20)
-            print(format_sessions_list(summaries, live.session_id, agent.workspace_root))
-            continue
-
-        if user_input.lower() == "/clear":
-            new_id = store.create_session_id()
-            agent.messages = []
-            live = LiveSession(
-                store,
-                new_id,
-                provider=str(getattr(agent.provider, "name", provider_name)),
-                model=str(getattr(agent.provider, "model", None) or model_name),
-            )
-            agent.on_message = live.persist
-            store.prune_old_sessions(protected={new_id})
-            print(
-                f"[session] Cleared. Started new session {new_id}. "
-                "Mode, grants, rules and provider are kept."
-            )
-            continue
-
-        if user_input.lower() == "/mode" or user_input.lower().startswith("/mode "):
-            handle_mode_command(agent, user_input[5:])
-            continue
-
-        if user_input.lower() == "/grants" or user_input.lower().startswith("/grants "):
-            handle_grants_command(agent, user_input[7:])
-            continue
-
-        if user_input.lower() == "/provider" or user_input.lower().startswith("/provider "):
-            handle_provider_command(
-                agent,
-                user_input[9:],
-                input_fn=read_input,
-                key_input_fn=key_input_fn,
-                loaded_config=loaded_config,
-            )
-            continue
-
-        if user_input.lower() == "/model" or user_input.lower().startswith("/model "):
-            handle_model_command(
-                agent,
-                user_input[6:],
-                input_fn=read_input,
-                key_input_fn=key_input_fn,
-                loaded_config=loaded_config,
-            )
-            continue
-
-        if user_input.lower() == "/config":
-            active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
-            handle_config_command(active_cfg)
-            continue
-
-        if user_input.lower() == "/rules":
-            handle_rules_command(active_rules)
-            continue
-
-        if user_input.lower() == "/context":
-            handle_context_command(agent, window_tokens=agent.config.context_window_tokens)
-            continue
-
-        if user_input.lower() == "/preset" or user_input.lower().startswith("/preset "):
-            handle_preset_command(agent, user_input[7:])
-            if loaded_config is not None:
-                loaded_config.config.num_ctx = agent.config.context_window_tokens
-                loaded_config.sources["num_ctx"] = f"preset ({agent.config.preset_name})"
-            continue
-
-        if user_input.lower() == "/compact":
-            res_c = compact_messages(
-                agent, window_tokens=agent.config.context_window_tokens, force=True
-            )
-            if res_c.compacted:
-                print(f"[context] {res_c.notice} ({res_c.method})")
-                live.rewrite(agent.messages)
-            else:
-                print("[context] Nothing to compact yet.")
-            continue
-
-        if user_input.lower() == "/remember" or user_input.lower().startswith("/remember "):
-            fact = user_input[len("/remember") :].strip()
-            memory = agent.memory
-            if not fact:
-                print(format_memory_list(memory))
-                continue
-            try:
-                saved = memory.add(fact)
-            except MemoryError as err:
-                print(f"[memory] {err}")
-                continue
-            logger = agent.executor.audit_logger
-            if logger is not None:
-                logger.log_event(
-                    "memory_add", {"length": len(saved.text), "facts": memory.count()}
-                )
-            print(
-                f"[memory] Saved a {len(saved.text)}-character fact. "
-                f"{memory.count()} fact(s) in {memory.path.as_posix()}"
-            )
-            warning = memory.soft_cap_warning()
-            if warning:
-                print(f"[memory] {warning}")
-            continue
-
-        if user_input.lower() == "/rule" or user_input.lower().startswith("/rule "):
-            rule_text = user_input[5:].strip()
-            if rule_text:
-                added = active_rules.add_session_rule(rule_text)
-                print(f"[rules] Added session rule '{added.name}' ({added.tokens} tok).")
-            else:
-                print("[rules] Usage: /rule <instruction text>")
-            continue
-
-        if user_input.lower() == "/expand":
-            if last_tool_output is None:
-                print("No tool output to expand.")
-            elif _should_use_tui(plain=plain):
-                exp_renderer = RichRenderer(
-                    verbose=verbose, extra_secrets=_provider_secrets(agent)
-                )
-                exp_renderer.last_tool_title = last_tool_title
-                exp_renderer.last_tool_output = last_tool_output
-                exp_renderer.expand_last()
-            else:
-                print(f"--- {last_tool_title or 'Tool'} [expanded] ---")
-                print(last_tool_output)
-            continue
-
-        if user_input.lower() == "/help":
-            print(
-                "Available commands: /help, /mode, /grants, /provider, /model, "
-                "/preset, /config, /rules, /rule <text>, /context, /compact, "
-                "/remember <text>, /undo, /sessions, /clear, exit"
-            )
+        handled, should_exit = slash_registry.dispatch(user_input)
+        if handled:
+            if should_exit:
+                break
             continue
 
         if user_input.startswith("/"):
@@ -1456,6 +1559,7 @@ def run_interactive_chat(
         unsub: Callable[[], None] | None = None
         unsub_capture: Callable[[], None] | None = None
         renderer: TerminalStreamRenderer | RichRenderer | None = None
+        turn_running = True
         try:
             turn_secrets = _provider_secrets(agent)
             renderer = (
@@ -1523,6 +1627,7 @@ def run_interactive_chat(
             if verbose:
                 print(mask_secrets(traceback.format_exc(), turn_secrets), file=sys.stderr)
         finally:
+            turn_running = False
             if unsub is not None:
                 unsub()
             if unsub_capture is not None:

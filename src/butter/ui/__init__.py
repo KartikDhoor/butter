@@ -1,5 +1,6 @@
 """Butter UI package."""
 
+from butter.ui.commands import CommandHandler, SlashCommandRegistry, SlashCommandSpec
 from butter.ui.diff import (
     SIDE_BY_SIDE_MIN_WIDTH,
     render_diff,
@@ -35,6 +36,7 @@ from butter.ui.tui import (
 
 __all__ = [
     "COLLAPSE_MAX_LINES",
+    "CommandHandler",
     "ContextNotice",
     "DEFAULT_SLASH_COMMANDS",
     "ElapsedSpinner",
@@ -48,6 +50,8 @@ __all__ = [
     "RISK_STYLES",
     "RichRenderer",
     "SIDE_BY_SIDE_MIN_WIDTH",
+    "SlashCommandRegistry",
+    "SlashCommandSpec",
     "SlashCompleter",
     "TaskFinished",
     "ThinkingDelta",
