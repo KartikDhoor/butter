@@ -118,7 +118,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase
 
 ## Phase 6: Packaging, VS Code, Docs, Release (14 sessions)
 - [x] **Session 6.1 (2026-12-20):** README v1: pitch, install, 5-minute quickstart (commands verified against Ollama 3B), docs/getting-started.md, docs/recording-script.md; terminal recording left as TODO(user)
-- [ ] **Session 6.2:** Docs: rules guide, permissions guide, providers guide
+- [x] **Session 6.2 (2026-12-20):** Docs: rules guide (`docs/rules.md`), permissions guide (`docs/permissions.md`), providers guide (`docs/providers.md`)
 - [ ] **Session 6.3:** Docs: tool-authoring guide + MCP guide
 - [ ] **Session 6.4:** Packaging: build wheel, `pipx` install test, verify `butter-agent` name on PyPI
 - [ ] **Session 6.5:** Windows install script + troubleshooting page

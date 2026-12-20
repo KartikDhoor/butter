@@ -3549,3 +3549,20 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 136.04s
 - Coverage gates: `permissions/` **99%** (>=99), `tools/` **98%** (>=96.5), `session/` **95%** (>=95), `agent/` **98%**
+
+## Session 6.2 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.2: "Docs: rules guide, permissions guide, providers guide" | **Done when:** "Three pages written and linked".
+
+### What happened
+- Added `docs/rules.md`: rule locations, compatibility fallback (`.clinerules`/`AGENTS.md` only when `.butter/rules/*.md` is absent), front matter, precedence, 1500-token budget and drop order, `/rules` output, built-in defaults, common problems.
+- Added `docs/permissions.md`: risk classes, mode matrix (ask/plan/trusted/locked), prompt choices, session and `fetch_url` host:port grants, `/grants` commands, sensitive patterns, hard blocks (workspace escape, denylist categories, private addresses, non-http schemes), `--offline`/`--no-web`, what Butter does not protect against, common problems.
+- Added `docs/providers.md`: supported provider list from `/provider`, Gemini/OpenAI/compatible setup, key lookup order (env -> keyring -> `~/.butter/config.toml`), presets and low-VRAM Ollama settings, config layers, `[web]` search backend, retry behavior, common problems.
+- Verified documented outputs from a live CLI session in a temp workspace: `/rules`, `/grants`, `/config`, `/provider`, `/preset`, `/tools`. Noted in `docs/providers.md` as `TODO(user):` that `groq`/`openrouter` key names exist in key lookup but are not in the CLI provider list.
+- Linked from the README docs list (written in 6.1).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 134.24s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
