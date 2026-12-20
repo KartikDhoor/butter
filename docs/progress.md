@@ -120,7 +120,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase
 - [x] **Session 6.1 (2026-12-20):** README v1: pitch, install, 5-minute quickstart (commands verified against Ollama 3B), docs/getting-started.md, docs/recording-script.md; terminal recording left as TODO(user)
 - [x] **Session 6.2 (2026-12-20):** Docs: rules guide (`docs/rules.md`), permissions guide (`docs/permissions.md`), providers guide (`docs/providers.md`)
 - [x] **Session 6.3 (2026-12-20):** Docs: `docs/tools.md`, `docs/tool-authoring.md` + `examples/custom_tool_demo.py` (ran end to end), `docs/mcp.md` with live-check findings
-- [ ] **Session 6.4:** Packaging: build wheel, `pipx` install test, verify `butter-agent` name on PyPI
+- [x] **Session 6.4 (2026-12-20):** Packaging: built wheel + sdist, `twine check` passed, fresh temp-venv install and stub-provider smoke passed, temp `pipx` install passed; PyPI GET: `butter-agent` 404 (available)
 - [ ] **Session 6.5:** Windows install script + troubleshooting page
 - [ ] **Session 6.6:** GitHub Actions CI (Windows + Linux)
 - [ ] **Session 6.7:** VS Code `tasks.json` integration + `--file` / `--selection` flags

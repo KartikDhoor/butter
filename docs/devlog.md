@@ -3582,3 +3582,22 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 136.11s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+## Session 6.4 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.4: "Packaging: build wheel, pipx install test, verify butter-agent name on PyPI" | **Done when:** "Clean-venv install passes".
+
+### What happened
+- Built with `python -m build` in a temp tool venv (build/twine/pipx installed there, not globally): `dist/butter_agent-0.1.0-py3-none-any.whl` (153,639 bytes) and `dist/butter_agent-0.1.0.tar.gz` (287,378 bytes). Confirmed `butter/rules/defaults/01_small_model_rules.md` is inside the wheel.
+- `python -m twine check dist/*`: PASSED for both wheel and sdist.
+- Fresh temp venv: `pip install <wheel>` succeeded and `butter --version` printed `butter 0.1.0`.
+- Smoke chat with a stub Ollama-format HTTP server in a local temp workspace: `EXIT 0`, banner printed, answer `Hello from the stub provider.` streamed and session saved.
+- Temp `pipx` test (`PIPX_HOME` and `PIPX_BIN_DIR` under temp): `pipx install <wheel>` succeeded and the installed `butter.exe --version` printed `butter 0.1.0`.
+- Read-only PyPI JSON GET: `butter-agent` -> HTTP 404 (name available; nothing registered). Also checked fallbacks read-only: `butter-cli` 200 (taken), `butterdev` 404 (available).
+- No push/tag/upload/download-to-user-profile; all test installs were in temp directories.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 135.91s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
