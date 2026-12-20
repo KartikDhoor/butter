@@ -3231,3 +3231,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)
+
+
+## Session 5.3 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.3: "`prompt_toolkit` input: history, multi-line, slash completion" | **Done when:** "Multi-line edit, arrow history, Tab completion work".
+
+### What happened
+- Added `src/butter/ui/input.py` with `DEFAULT_SLASH_COMMANDS`, `SlashCompleter`, `build_key_bindings()` (`Enter` submits, `Alt+Enter`/`Escape+Enter` inserts a newline), and `PromptInput` (wrapping `prompt_toolkit.PromptSession` with `FileHistory` at `.butter/history` and slash-command completion).
+- Exported `PromptInput`, `SlashCompleter`, `DEFAULT_SLASH_COMMANDS`, and `build_key_bindings` in `src/butter/ui/__init__.py`.
+- Wired `PromptInput` into `run_interactive_chat()` in `src/butter/cli.py` when `_should_use_tui()` is True and no custom `input_fn` is provided.
+- Added `tests/test_prompt_input.py` (3 tests covering `SlashCompleter`, `build_key_bindings`, and `FileHistory` persistence via `Buffer(history=prompt_in.session.history)`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 50 source files`
+- `pytest --tb=short -q`: **1033 passed, 3 skipped** in 175.08s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)

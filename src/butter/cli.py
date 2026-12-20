@@ -82,6 +82,7 @@ from butter.tools import (
 from butter.ui import (
     ContextNotice,
     Event,
+    PromptInput,
     RichRenderer,
     ThinkingDelta,
     ToolFinished,
@@ -1135,7 +1136,13 @@ def run_interactive_chat(
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
     active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
-    read_input = input_fn if input_fn is not None else input
+    read_input: Callable[[str], str]
+    if input_fn is not None:
+        read_input = input_fn
+    elif _should_use_tui():
+        read_input = PromptInput(history_path=agent.workspace_root / ".butter" / "history")
+    else:
+        read_input = input
     model_name = getattr(agent.provider, "model", None) or (
         loaded_config.config.model if loaded_config is not None else agent.provider.name
     )
