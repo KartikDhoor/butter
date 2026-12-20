@@ -8,6 +8,7 @@ choices ([y] allow once, [n] deny, [a] always allow if permitted, [x] deny & sto
 from __future__ import annotations
 
 import importlib
+import os
 import sys
 from collections.abc import Callable
 from typing import Any, TextIO
@@ -55,14 +56,24 @@ def format_plain_panel(ask: NeedsAsk, reason: str = "") -> str:
     return "\n".join(lines)
 
 
+def _is_plain_mode(plain: bool = False) -> bool:
+    """Return True when plain-text output is requested via flag or env."""
+    return plain or bool(os.environ.get("NO_COLOR")) or bool(os.environ.get("BUTTER_PLAIN"))
+
+
 def render_permission_panel(
     ask: NeedsAsk,
     output: TextIO | None = None,
     reason: str = "",
+    plain: bool = False,
 ) -> None:
     """Render the permission prompt panel to output using Rich if available."""
     out = output if output is not None else sys.stdout
     reason_text = ask.warning or reason or f"Confirmation required for {ask.risk.value} tool."
+    if _is_plain_mode(plain=plain):
+        out.write("\n" + format_plain_panel(ask, reason=reason_text) + "\n")
+        out.flush()
+        return
     choices_text = format_choices_line(ask.options, ask.domain)
 
     try:
@@ -99,10 +110,11 @@ def prompt_user_permission(
     input_fn: Callable[[str], str] = input,
     output: TextIO | None = None,
     reason: str = "",
+    plain: bool = False,
 ) -> PromptChoice:
     """Display permission prompt and read a validated user choice."""
     out = output if output is not None else sys.stdout
-    render_permission_panel(ask, output=out, reason=reason)
+    render_permission_panel(ask, output=out, reason=reason, plain=plain)
 
     allowed_choices: set[str] = {"y", "n", "x"}
     if "a" in ask.options:

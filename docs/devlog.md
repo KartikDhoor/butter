@@ -3376,3 +3376,11 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+### Session 5.8 follow-up fix (uncommitted, awaiting manual confirmation)
+- Updated `render_permission_panel` and `prompt_user_permission` in `src/butter/permissions/prompt_ui.py` (`_is_plain_mode`) to bypass Rich completely and emit `format_plain_panel()` whenever `plain=True`, `BUTTER_PLAIN=1`, or `NO_COLOR` is set. Rich's `no_color` / `NO_COLOR` alone strips colors but still emits `\x1b[1m` / `\x1b[22m` for bold/dim styles; bypassing Rich guarantees zero ESC bytes on permission prompts, diff previews, tool results, errors, and slash commands.
+- Propagated `BUTTER_PLAIN=1` during `run_interactive_chat(..., plain=True)` in `src/butter/cli.py` (restored on exit).
+- **Status footer in plain mode:** Intentionally absent in `--plain` and `NO_COLOR` modes because plain mode targets non-TTY pipes, screen readers, log capture, and `run_live`/single-task output where extra per-turn status lines would pollute stdout and break the locked plain format.
+- Updated `tests/test_plain_mode.py` to force a real ANSI terminal (`Console(force_terminal=True, legacy_windows=False, color_system="truecolor")`), confirming `b"\x1b"` is present in normal mode and `b"\x1b" not in out` across `--plain` and `NO_COLOR=1`.
+- Verification: `ruff check . --no-cache` passed; `mypy src/butter --no-incremental --no-sqlite-cache` passed (53 files); `pytest --tb=short -q` **1054 passed, 3 skipped** in 176.03s; `permissions/` **99.35%** (457/460), `tools/` **97.55%** (1992/2042), `session/` **95.22%** (836/878), `agent/` **98.16%** (799/814).

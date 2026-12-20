@@ -1124,7 +1124,7 @@ def resume_banner_lines(
 
 def _should_use_tui(plain: bool = False) -> bool:
     """Return True when interactive Rich TUI rendering should be used."""
-    if plain or os.environ.get("NO_COLOR"):
+    if plain or os.environ.get("NO_COLOR") or os.environ.get("BUTTER_PLAIN"):
         return False
     return bool(getattr(sys.stdout, "isatty", lambda: False)())
 
@@ -1159,6 +1159,45 @@ def run_interactive_chat(
     plain: bool = False,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
+    prev_butter_plain = os.environ.get("BUTTER_PLAIN")
+    if plain:
+        os.environ["BUTTER_PLAIN"] = "1"
+    try:
+        return _run_interactive_chat_impl(
+            agent=agent,
+            session_store=session_store,
+            new_session=new_session,
+            backup_store=backup_store,
+            input_fn=input_fn,
+            loaded_config=loaded_config,
+            rules_loader=rules_loader,
+            verbose=verbose,
+            key_input_fn=key_input_fn,
+            resume=resume,
+            plain=plain,
+        )
+    finally:
+        if plain:
+            if prev_butter_plain is None:
+                os.environ.pop("BUTTER_PLAIN", None)
+            else:
+                os.environ["BUTTER_PLAIN"] = prev_butter_plain
+
+
+def _run_interactive_chat_impl(
+    agent: Agent,
+    session_store: SessionStore | None = None,
+    new_session: bool = False,
+    backup_store: BackupStore | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    loaded_config: LoadedConfig | None = None,
+    rules_loader: RulesLoader | None = None,
+    verbose: bool = False,
+    key_input_fn: Callable[[str], str] | None = None,
+    resume: str | None = None,
+    plain: bool = False,
+) -> int:
+    """Inner implementation of run_interactive_chat."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
     active_backup_store = backup_store or BackupStore(workspace_root=agent.workspace_root)
     read_input: Callable[[str], str]
