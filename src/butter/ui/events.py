@@ -89,3 +89,25 @@ class EventBus:
         """Dispatch an event to all subscribers in registration order."""
         for callback in list(self._subscribers):
             callback(event)
+
+
+def format_tool_activity(call: ToolCall, result: ToolResult) -> str:
+    """Format a one-line summary of tool execution for transparent display."""
+    args_items = [f"{k}={v!r}" for k, v in call.arguments.items()]
+    args_str = ", ".join(args_items)
+    header = f"[tool] {call.name}({args_str})"
+
+    if not result.ok:
+        first_line = result.output.splitlines()[0] if result.output else "Unknown error"
+        summary = f"       -> [error] {first_line[:80]}"
+    else:
+        lines = len(result.output.splitlines())
+        chars = len(result.output)
+        trunc = (
+            f", truncated from {result.truncated_from}"
+            if result.truncated_from
+            else ""
+        )
+        summary = f"       -> ok ({lines} lines, {chars} chars{trunc})"
+
+    return f"\n{header}\n{summary}"

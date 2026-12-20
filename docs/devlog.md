@@ -3210,3 +3210,24 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)
+
+
+## Session 5.2 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.2: "`rich` renderer: thinking panels, tool panels, risk colors" | **Done when:** "Screens match the Part 2 visual language".
+
+### What happened
+- Added `src/butter/ui/tui.py` with `RichRenderer` and `RISK_STYLES` covering all `Risk` levels (`READ` cyan, `WRITE` yellow, `EXEC` red, `NETWORK` magenta, `MCP` magenta), rendering `Thinking`/`Butter` panels, risk-colored tool panels, `[context]` notices, and `[verbose]` tool calls using `Text`/`Text.assemble` so brackets are never swallowed by Rich markup.
+- Moved `format_tool_activity()` into `src/butter/ui/events.py` (re-exported in `src/butter/cli.py`) to avoid circular imports.
+- Wired `_should_use_tui()` into `run_interactive_chat()` in `src/butter/cli.py` (using `RichRenderer` on interactive TTYs when `NO_COLOR` is unset, while keeping `run_single_task`, `run_live`, and non-TTY on plain `TerminalStreamRenderer`).
+- Added `tests/test_rich_renderer.py` (4 tests using `Console(record=True, width=80, force_terminal=True)`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 49 source files`
+- `pytest --tb=short -q`: **1030 passed, 3 skipped** in 165.58s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **793/811 = 97.78%** (stmts 589/599, branches 204/212)

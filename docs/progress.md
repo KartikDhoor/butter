@@ -97,7 +97,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phas
 
 ## Phase 5: TUI and MCP (18 sessions)
 - [x] **Session 5.1 (2026-12-20):** Event bus refactor: `EventBus` + typed events (`ThinkingDelta`, `ToolRequested`, `PermissionNeeded`, `ToolFinished`, `ContextNotice`, `TaskFinished`) in `src/butter/ui/events.py`; `Agent` emits events with zero `print()` calls in `agent/`; `cli.py` routes `TerminalStreamRenderer` through `EventBus` keeping exact plain format
-- [ ] **Session 5.2:** `rich` renderer: thinking panels, tool panels, risk colors
+- [x] **Session 5.2 (2026-12-20):** `rich` renderer: `RichRenderer` + `RISK_STYLES` (`READ`/`WRITE`/`EXEC`/`NETWORK`/`MCP`) in `src/butter/ui/tui.py` rendering thinking/answer/tool panels with secret masking, TTY/plain routing (`_should_use_tui`), verified via `Console(record=True)` tests
 - [ ] **Session 5.3:** `prompt_toolkit` input: history, multi-line, slash completion
 - [ ] **Session 5.4:** Spinner/elapsed-timer render thread
 - [ ] **Session 5.5:** Diff rendering (unified / side-by-side by width)

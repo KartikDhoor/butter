@@ -79,12 +79,14 @@ from butter.tools import (
     WriteFileTool,
     create_default_registry,
 )
-from butter.ui.events import (
+from butter.ui import (
     ContextNotice,
     Event,
+    RichRenderer,
     ThinkingDelta,
     ToolFinished,
 )
+from butter.ui.events import format_tool_activity
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
 
@@ -169,28 +171,6 @@ def create_parser() -> argparse.ArgumentParser:
         help="Single task description to execute. If omitted or 'chat', enters interactive mode.",
     )
     return parser
-
-
-def format_tool_activity(call: ToolCall, result: ToolResult) -> str:
-    """Format a one-line summary of tool execution for transparent display."""
-    args_items = [f"{k}={v!r}" for k, v in call.arguments.items()]
-    args_str = ", ".join(args_items)
-    header = f"[tool] {call.name}({args_str})"
-
-    if not result.ok:
-        first_line = result.output.splitlines()[0] if result.output else "Unknown error"
-        summary = f"       -> [error] {first_line[:80]}"
-    else:
-        lines = len(result.output.splitlines())
-        chars = len(result.output)
-        trunc = (
-            f", truncated from {result.truncated_from}"
-            if result.truncated_from
-            else ""
-        )
-        summary = f"       -> ok ({lines} lines, {chars} chars{trunc})"
-
-    return f"\n{header}\n{summary}"
 
 
 class TerminalStreamRenderer:
@@ -1133,6 +1113,13 @@ def resume_banner_lines(
     return lines
 
 
+def _should_use_tui(plain: bool = False) -> bool:
+    """Return True when interactive Rich TUI rendering should be used."""
+    if plain or os.environ.get("NO_COLOR"):
+        return False
+    return bool(getattr(sys.stdout, "isatty", lambda: False)())
+
+
 def run_interactive_chat(
     agent: Agent,
     session_store: SessionStore | None = None,
@@ -1416,9 +1403,14 @@ def run_interactive_chat(
             continue
 
         unsub: Callable[[], None] | None = None
+        renderer: TerminalStreamRenderer | RichRenderer | None = None
         try:
             turn_secrets = _provider_secrets(agent)
-            renderer = TerminalStreamRenderer(verbose=verbose, extra_secrets=turn_secrets)
+            renderer = (
+                RichRenderer(verbose=verbose, extra_secrets=turn_secrets)
+                if _should_use_tui()
+                else TerminalStreamRenderer(verbose=verbose, extra_secrets=turn_secrets)
+            )
             cancel_event = threading.Event()
             unsub = agent.event_bus.subscribe(renderer.on_event)
             # Ensure system prompt is present when resuming
@@ -1438,7 +1430,8 @@ def run_interactive_chat(
         except KeyboardInterrupt:
             # Ctrl+C during generation cancels cleanly and returns to prompt
             cancel_event.set()
-            renderer.on_cancel()
+            if renderer is not None:
+                renderer.on_cancel()
             live.ensure()
             continue
         except (OllamaConnectionError, OllamaModelNotFoundError, ProviderError) as exc:
