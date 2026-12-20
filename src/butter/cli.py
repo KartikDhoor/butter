@@ -167,6 +167,12 @@ def create_parser() -> argparse.ArgumentParser:
         help="Permission mode for the session (default: ask).",
     )
     parser.add_argument(
+        "--plain",
+        action="store_true",
+        default=False,
+        help="Disable Rich TUI panels and colors (plain text output).",
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default=None,
@@ -1149,6 +1155,7 @@ def run_interactive_chat(
     verbose: bool = False,
     key_input_fn: Callable[[str], str] | None = None,
     resume: str | None = None,
+    plain: bool = False,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
@@ -1156,7 +1163,7 @@ def run_interactive_chat(
     read_input: Callable[[str], str]
     if input_fn is not None:
         read_input = input_fn
-    elif _should_use_tui():
+    elif _should_use_tui(plain=plain):
         read_input = PromptInput(
             history_path=agent.workspace_root / ".butter" / "history",
             bottom_toolbar=lambda: _agent_status_footer(agent),
@@ -1416,7 +1423,7 @@ def run_interactive_chat(
         if user_input.lower() == "/expand":
             if last_tool_output is None:
                 print("No tool output to expand.")
-            elif _should_use_tui():
+            elif _should_use_tui(plain=plain):
                 exp_renderer = RichRenderer(
                     verbose=verbose, extra_secrets=_provider_secrets(agent)
                 )
@@ -1453,7 +1460,7 @@ def run_interactive_chat(
             turn_secrets = _provider_secrets(agent)
             renderer = (
                 RichRenderer(verbose=verbose, extra_secrets=turn_secrets)
-                if _should_use_tui()
+                if _should_use_tui(plain=plain)
                 else TerminalStreamRenderer(verbose=verbose, extra_secrets=turn_secrets)
             )
             cancel_event = threading.Event()
@@ -1695,6 +1702,7 @@ def main(argv: list[str] | None = None) -> int:
             rules_loader=rules_loader,
             verbose=args.verbose,
             resume=args.resume,
+            plain=args.plain,
         )
     except KeyboardInterrupt:
         print(f"\n{format_user_error('keyboard_interrupt')}", file=sys.stderr)

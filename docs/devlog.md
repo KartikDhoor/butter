@@ -3336,3 +3336,22 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.8 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.8: "`--plain` renderer + `NO_COLOR` (zero ANSI codes in plain mode)" | **Done when:** "Zero ANSI codes in `--plain` mode".
+
+### What happened
+- Added `--plain` CLI flag to `create_parser()` in `src/butter/cli.py`, wired `plain: bool = False` into `run_interactive_chat()` and `_should_use_tui(plain=plain)`, and forwarded `plain=args.plain` from `main()`.
+- Added `tests/test_plain_mode.py` (3 tests verifying `--plain` flag forwarding through `main()`, zero ANSI escape codes under `--plain` even when `sys.stdout.isatty()` is True, and zero ANSI escape codes under `NO_COLOR=1` across `render_permission_panel` and `run_single_task`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 52 source files`
+- `pytest --tb=short -q`: **1050 passed, 3 skipped** in 174.09s
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
