@@ -30,6 +30,13 @@ command after release).
 
 ### 1. Install Butter from the checkout
 
+On Windows you can also run the installer script (it creates a private venv
+and does not change PATH or your profile):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
 ```bash
 python -m venv .venv
 # Windows (cmd.exe): .venv\Scripts\activate

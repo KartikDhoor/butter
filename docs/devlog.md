@@ -3601,3 +3601,19 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 135.91s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+## Session 6.5 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.5: "Windows install script + troubleshooting page" | **Done when:** "Fresh Windows VM test passes" (local temp-dir test only; fresh VM test is TODO(user)).
+
+### What happened
+- Added `scripts/install-windows.ps1`: finds Python 3.11+, creates a private venv under `-InstallDir`, installs a wheel (`-WheelPath`) or source checkout (`-SourcePath`), writes a `butter.cmd` launcher, runs `butter --version`, checks nothing else, and prints next steps. It does not edit PATH or profiles.
+- Fixed a Windows PowerShell 5 issue found during the test: `$PSScriptRoot` is empty in a param-block default, so the script now resolves its directory in the body.
+- Tested into a temp directory only with the 6.4 wheel: exit 0, `butter --version` printed `butter 0.1.0`, launcher `bin\butter.cmd --version` printed `butter 0.1.0`. No global PATH/profile changes.
+- Added `docs/troubleshooting.md` covering install, Ollama, provider keys, permissions, web search, MCP, sessions/undo, and test tooling; linked from the README.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 137.68s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**

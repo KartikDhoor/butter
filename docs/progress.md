@@ -121,7 +121,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.2 (Phase
 - [x] **Session 6.2 (2026-12-20):** Docs: rules guide (`docs/rules.md`), permissions guide (`docs/permissions.md`), providers guide (`docs/providers.md`)
 - [x] **Session 6.3 (2026-12-20):** Docs: `docs/tools.md`, `docs/tool-authoring.md` + `examples/custom_tool_demo.py` (ran end to end), `docs/mcp.md` with live-check findings
 - [x] **Session 6.4 (2026-12-20):** Packaging: built wheel + sdist, `twine check` passed, fresh temp-venv install and stub-provider smoke passed, temp `pipx` install passed; PyPI GET: `butter-agent` 404 (available)
-- [ ] **Session 6.5:** Windows install script + troubleshooting page
+- [x] **Session 6.5 (2026-12-20):** Windows install script (`scripts/install-windows.ps1`, tested into temp dir with wheel) + `docs/troubleshooting.md`
 - [ ] **Session 6.6:** GitHub Actions CI (Windows + Linux)
 - [ ] **Session 6.7:** VS Code `tasks.json` integration + `--file` / `--selection` flags
 - [ ] **Session 6.8:** VS Code extension skeleton (launches Butter in terminal)
