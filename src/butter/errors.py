@@ -417,7 +417,10 @@ def format_user_error(
             spec_lines = [ln.strip() for ln in spec.user_message.splitlines() if ln.strip()]
             recovery = spec_lines[1] if len(spec_lines) > 1 else ""
             if recovery and recovery.lower() not in safe_detail.lower():
-                return _limit_lines(f"{safe_detail}\n{recovery}", max_lines=3)
+                if not (
+                    resolved == "ollama_not_running" and "ollama serve" in safe_detail.lower()
+                ):
+                    return _limit_lines(f"{safe_detail}\n{recovery}", max_lines=3)
             return _limit_lines(safe_detail, max_lines=3)
 
     return _limit_lines(

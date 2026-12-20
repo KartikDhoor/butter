@@ -156,6 +156,7 @@ def run_live_validation(
         fixture_dir=fixture_dir,
         search_available=search_available,
         expected_version=fastapi_version,
+        log_dir=Path(".butter") / "validation-runs",
     )
     results = runner.run_all(task_ids=task_ids, verbose=True)
 

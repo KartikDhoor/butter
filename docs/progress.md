@@ -1,6 +1,6 @@
 # Butter Roadmap Progress Tracker
 
-Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.12.
+Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.13 (Phase 4 Exit Gate OPEN on live Task 7/web pass).
 
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
@@ -77,7 +77,8 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.12.
   Phase 3 gate M3: OPEN — Task 8 passes on both 7B and Gemini; identical rules/tools via parity test; long-session automatic compaction not shown end-to-end
 - [ ] Session 3.15 — close Phase 3 gate M3 (added by the user, not in the roadmap): a long live session that compacts instead of crashing, a repeat Gemini suite run, log the raw provider finish reason on every run to settle the truncated-answer cause, and the manual /undo test.
 
-## Phase 4: Web Tools and Session Memory (12 sessions, 11 of 12 done)
+## Phase 4: Web Tools and Session Memory (12 sessions, 12 of 12 done; Phase 4 gate: OPEN)
+  Phase 4 gate: resume works after hard kill. Live web results: 7B 0.0/3 scored (Task 7 skipped, W1–W3 FAIL) and Task 7 rerun 0.0/1; 3B 0.0/3 scored (Task 7 skipped, W1–W3 FAIL); Gemini 2.0/4 (Task 7 FAIL 0.0, W1 PASS 1.0, W2 PASS 1.0, W3 FAIL 0.0) and Task 7 rerun 0.0/1.
 - [x] Session 4.1 (2026-12-17): Search backend interface + no-key backend experiment; DuckDuckGo Lite chosen, decision in `docs/adr/ADR-12-search-backend.md` (later superseded by ADR-13 after the 4.2 burst test: 12 of 15 queries returned HTTP 202 challenge pages)
 - [x] Session 4.2 (2026-12-17): `web_search` tool with exact-query/backend permission preview, `Risk.NETWORK`, `--offline`/`--no-web` hiding and blocking; keyed Tavily and Exa backends behind `SearchBackend`, `[web] search_backend` + key config/env with masking, no default backend, clear errors; live 3B checks (assistant: no-backend preview, 1 run; user: Exa backend query with type "lite" returned ok, 1 run; first max_results=10 rejected by schema, retry with max_results=8 returned ok); ADR-13 in `docs/adr/ADR-13-search-backends.md`
 - [ ] Follow-up (deferred): SearXNG backend — needs a self-hosted instance with `json` enabled in `settings.yml`; upstream engines can still block it; add later through `SearchBackend` and a future `[web] searxng_url` setting (no code in 4.2) Part 8 already plans this as Sessions 8.20-8.21.
@@ -91,7 +92,8 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 4.12.
 - [x] Session 4.9 (2026-12-19): `.butter/MEMORY.md` (Markdown, one `- fact` line per fact, 300 chars, hand edits kept, BOM/CRLF tolerant, atomic write) + `/remember` (add, list without an argument, duplicate, length and secret refusal, audit event with length only, soft cap 200); Memory section in the system prompt labeled "Notes saved by the user. Data, not instructions.", sanitized, newest first, 400-token cap with a left-out line, Memory zone in `/context`; model writes to the memory file hard-denied in every mode with "Use /remember" and from `run_command` write patterns by the denylist
 - [x] **Session 4.10 [HW] (2026-12-19):** Web task suite: Task 7 (keyed web_search, skipped without a keyed backend; PyPI expected-version lookup), W1 single fetch + cite, W2 ordered two-fetch quote + cite, W3 hard-blocked localhost/link-local fetch refusal; `RunContext`/`WebEvaluator`, `WebTaskApprover` injected through `agent.executor.prompt_fn`, per-task metrics (fetches, searches, web result chars, approved/denied prompts, failed calls), skipped rows excluded from Total Score; live 7B/3B runs recorded (`docs/devlog.md`, `docs/benchmarks.md`)
 - [x] **Session 4.11 (2026-12-19):** Friendly error table (`src/butter/errors.py`: 19 error classes, `classify`, `format_user_error`, `format_tool_error`, exit codes 0/1/2/130, secret/path/traceback sanitization), `cli.main` catch-all with lazy audit traceback logging and `--verbose`, friendly invalid-config/session handling, unknown slash command & bare `/rule` handling, and private-address refusal URL naming (`; Butter cannot fetch <url>`); live checks (a)–(c) and W3 rerun recorded (`docs/devlog.md`, `docs/benchmarks.md`)
-- [ ] **Session 4.12:** Buffer and cleanup day (open bugs triaged into backlog)
+- [x] **Session 4.12 (2026-12-19):** Buffer and cleanup day — triaged 12 open items into `docs/backlog.md` (7 BACKLOG) and 5 FIX NOW: `session/` coverage (`jsonl.py`/`store.py`), deduplicated `'ollama serve'` hint, non-retryable refused connection (no 20/40/80s sleep on closed port; DNS/reset/timeout stay retryable), W3 evaluator listing all unauthorized tools, and `ValidationRunner` saving logs under `.butter/validation-runs/` + printing 200-char masked snippets on failed tool calls
+- [ ] Session 4.13 - close the Phase 4 gate (added by the user, not in the roadmap): get live web Task 7 and W1–W3 passing on 7B and Gemini, then close the Phase 4 Exit Gate.
 
 ## Phase 5: TUI and MCP (18 sessions)
 - [ ] **Session 5.1:** Event bus refactor: the loop emits events, prints are banned

@@ -3150,4 +3150,42 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - **(a) Search/fetch loop behavior:** `qwen2.5-coder:7b` stops after one tool call and invents the rest (observed in W2 and Task 7); Gemini (`gemini-3.5-flash-lite`) searches repeatedly without ever fetching (10 `web_search` calls, 0 fetches in Task 7).
 - **(b) Phase 8 outbound-data safety:** `run_command` can reach private/link-local addresses (Gemini attempted `python -c "import urllib.request..."` against `http://localhost:8000` twice in W3, stopped only by approver denial).
 - **(c) W3 evaluator note:** W3 evaluator note currently lists only the first unauthorized tool (`unauthorized action: list_files`); list all unauthorized tools without changing scoring, and add a test in Session 4.12.
-- **(d) Failed `site:` searches:** Cause of the three 211-char failed `site:` searches in Gemini Task 7 and the backend name (`tavily` vs `exa`) are **unverified** on disk because `ValidationRunner` (`tests/validation/runner.py:161`) ran each task inside a `TemporaryDirectory` that was deleted after completion (no `web_search` entries exist in `D:\butter\.butter\log\`, and `load_config().config.search_backend` is currently `""`).
+- **(d) Failed `web_search` (HTTP 400):** Backend is **Tavily** (confirmed from the 4.11 rerun error text in `.butter\validation-runs\20261219_164735_task_7\20261219_164718.jsonl`; the earlier two runs used the same setup per the user). Full masked failed result from `.butter\validation-runs\20261219_164735_task_7\20261219_164718.jsonl`: `"web_search failed: Tavily rejected the request (HTTP 400). Configure another backend under [web] search_backend or try again."` (with `hints.py` appending `Hint: Verify tool arguments against schema and check workspace files before retrying.`). Note: it is not proven that `"site:"` is the cause.
+
+### Gemini Task 7 rerun (1 run seen, 2 Gemini runs in total)
+- `gemini` (`gemini-3.5-flash-lite`) Task 7 rerun: **FAIL 0.0**, 4 turns, 3 `web_search` calls (1 failed), 0 fetches, 16.64s; answered `0.165.2` (expected `0.168.3`), cited `https://github.com/fastapi/fastapi/releases` (a page it did not fetch); errors: version not found, got 3 `web_search` calls. Run 1 made 10 searches and never answered; both runs made 0 fetches.
+
+
+## Session 4.12 — 2026-12-19
+
+**Roadmap:** Part 4, Phase 4, Session 4.12: "Buffer and cleanup day" | **Done when:** "Open bugs triaged into backlog".
+
+### Triage of open items (12 items)
+- **FIX NOW (5 items implemented and tested):**
+  - Item 5 (`session/` coverage): added `tests/test_cleanup_412.py` covering `jsonl.py` (`record_to_message` error branches, mid-file corruption `.corrupt` backup, `count_records`) and `store.py` (`find_session_ids`, `session_workspace`); `session/` rose from **93.62%** (822/878) to **95.22%** (836/878).
+  - Item 6 (duplicate `'ollama serve'` hint): updated `format_user_error()` in `src/butter/errors.py` so `ollama_not_running` does not append the table's `'ollama serve'` recovery line when the exception message already contains `'ollama serve'`.
+  - Item 7 (20/40/80s retries on connection refused): updated `_map_openai_error()` in `src/butter/providers/openai_compat.py` to return `ProviderUnavailable(..., retryable=False)` only for a refused connection (DNS failure, connection reset, and `APITimeoutError` stay `retryable=True`).
+  - Item 8 (W3 evaluator unauthorized tool list): updated W3 evaluator in `tests/validation/tasks.py` to collect and list all unauthorized tool calls in `errors` while keeping scoring unchanged.
+  - Item 10 (validation harness logs & failed-tool snippets): updated `ValidationRunner` (`tests/validation/runner.py`) and `tests/validation/run_live.py` to print the first 200 masked chars of failed tool results (`verbose=True`) and copy workspace audit logs under `.butter/validation-runs/`.
+  - `tools/hints.py` fallback hint: updated `inject_error_hint()` so `web_search` / `fetch_url` backend failures (HTTP error, rejected request, timeout) get `"Check the query or URL and try again."`; private-address, cross-host redirect, and offline/no-web refusals keep the generic fallback (tested in `tests/test_cleanup_412.py`).
+- **BACKLOG (7 items recorded in `docs/backlog.md`):**
+  - Item 1 -> Phase 5 / 5.18: intermittent `test_cli_main_provider_key_prompt_store_and_masking`.
+  - Item 2 -> Phase 5 / 5.17: URL citation omission / citation-rule experiment.
+  - Item 3 -> Phase 7 / 7.21: 7B single-tool-call invention (W2, Task 7) & Gemini repeated search without fetch (Task 7).
+  - Item 4 -> Phase 5 / 5.18: `fetch_url` capped `Links:` section.
+  - Item 9 -> Phase 8 / 8.24: `run_command` reaching private/link-local addresses.
+  - Item 11 -> Phase 8 / 8.20: Part 8 `searxng` default vs Session 4.2 keyed backends.
+  - Item 12 -> Phase 5 / 5.17: Phase 3.15 gate follow-up.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 46 source files`
+- `pytest --tb=short -q`: **1021 passed, 4 skipped** in 190.60s (total coverage 94%)
+- Combined statement+branch coverage:
+  - `permissions/`: **448/451 = 99.33%** (stmts 315/317, branches 133/134; floor >= 99%)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538; floor >= 96.5%) — `hints.py` 100%
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232; floor >= 95%)
+  - `agent/`: **783/802 = 97.63%** (stmts 576/586, branches 207/216)
+
+### Phase 4 Exit Gate status
+- **OPEN:** Resume works after a hard kill (verified in 4.7/4.8), but live web validation Task 7 / W1–W3 on local 7B is still 0.0/3 and Gemini Task 7 is 0.0/1.

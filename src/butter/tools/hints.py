@@ -157,6 +157,26 @@ def find_error_hint(
     return None
 
 
+_WEB_BACKEND_FAILURE_RE = re.compile(
+    r"(?i)(?:"
+    r"web_search failed:"
+    r"|server returned an error \(HTTP \d{3}\)"
+    r"|request was refused or the page was not found \(HTTP \d{3}\)"
+    r"|request timed out after "
+    r"|request failed \([A-Za-z]+\)"
+    r"|unexpected HTTP status \d{3}"
+    r"|connection refused by host"
+    r"|DNS failure:"
+    r"|could not connect to host"
+    r")"
+)
+
+
+def _is_web_backend_failure(output: str) -> bool:
+    """Return True for web_search/fetch_url backend failures, not refusals."""
+    return _WEB_BACKEND_FAILURE_RE.search(output) is not None
+
+
 def inject_error_hint(
     result: ToolResult,
     tool_name: str | None = None,
@@ -183,8 +203,16 @@ def inject_error_hint(
 
     hint = find_error_hint(result.output, rules=rules)
     if not hint:
-        # Fallback hint for unspecified errors
-        hint = "Verify tool arguments against schema and check workspace files before retrying."
+        is_web_failure = _is_web_backend_failure(result.output) and (
+            tool_name in ("web_search", "fetch_url") or "web_search failed:" in result.output
+        )
+        if is_web_failure:
+            hint = "Check the query or URL and try again."
+        else:
+            # Fallback hint for unspecified errors
+            hint = (
+                "Verify tool arguments against schema and check workspace files before retrying."
+            )
 
     result.output = f"{result.output}\nHint: {hint}"
     return result

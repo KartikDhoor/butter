@@ -12,11 +12,13 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from butter.agent.loop import Agent
 from butter.core import ToolCall, ToolResult
 from butter.permissions.engine import NeedsAsk, PromptChoice, normalize_grant_host
+from butter.session.audit import mask_secrets
 from tests.validation.tasks import (
     VALIDATION_TASKS,
     RunContext,
@@ -137,11 +139,13 @@ class ValidationRunner:
         fixture_dir: Path,
         search_available: bool = True,
         expected_version: str | None = None,
+        log_dir: Path | None = None,
     ) -> None:
         self.agent_factory = agent_factory
         self.fixture_dir = fixture_dir
         self.search_available = search_available
         self.expected_version = expected_version
+        self.log_dir = log_dir
 
     def run_task(self, task: ValidationTask, verbose: bool = False) -> TaskRunResult:
         if task.requires_search_backend and not self.search_available:
@@ -194,17 +198,31 @@ class ValidationRunner:
                 if not res.ok:
                     failed_tool_calls += 1
                 if verbose:
-                    print(
+                    line = (
                         f"  [tool] {call.name}({call.arguments})"
                         f" -> ok={res.ok} ({len(res.output)} chars)"
                     )
+                    if not res.ok and res.output:
+                        snippet = " ".join(mask_secrets(res.output).split())[:200]
+                        line += f": {snippet}"
+                    print(line)
 
             start_time = time.perf_counter()
-            agent_result = agent.run(
-                user_prompt=task.prompt,
-                reset=True,
-                on_tool_activity=on_tool,
-            )
+            try:
+                agent_result = agent.run(
+                    user_prompt=task.prompt,
+                    reset=True,
+                    on_tool_activity=on_tool,
+                )
+            finally:
+                if self.log_dir is not None:
+                    src_log = workspace / ".butter" / "log"
+                    if src_log.exists():
+                        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+                        dest = self.log_dir / f"{stamp}_task_{task.id}"
+                        dest.mkdir(parents=True, exist_ok=True)
+                        for log_file in src_log.glob("*.jsonl"):
+                            shutil.copy2(log_file, dest / log_file.name)
             elapsed_s = time.perf_counter() - start_time
 
             if task.evaluate_web is not None:

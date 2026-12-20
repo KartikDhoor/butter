@@ -98,6 +98,19 @@ def _extract_error_message(exc: Exception) -> str:
     return str(exc)
 
 
+def _is_connection_refused(exc: BaseException) -> bool:
+    """Return True when the exception chain reports a refused connection."""
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        parts.append(str(current).lower())
+        current = current.__cause__ or current.__context__
+    detail = " ".join(parts)
+    return "refused" in detail or "winerror 10061" in detail or "errno 111" in detail
+
+
 def _map_openai_error(
     exc: Exception, base_url: str, model: str, api_key: str = ""
 ) -> ProviderError:
@@ -127,8 +140,16 @@ def _map_openai_error(
         ):
             return ContextOverflow(f"Context window exceeded for {model}: {detail}")
         return ProviderError(f"Bad request to {safe_url}: {detail}")
-    if isinstance(exc, (APIConnectionError, APITimeoutError)):
-        return ProviderUnavailable(f"Cannot reach OpenAI-compatible endpoint {safe_url}: {detail}")
+    if isinstance(exc, APITimeoutError):
+        return ProviderUnavailable(
+            f"Cannot reach OpenAI-compatible endpoint {safe_url}: {detail}",
+            retryable=True,
+        )
+    if isinstance(exc, APIConnectionError):
+        return ProviderUnavailable(
+            f"Cannot reach OpenAI-compatible endpoint {safe_url}: {detail}",
+            retryable=not _is_connection_refused(exc),
+        )
     if isinstance(exc, APIStatusError):
         status = getattr(exc, "status_code", None)
         if status in (401, 403):
