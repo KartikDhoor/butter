@@ -382,6 +382,15 @@ class PermissionEngine:
                 domain=domain,
             )
 
+        # 4b. MCP tools always prompt (never auto-allowed in any mode)
+        if tool.risk == Risk.MCP or getattr(tool, "is_mcp", False):
+            return NeedsAsk(
+                tool_name=tool.name,
+                risk=tool.risk,
+                preview=preview,
+                options=("y", "n", "e", "x"),
+            )
+
         # 5. Standing config rules (allowed_command_prefixes for exec/run_command)
         if tool.risk == Risk.EXEC and self.allowed_command_prefixes:
             command_str = str(args.get("command", "")).strip()
@@ -441,6 +450,12 @@ class PermissionEngine:
         if choice == "x":
             return Decision(allowed=False, reason="user-denied: stop task", stop_task=True)
         if choice == "a":
+            if tool.risk == Risk.MCP or getattr(tool, "is_mcp", False):
+                return Decision(
+                    allowed=True,
+                    reason="user-allowed: once (blanket MCP grant not permitted)",
+                    remember=False,
+                )
             if tool.risk == Risk.NETWORK:
                 if tool.name == "fetch_url" and domain:
                     self.domain_grants.add(domain)

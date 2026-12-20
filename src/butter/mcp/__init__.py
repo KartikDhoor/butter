@@ -1,5 +1,12 @@
 """Butter MCP client package (stdio transport, optional `mcp` extra)."""
 
+from butter.mcp.client import (
+    BUILTIN_TOOL_NAMES,
+    McpRemoteToolInfo,
+    McpSdkMissingError,
+    McpStdioClient,
+    McpToolAdapter,
+)
 from butter.mcp.config import (
     McpConfigError,
     McpServerConfig,
@@ -9,9 +16,14 @@ from butter.mcp.config import (
 from butter.mcp.loop import McpEventLoop
 
 __all__ = [
+    "BUILTIN_TOOL_NAMES",
     "McpConfigError",
     "McpEventLoop",
+    "McpRemoteToolInfo",
+    "McpSdkMissingError",
     "McpServerConfig",
+    "McpStdioClient",
+    "McpToolAdapter",
     "build_server_env",
     "load_mcp_config",
 ]

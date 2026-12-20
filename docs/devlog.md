@@ -3405,3 +3405,27 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
+
+
+## Session 5.11 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 5, Session 5.11: "MCP stdio client: connect, `list_tools`, convert to Butter tools" | **Done when:** "Real filesystem MCP server lists tools".
+
+### What happened
+- Added `src/butter/mcp/client.py` (exported in `src/butter/mcp/__init__.py`) with:
+  - Lazy `mcp` SDK import (`_import_mcp_sdk()`) raising `McpSdkMissingError` (`pip install "butter[mcp]"`) when the optional extra is not installed.
+  - `McpStdioClient` (`connect()`, `list_tools()`, `to_butter_tools()`, `call_tool()`, `close()`) running over `McpEventLoop` with `build_server_env()` subprocess env isolation and `tools_allow` filtering.
+  - `McpToolAdapter` (`is_mcp = True`, `untrusted_output = True`) namespacing tools as `<server>__<tool>`, rejecting collisions with `BUILTIN_TOOL_NAMES`, assigning `Risk.NETWORK` when `network=true`, `Risk.READ` only when `network=false` and in `readonly_tools`, and `Risk.MCP` otherwise.
+- Updated `src/butter/permissions/engine.py` so MCP tools (`Risk.MCP` or `is_mcp=True`) always prompt (`options=("y", "n", "e", "x")`) and never auto-allow or record session grants, even in `trusted` mode.
+- Added deterministic Python stdio JSON-RPC 2.0 test server `tests/fixtures/mcp_test_server.py` and `tests/test_mcp_client.py` (3 tests covering missing SDK error, real subprocess stdio `connect`/`list_tools`/env isolation/`PermissionEngine` always-prompt, and `network=true` overriding `readonly_tools` + `tools_allow`).
+- Note: live `@modelcontextprotocol/server-filesystem` check is deferred to a user shell HANDOFF (`pip install -e ".[mcp]"` + first `npx` download).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 57 source files`
+- `pytest --tb=short -q`: **1071 passed, 3 skipped** in 184.31s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **1992/2042 = 97.55%** (stmts 1477/1504, branches 515/538)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **799/814 = 98.16%** (stmts 593/602, branches 206/212)
