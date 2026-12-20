@@ -3617,3 +3617,20 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1088 passed, 3 skipped** in 137.68s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+## Session 6.6 — 2026-12-20
+
+**Roadmap:** Part 4, Phase 6, Session 6.6: "GitHub Actions CI (Windows + Linux)" | **Done when:** "Badge green" (not runnable here; see below).
+
+### What happened
+- Added `.github/workflows/ci.yml`: matrix `windows-latest` + `ubuntu-latest`, Python 3.11/3.12/3.13, installs `.[dev,mcp]`, runs `ruff check . --no-cache`, `mypy src/butter --no-incremental --no-sqlite-cache`, `pytest --tb=short -q --cov=butter --cov-report=term-missing --cov-report=json`, then `python scripts/check_coverage.py coverage.json`.
+- Added `scripts/check_coverage.py`: reads `coverage.json` and enforces gates `permissions >= 99.0`, `tools >= 96.5`, `session >= 95.0`. Ran locally: PASS 99.36%, 97.63%, 95.22% (exit 0).
+- Added `CONTRIBUTING.md` (dev setup, checks, coverage gates, code style, ADR process, commit process, reporting).
+- Validated the workflow YAML locally: `actionlint` is not installed; parsed with PyYAML in a temp venv -> `YAML OK jobs: ['test']`, matrix `windows-latest`/`ubuntu-latest` x `3.11`/`3.12`/`3.13`.
+- **Not verified:** the workflow has not run on GitHub Actions. TODO(user): push a branch and confirm the badge/checks after the first run.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1088 passed, 3 skipped** in 139.64s
+- Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
