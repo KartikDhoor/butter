@@ -3655,3 +3655,29 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
 - `pytest --tb=short -q`: **1096 passed, 3 skipped** in 134.87s
 - Coverage gates: `permissions/` **99%**, `tools/` **98%**, `session/` **95%**, `agent/` **98%**
+
+
+## Session 6.8 — 2026-12-25
+
+**Roadmap:** Part 4, Phase 6, Session 6.8: "VS Code extension skeleton (launches Butter in terminal)" | **Done when:** "Extension runs in the debug host" / "compiles, tests pass, and a .vsix builds locally".
+
+### What happened
+- Created `vscode-extension/` (`package.json`, `package-lock.json`, `tsconfig.json`, `.vscodeignore`, `.gitignore`, `src/butterTerminal.ts`, `src/extension.ts`, `src/test/extension.test.ts`).
+- Implemented `butter.openTerminal` ("Butter: Open Terminal") creating or reusing a `"Butter"` terminal and sending `butter [--workspace <quoted-path>]`.
+- Added 3 Node `node:test` unit tests in `vscode-extension/src/test/extension.test.ts` covering command quoting, terminal creation, and terminal reuse.
+- Logged the two deferred MCP items (start-up `TimeoutError` message, `/undo` note for MCP tools) in `docs/backlog.md`.
+- Left `publisher` (`TODO-user-publisher`) and `license` (`TODO(user)`) as `TODO(user)` placeholders. Live VS Code Extension Development Host launch is `TODO(user)`.
+
+### Verification & Test Coverage
+- `npm ci --offline`: `added 290 packages, and audited 291 packages in 29s` (`found 0 vulnerabilities`)
+- `npm run compile` (`tsc -p ./`) and `npm run lint` (`tsc --noEmit -p ./`): passed (exit 0)
+- `npm test` (`node --test out/test/extension.test.js`): `tests 3, pass 3, fail 0`
+- `npx --no-install @vscode/vsce package --allow-missing-repository -o "%TEMP%\butter-vscode-0.1.0.vsix"`: `DONE Packaged: C:\Users\Laptop\AppData\Local\Temp\butter-vscode-0.1.0.vsix (7 files, 4.21 KB)`
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1096 passed, 3 skipped** in 148.25s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2059/2109 = 97.63%** (stmts 1528/1555, branches 531/554)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)

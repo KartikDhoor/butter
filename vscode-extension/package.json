@@ -1,0 +1,38 @@
+{
+  "name": "butter-vscode",
+  "displayName": "Butter AI Coding Agent",
+  "description": "Launch and interact with Butter in VS Code.",
+  "version": "0.1.0",
+  "publisher": "TODO-user-publisher",
+  "license": "TODO(user)",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:butter.openTerminal"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "butter.openTerminal",
+        "title": "Butter: Open Terminal"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "lint": "tsc --noEmit -p ./",
+    "test": "node --test out/test/extension.test.js",
+    "package": "vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.7.0"
+  }
+}

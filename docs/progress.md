@@ -124,7 +124,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.8 (Phase
 - [x] **Session 6.5 (2026-12-20):** Windows install script (`scripts/install-windows.ps1`, tested into temp dir with wheel) + `docs/troubleshooting.md`
 - [x] **Session 6.6 (2026-12-20):** GitHub Actions CI (`.github/workflows/ci.yml`, Windows + Linux, Python 3.11-3.13) + `scripts/check_coverage.py` + `CONTRIBUTING.md`; YAML parsed locally, real CI run not possible here
 - [x] **Session 6.7 (2026-12-20):** VS Code `tasks.json` integration + `--file` / `--selection` flags (live `--file` run verified; VS Code UI run TODO(user))
-- [ ] **Session 6.8:** VS Code extension skeleton (launches Butter in terminal)
+- [x] **Session 6.8 (2026-12-25):** VS Code extension skeleton in `vscode-extension/` (`butter.openTerminal` command; compiled, linted, 3/3 unit tests passed, `.vsix` built in `%TEMP%`; debug host run `TODO(user)`)
 - [ ] **Session 6.9:** Extension: ask-about-selection, open-Butter-terminal, diff view for backups
 - [ ] **Session 6.10:** Security review checklist run-through; fix findings (`docs/security.md`)
 - [ ] **Session 6.11 [HW]:** Beta with 3 friends on different hardware

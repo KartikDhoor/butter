@@ -16,3 +16,7 @@ Items deferred or recorded for future versions per product roadmap.
 - **[BACKLOG — Phase 8 / Session 8.24]** `run_command` can reach private/link-local addresses (Gemini attempted `python -c "import urllib.request..."` against `localhost` in W3): handle under Phase 8 outbound-data safety.
 - **[BACKLOG — Phase 8 / Session 8.20]** Part 8's `searxng` default conflicts with Session 4.2's keyed Tavily/Exa backends and no default: reconcile Part 8 Section 11A/13 when implementing SearXNG.
 - **[BACKLOG — Phase 5 / Session 5.17]** Phase 3.15 gate follow-up (long-session compaction, repeat Gemini suite, raw finish reasons, manual `/undo` test): carry into Phase 5.17 `[HW]` validation.
+
+## Deferred MCP Items (from Session 5.13–5.16 Live Checks)
+- **[BACKLOG — Phase 6 / future]** Start-up `TimeoutError` message: `McpManager._connect_one()` catches `TimeoutError` and records `status="failed"` with `TimeoutError: ` (empty detail); format a friendly `timed out after Ns` message.
+- **[BACKLOG — Phase 6 / future]** `/undo` note for MCP tools: `/undo` only restores `BackupStore` entries from built-in `write_file`/`edit_file`; emit a clear note when MCP tools perform external writes.
