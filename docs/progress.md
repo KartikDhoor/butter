@@ -126,7 +126,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.8 (Phase
 - [x] **Session 6.7 (2026-12-20):** VS Code `tasks.json` integration + `--file` / `--selection` flags (live `--file` run verified; VS Code UI run TODO(user))
 - [x] **Session 6.8 (2026-12-25):** VS Code extension skeleton in `vscode-extension/` (`butter.openTerminal` command; compiled, linted, 3/3 unit tests passed, `.vsix` built in `%TEMP%`; debug host run `TODO(user)`)
 - [x] **Session 6.9 (2026-12-25):** Extension: `butter.askSelection` (`--file`/`--selection` + workspace guard), `butter.openTerminal`, and `butter.diffLatestBackup` (sample-project unit tests + `.vsix` built in `%TEMP%`; live VS Code UI `TODO(user)`)
-- [ ] **Session 6.10:** Security review checklist run-through; fix findings (`docs/security.md`)
+- [x] **Session 6.10 (2026-12-25):** Security review checklist run-through signed off in `docs/security.md`; fixed mid-write crash atomicity (`_atomic_write_text` in `fs_write.py`) + `tests/test_security_review.py`
 - [ ] **Session 6.11 [HW]:** Beta with 3 friends on different hardware
 - [ ] **Session 6.12:** Fix top beta issues
 - [ ] **Session 6.13:** Release candidate: version bump, changelog, LICENSE, tag `v1.0.0-rc1`

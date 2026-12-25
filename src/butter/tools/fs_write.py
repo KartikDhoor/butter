@@ -10,6 +10,9 @@ Per Part 2 Section 6.2 (T4: write_file) & Part 3 Section 8.5:
 from __future__ import annotations
 
 import difflib
+import os
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from butter.core import Risk, ToolResult
@@ -20,6 +23,29 @@ from butter.tools.base import Tool
 MAX_WRITE_CONTENT_BYTES = 200 * 1024  # 200 KB per Part 2 Section 6.2
 PREVIEW_NEW_FILE_LINES = 40
 PREVIEW_DIFF_LINES = 60
+
+
+def _atomic_write_text(target: Path, content: str) -> None:
+    """Write UTF-8 text atomically via a sibling temp file + os.replace()."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=str(target.parent),
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _render_unified_diff(
@@ -135,8 +161,7 @@ class WriteFileTool(Tool):
             )
 
         backup_entry = self.backup_store.create_backup(target, tool_name=self.name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        _atomic_write_text(target, content)
 
         relpath = target.relative_to(self.guard.root).as_posix()
         return ToolResult(
@@ -252,7 +277,7 @@ class EditFileTool(Tool):
 
         backup_entry = self.backup_store.create_backup(target, tool_name=self.name)
         updated_text = current_text.replace(old_text, new_text, 1)
-        target.write_text(updated_text, encoding="utf-8")
+        _atomic_write_text(target, updated_text)
 
         relpath = target.relative_to(self.guard.root).as_posix()
         diff_str = _render_unified_diff(relpath, current_text, updated_text)

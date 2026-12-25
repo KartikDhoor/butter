@@ -3706,3 +3706,23 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2059/2109 = 97.63%** (stmts 1528/1555, branches 531/554)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)
+
+
+## Session 6.10 — 2026-12-25
+
+**Roadmap:** Part 4, Phase 6, Session 6.10: "Security review checklist run-through; fix findings" | **Done when:** "Checklist signed off in `docs/security.md`".
+
+### What happened
+- Ran the 14-item Permission System Security Review Checklist (Part 5 Section 4) plus live MCP and web findings against the codebase and wrote `docs/security.md`.
+- **Finding fixed (Item 14):** `WriteFileTool.execute()` and `EditFileTool.execute()` in `src/butter/tools/fs_write.py` previously called `target.write_text(...)` directly, which truncates an existing file before writing; added `_atomic_write_text()` (`tempfile.mkstemp()` + `os.fsync()` + `os.replace()` with `.tmp` cleanup on error).
+- Added `tests/test_security_review.py` (2 tests: crash-injection mid-write leaving original file + backup intact with zero `.tmp` leftovers, and AST/line scan confirming `.execute(` appears only at `tools/executor.py:166`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1098 passed, 3 skipped** in 141.76s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2075/2127 = 97.56%** (stmts 1544/1573, branches 531/554)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)
