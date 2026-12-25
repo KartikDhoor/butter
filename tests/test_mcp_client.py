@@ -111,7 +111,13 @@ def test_stdio_client_connect_list_tools_env_isolation_and_permissions(
         try:
             tools = client.to_butter_tools()
             by_name = {t.name: t for t in tools}
-            assert set(by_name.keys()) == {"demo__echo", "demo__read_note", "demo__env_dump"}
+            assert set(by_name.keys()) == {
+                "demo__echo",
+                "demo__read_note",
+                "demo__env_dump",
+                "demo__slow_tool",
+                "demo__big_output",
+            }
             assert by_name["demo__echo"].risk == Risk.MCP
             assert by_name["demo__read_note"].risk == Risk.READ
             assert by_name["demo__echo"].untrusted is True
