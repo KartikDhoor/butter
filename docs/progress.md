@@ -130,7 +130,7 @@ Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.8 (Phase
 - [ ] **Session 6.11 [HW]:** Beta with 3 friends on different hardware
 - [ ] **Session 6.12:** Fix top beta issues
 - [ ] **Session 6.13:** Release candidate: version bump, changelog, LICENSE, tag `v1.0.0-rc1` (prepared: version bumped to `1.0.0rc1` in `src/butter/__init__.py` with dynamic `pyproject.toml`, `CHANGELOG.md` created, `LICENSE` checked — 3-line MIT placeholder; tag `v1.0.0-rc1` `TODO(user)`)
-- [ ] **Session 6.14:** Release `v1.0.0` + launch post (ships Butter v1.0)
+- [ ] **Session 6.14:** Release `v1.0.0` + launch post (ships Butter v1.0) (drafted `docs/launch-post.md` and `docs/release-checklist.md`; release `TODO(user)`)
 
 ## After v1.0 (planned, not scheduled)
 

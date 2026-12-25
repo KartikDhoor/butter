@@ -3751,3 +3751,16 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `permissions/`: **99.36% (465/468)** (gate >= 99.0%)
   - `tools/`: **97.56% (2076/2128)** (gate >= 96.5%)
   - `session/`: **95.22% (836/878)** (gate >= 95.0%)
+
+
+## Session 6.14 — 2026-12-25
+
+**Roadmap:** Part 4, Phase 6, Session 6.14: "Release v1.0.0 + launch post" | **Done when:** "Published" (draft only; no release or publish performed).
+
+### What happened
+- Drafted `docs/launch-post.md` with `TODO(user):` placeholders for repository URL, PyPI link, and terminal recording.
+- Drafted `docs/release-checklist.md` covering pre-release verification gates, open `TODO(user)` items (6.11/6.12 beta, full `LICENSE` text, VS Code debug-host check), `v1.0.0-rc1` tagging, and final `v1.0.0` release steps.
+- Tracker box left unchecked because Butter v1.0.0 has not been published (`TODO(user)`).
+
+### Verification & Test Coverage
+- Docs-only session; re-running `ruff`, `mypy`, `pytest`, and coverage gates before committing.
