@@ -139,7 +139,7 @@ Status: deferred; not started
 Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory, run local models through llama.cpp, and let Butter notice and recover from its own failures. No vector DB, no planner, no heavy new dependencies.
 
 ### Block A: Memory (searchable, editable, bounded)
-- [ ] **Session 7.1:** Markdown memory store: one file per fact in `.butter/memory/`, atomic writes, stable ids, 300-char limit, secret rejection
+- [x] **Session 7.1 (2026-12-25):** Markdown memory store: one file per fact in `.butter/memory/`, atomic writes, stable ids, 300-char limit, secret rejection
 - [ ] **Session 7.2:** SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex`
 - [ ] **Session 7.3:** `memory` tool (`remember` / `recall` / `update` / `forget`), `/memory` and `/remember` commands, `MEMORY.md` migration
 - [ ] **Session 7.4 [HW]:** Auto-recall injection and the Memory zone (400-token cap, `--no-memory-inject`, untrusted label); measure turn-1 prompt

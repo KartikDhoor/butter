@@ -3770,3 +3770,26 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - Updated `_atomic_write_text()` in `src/butter/tools/fs_write.py` to copy `os.stat(target).st_mode` on existing files and apply `0o666 & ~umask` on new files instead of `mkstemp`'s `0o600`.
 - Added tests in `tests/test_security_review.py`: CRLF/BOM preservation, fsync temp cleanup, Windows locked-target (`@pytest.mark.skipif(sys.platform != "win32")`), POSIX mode/umask (`@pytest.mark.skipif(sys.platform == "win32")`), and security item 12 (`.butter/.gitignore` keeping backups and logs untracked in `git status`).
 - Documented the `run_command` localhost/private-address limitation in `README.md` (`## Honest limitations`) and added open gates (`3.15`, `4.13`, `5.9` manual, `5.17`) as release blockers in `docs/release-checklist.md`.
+
+
+## Session 7.1 — 2026-12-25
+
+**Roadmap:** Part 7 §8, Session 7.1: "Markdown memory store" | **Done when:** `add()`/`get()`/`update()`/`delete()` round-trip, monotonic IDs, duplicate normalization, 300-char & secret rejection, crash-injection atomicity.
+
+### What happened
+- Converted `src/butter/memory.py` into package `src/butter/memory/` (`__init__.py`, `legacy.py` preserving 4.9 `MEMORY.md` compatibility until Session 7.3 migration, and `store.py`).
+- Implemented `Fact` and `MarkdownMemoryStore` in `src/butter/memory/store.py`:
+  - Stores one markdown file per fact (`NNNN-slug.md` under `.butter/memory/`) with `---` front matter (`id`, `created`, `updated`, `source`, `tags`, `hits`, `last_used`) and hand-written CRLF/BOM-tolerant parser.
+  - Enforces 300-character body limit, secret-pattern rejection via `mask_secrets`, front-matter delimiter (`---`) rejection, tag limits (max 5 tags, 24 chars each), normalized duplicate detection, monotonic `.next_id` allocation under an `O_EXCL` lock file, and atomic writes (`O_EXCL` temp file + `os.fsync` + `os.replace`).
+- Added `memory >= 95.0` coverage gate to `scripts/check_coverage.py` and `.github/workflows/ci.yml`.
+- Added 9 unit/crash/concurrency tests in `tests/test_memory_store.py`.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 60 source files`
+- `pytest --tb=short -q`: **1111 passed, 4 skipped** in 149.73s
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.36% (465/468)** (gate >= 99.0%)
+  - `tools/`: **97.57% (2091/2143)** (gate >= 96.5%)
+  - `session/`: **95.22% (836/878)** (gate >= 95.0%)
+  - `memory/`: **97.14% (509/524)** (gate >= 95.0%)
