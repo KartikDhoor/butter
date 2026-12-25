@@ -195,6 +195,12 @@ def create_parser() -> argparse.ArgumentParser:
         help="Attach selected editor text as context for the task or first prompt.",
     )
     parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        default=False,
+        help="Delete and rebuild .butter/index.db from files (with 'butter reindex').",
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default=None,
@@ -1896,6 +1902,19 @@ def main(argv: list[str] | None = None) -> int:
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
     log_ws = ws_path or Path.cwd().resolve()
+    if args.task == "reindex":
+        from butter.memory import MarkdownMemoryStore, MemoryIndex
+
+        mem_store = MarkdownMemoryStore(log_ws)
+        mem_index = MemoryIndex(mem_store)
+        stats = mem_index.reindex(rebuild=bool(args.rebuild))
+        for notice in mem_index.notices:
+            print(f"[memory] {notice}")
+        print(
+            f"Reindexed {stats.total} fact(s) "
+            f"(indexed={stats.indexed}, removed={stats.removed}, unchanged={stats.unchanged})."
+        )
+        return 0
     try:
         flags: dict[str, Any] = {}
         if args.provider is not None:

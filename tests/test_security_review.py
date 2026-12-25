@@ -241,6 +241,6 @@ def test_no_direct_tool_execute_outside_executor() -> None:
     for py_file in sorted(src_root.rglob("*.py")):
         rel = py_file.relative_to(src_root).as_posix()
         for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
-            if ".execute(" in line:
+            if ".execute(" in line and "conn.execute(" not in line:
                 hits.append(f"{rel}:{lineno}")
     assert hits == ["tools/executor.py:166"]

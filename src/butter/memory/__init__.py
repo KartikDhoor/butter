@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from butter.memory.index import MemoryIndex, MemorySearchResult, ReindexStats
 from butter.memory.legacy import (
     CHARS_PER_TOKEN,
     FILE_HEADER,
@@ -32,7 +33,10 @@ __all__ = [
     "MarkdownMemoryStore",
     "MemoryError",
     "MemoryFact",
+    "MemoryIndex",
+    "MemorySearchResult",
     "MemoryStore",
+    "ReindexStats",
     "SOFT_FACT_CAP",
     "estimate_tokens",
     "format_memory_list",

@@ -105,12 +105,8 @@ def _parse_inline_list(raw: str) -> tuple[str, ...]:
     return (text,) if text else ()
 
 
-def parse_fact_file(path: Path) -> Fact | None:
-    """Parse one `NNNN-slug.md` file. Return None on malformed front matter."""
-    try:
-        raw = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return None
+def parse_fact_text(raw: str, path: Path | None = None) -> Fact | None:
+    """Parse markdown front matter and body text into a Fact."""
     lines = raw.splitlines()
     if not lines or lines[0].strip() != "---":
         return None
@@ -151,6 +147,15 @@ def parse_fact_file(path: Path) -> Fact | None:
         last_used=meta.get("last_used", ""),
         path=path,
     )
+
+
+def parse_fact_file(path: Path) -> Fact | None:
+    """Parse one `NNNN-slug.md` file. Return None on malformed front matter."""
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    return parse_fact_text(raw, path=path)
 
 
 def format_fact_file(fact: Fact) -> str:

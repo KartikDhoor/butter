@@ -3793,3 +3793,25 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **97.57% (2091/2143)** (gate >= 96.5%)
   - `session/`: **95.22% (836/878)** (gate >= 95.0%)
   - `memory/`: **97.14% (509/524)** (gate >= 95.0%)
+
+
+## Session 7.2 — 2026-12-25
+
+**Roadmap:** Part 7 §8, Session 7.2: "SQLite FTS5 index (derived)" | **Done when:** prefix search (`serv` -> `server`), hand-edit auto-pickup, delete/truncate corruption recovery with notice, `butter reindex [--rebuild]`, 500-fact reindex benchmark.
+
+### What happened
+- Implemented `MemoryIndex`, `MemorySearchResult`, `ReindexStats`, and `build_fts_query()` in `src/butter/memory/index.py` backed by `<workspace>/.butter/index.db` (`facts_fts` FTS5 table + `files` SHA-256 tracking table).
+- Added incremental hash-based `reindex(rebuild=False)`, lazy `reindex()` on `search()`, `bm25(facts_fts, 2.0, 1.0)` tag-weighted ranking, FTS5-safe quoted prefix OR queries, and `DatabaseError` corruption recovery (`index.db` -> `index.db.bad` with notice).
+- Wired `butter reindex [--rebuild]` into `src/butter/cli.py`.
+- Updated `test_no_direct_tool_execute_outside_executor` in `tests/test_security_review.py` to exclude `sqlite3`'s `conn.execute(`.
+- Added 7 tests in `tests/test_memory_index.py` (prefix search, hand-edit pickup, delete/truncate recovery, special-character queries, tag weighting, 500-fact reindex `< 5.0s` cold / `< 3.0s` warm on Windows NTFS, and `cli.main()` `butter reindex [--rebuild]`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 61 source files`
+- `pytest --tb=short -q`: **1118 passed, 4 skipped** in 150.57s
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.36% (465/468)** (gate >= 99.0%)
+  - `tools/`: **97.57% (2091/2143)** (gate >= 96.5%)
+  - `session/`: **95.22% (836/878)** (gate >= 95.0%)
+  - `memory/`: **95.37% (680/713)** (gate >= 95.0%)

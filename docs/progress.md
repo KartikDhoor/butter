@@ -140,7 +140,7 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 
 ### Block A: Memory (searchable, editable, bounded)
 - [x] **Session 7.1 (2026-12-25):** Markdown memory store: one file per fact in `.butter/memory/`, atomic writes, stable ids, 300-char limit, secret rejection
-- [ ] **Session 7.2:** SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex`
+- [x] **Session 7.2 (2026-12-25):** SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex`
 - [ ] **Session 7.3:** `memory` tool (`remember` / `recall` / `update` / `forget`), `/memory` and `/remember` commands, `MEMORY.md` migration
 - [ ] **Session 7.4 [HW]:** Auto-recall injection and the Memory zone (400-token cap, `--no-memory-inject`, untrusted label); measure turn-1 prompt
 - [ ] **Session 7.5:** Memory hygiene: save rules, 3 saves per task, hit counters, `/memory prune`, 200-fact soft cap
