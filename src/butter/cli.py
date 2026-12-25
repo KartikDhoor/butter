@@ -209,6 +209,13 @@ def create_parser() -> argparse.ArgumentParser:
         help="Delete and rebuild .butter/index.db from files (with 'butter reindex').",
     )
     parser.add_argument(
+        "--no-memory-inject",
+        dest="memory_inject",
+        action="store_false",
+        default=None,
+        help="Disable automatic memory injection into the prompt.",
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default=None,
@@ -420,6 +427,9 @@ def build_agent(
     search_backend: str = "",
     tavily_api_key: str = "",
     exa_api_key: str = "",
+    memory_inject: bool = True,
+    memory_max_inject: int = 3,
+    memory_floor: float = 0.0,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -481,6 +491,9 @@ def build_agent(
             preset_name=preset.name,
             offline=offline,
             no_web=no_web,
+            memory_inject=memory_inject,
+            memory_max_inject=memory_max_inject,
+            memory_floor=memory_floor,
         ),
         workspace_root=guard.root,
         rules_loader=active_rules,
@@ -1231,13 +1244,18 @@ def _agent_status_footer(agent: Agent) -> str:
     tokens_now = agent.token_estimator.estimate_messages(
         agent.messages, tools=agent._visible_tools(), model=model_now
     )
-    return format_status_footer(
+    footer = format_status_footer(
         tokens_used=tokens_now,
         window_tokens=agent.config.context_window_tokens,
         mode=mode_now,
         provider_name=agent.provider.name,
         model_name=model_now,
     )
+    inj = getattr(agent, "_last_memory_injection", None)
+    if inj is not None and getattr(inj, "injected_count", 0) > 0:
+        n = inj.injected_count
+        footer += f" | {n} recalled fact{'s' if n != 1 else ''} · {inj.tokens} tok"
+    return footer
 
 
 def run_interactive_chat(
@@ -1652,7 +1670,10 @@ def _run_interactive_chat_impl(
             return
         if agent.memory_store.delete(fact_id):
             agent.memory_index.reindex()
-            print(f"[memory] Forgot fact #{fact_id}.")
+            print(
+                f"[memory] Forgot fact #{fact_id}. "
+                "Note: earlier turns may still contain it; use /new to start a fresh session."
+            )
         else:
             print(f"[memory] Fact #{fact_id} not found.")
 
@@ -2063,6 +2084,8 @@ def main(argv: list[str] | None = None) -> int:
             flags["no_web"] = args.no_web
         if args.ollama_url is not None:
             flags["ollama_url"] = args.ollama_url
+        if args.memory_inject is not None:
+            flags["memory_inject"] = args.memory_inject
         try:
             loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
         except (
@@ -2122,6 +2145,9 @@ def main(argv: list[str] | None = None) -> int:
                 search_backend=loaded_cfg.config.search_backend,
                 tavily_api_key=loaded_cfg.config.tavily_api_key,
                 exa_api_key=loaded_cfg.config.exa_api_key,
+                memory_inject=loaded_cfg.config.memory_inject,
+                memory_max_inject=loaded_cfg.config.memory_max_inject,
+                memory_floor=loaded_cfg.config.memory_floor,
             )
         except ProviderError as exc:
             kind = classify(exc)

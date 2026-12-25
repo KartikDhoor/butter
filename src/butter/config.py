@@ -38,6 +38,9 @@ class ButterConfig:
     search_backend: str = ""
     tavily_api_key: str = ""
     exa_api_key: str = ""
+    memory_inject: bool = True
+    memory_max_inject: int = 3
+    memory_floor: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,15 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "search_backend": str,
     "tavily_api_key": str,
     "exa_api_key": str,
+    "memory_inject": bool,
+    "memory_max_inject": int,
+    "memory_floor": float,
+}
+
+_MEMORY_FIELDS: dict[str, str] = {
+    "inject": "memory_inject",
+    "max_inject": "memory_max_inject",
+    "floor": "memory_floor",
 }
 
 _WEB_FIELDS: tuple[str, ...] = (
@@ -84,6 +96,12 @@ def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
             raw = web.get(key)
             if raw is not None:
                 values[key] = raw
+    memory = data.get("memory")
+    if isinstance(memory, dict):
+        for sub_key, field_key in _MEMORY_FIELDS.items():
+            raw = memory.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
     return values
 
 

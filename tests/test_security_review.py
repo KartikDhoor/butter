@@ -234,6 +234,9 @@ def test_butter_dir_auto_gitignored_keeps_backups_and_logs_untracked(
     assert lines == ["?? tracked.txt"]
 
 
+_SQLITE_CONN_MODULES = frozenset({"memory/index.py"})
+
+
 def test_no_direct_tool_execute_outside_executor() -> None:
     """Every tool.execute() call in src/butter must live in tools/executor.py."""
     src_root = Path(__file__).resolve().parent.parent / "src" / "butter"
@@ -241,19 +244,29 @@ def test_no_direct_tool_execute_outside_executor() -> None:
     for py_file in sorted(src_root.rglob("*.py")):
         rel = py_file.relative_to(src_root).as_posix()
         for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
-            if ".execute(" in line and "conn.execute(" not in line:
+            if ".execute(" in line:
+                if rel in _SQLITE_CONN_MODULES and "conn.execute(" in line:
+                    continue
                 hits.append(f"{rel}:{lineno}")
     assert hits == ["tools/executor.py:180"]
 
 
 def test_direct_tool_execute_scan_catches_tool_execute_calls() -> None:
-    """The executor scan rule catches tool.execute() while ignoring conn.execute()."""
+    """Scan rule catches tool.execute() while allowing conn.execute() only in sqlite modules."""
     sample_lines = [
-        "conn.execute('SELECT 1')",
-        "tool.execute(args)",
-        "self.execute(call)",
+        ("memory/index.py", "conn.execute('SELECT 1')"),
+        ("tools/memory.py", "conn.execute('SELECT 1')"),
+        ("tools/memory.py", "tool.execute(args)"),
+        ("agent/loop.py", "self.execute(call)"),
     ]
     caught = [
-        line for line in sample_lines if ".execute(" in line and "conn.execute(" not in line
+        f"{rel}:{line}"
+        for rel, line in sample_lines
+        if ".execute(" in line
+        and not (rel in _SQLITE_CONN_MODULES and "conn.execute(" in line)
     ]
-    assert caught == ["tool.execute(args)", "self.execute(call)"]
+    assert caught == [
+        "tools/memory.py:conn.execute('SELECT 1')",
+        "tools/memory.py:tool.execute(args)",
+        "agent/loop.py:self.execute(call)",
+    ]

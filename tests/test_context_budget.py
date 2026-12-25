@@ -74,6 +74,7 @@ def test_agent_calibrates_from_provider_usage_and_computes_budget(tmp_path: Path
         "Rules",
         "Tool definitions",
         "Memory",
+        "Pinned checklist",
         "Output reserve",
         "Conversation history",
     ]

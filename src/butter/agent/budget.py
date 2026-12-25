@@ -246,7 +246,13 @@ def compute_context_budget(
             history_parts.append(json.dumps(tc.arguments, default=str))
     history_text = "\n".join(history_parts)
 
-    memory_text = agent.memory.render_for_prompt()
+    memory_text = ""
+    last_inj = getattr(agent, "_last_memory_injection", None)
+    last_inj_text = getattr(last_inj, "text", None) if last_inj is not None else None
+    if isinstance(last_inj_text, str) and last_inj_text:
+        memory_text = last_inj_text
+    else:
+        memory_text = agent.memory.render_for_prompt()
     memory_used = estimator.estimate_text(memory_text, model=model_name)
     sys_used = estimator.estimate_text(system_text, model=model_name)
     rules_used = estimator.estimate_text(rules_text, model=model_name)
@@ -257,10 +263,19 @@ def compute_context_budget(
     sys_budget = round(window * 0.10)
     rules_budget = min(RULES_BUDGET_CAP_TOKENS, round(window * 0.18))
     tools_budget = round(window * 0.12)
+    memory_budget = min(MEMORY_BUDGET_TOKENS, round(window * 0.06))
+    pinned_budget = min(150, round(window * 0.02))
     history_budget = max(
         0,
         window
-        - (sys_budget + rules_budget + tools_budget + MEMORY_BUDGET_TOKENS + output_reserve),
+        - (
+            sys_budget
+            + rules_budget
+            + tools_budget
+            + memory_budget
+            + pinned_budget
+            + output_reserve
+        ),
     )
 
     zones = (
@@ -272,8 +287,14 @@ def compute_context_budget(
         ContextBudgetZone(
             "Memory",
             memory_used,
-            MEMORY_BUDGET_TOKENS,
+            memory_budget,
             (memory_used / window) * 100.0,
+        ),
+        ContextBudgetZone(
+            "Pinned checklist",
+            0,
+            pinned_budget,
+            0.0,
         ),
         ContextBudgetZone(
             "Output reserve", output_reserve, output_reserve, (output_reserve / window) * 100.0

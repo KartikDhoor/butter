@@ -20,20 +20,13 @@ from butter.agent.budget import (
     compact_messages,
 )
 from butter.agent.prompts import build_system_prompt
-from butter.core import Message, Risk, ToolCall, ToolResult, sanitize_untrusted
-from butter.memory import (
-    LABEL as MEMORY_LABEL,
-)
-from butter.memory import (
-    MAX_PROMPT_TOKENS as MEMORY_MAX_PROMPT_TOKENS,
-)
+from butter.core import Message, Risk, ToolCall, ToolResult
 from butter.memory import (
     MarkdownMemoryStore,
     MemoryIndex,
+    MemoryInjectionResult,
     MemoryStore,
-)
-from butter.memory import (
-    estimate_tokens as estimate_memory_tokens,
+    inject_memories,
 )
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
@@ -71,6 +64,9 @@ class AgentConfig:
     retry_max_delay: float = 120.0
     offline: bool = False
     no_web: bool = False
+    memory_inject: bool = True
+    memory_max_inject: int = 3
+    memory_floor: float = 0.0
 
 
 @dataclass
@@ -193,6 +189,7 @@ class Agent:
         self.memory = MemoryStore(self.workspace_root)
         self.memory_store = MarkdownMemoryStore(self.workspace_root)
         self.memory_index = MemoryIndex(self.memory_store)
+        self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
         self.messages: list[Message] = []
 
     def _emit(self, event: Event) -> None:
@@ -251,7 +248,7 @@ class Agent:
             return list(filter_fn(tools))
         return tools
 
-    def build_system_prompt(self) -> str:
+    def build_system_prompt(self, user_query: str = "") -> str:
         """Construct system prompt with Butter identity, workspace root, and tools."""
         if self.config.system_prompt_override:
             return self.config.system_prompt_override
@@ -276,6 +273,8 @@ class Agent:
             self.config.offline,
             self.config.no_web,
             self.config.short_descriptions,
+            self.config.memory_inject,
+            user_query,
             tuple(self._touched_paths),
             mem_mtime,
             mem_dir_mtime,
@@ -296,28 +295,25 @@ class Agent:
             rules_text, _ = self.rules_loader.render(touched_paths=self._touched_paths)
             if rules_text:
                 parts.append(rules_text)
-        memory_text = self.memory.render_for_prompt()
-        if not memory_text:
-            store_facts = list(reversed(self.memory_store.list()))
-            if store_facts:
-                included: list[str] = []
-                for fact in store_facts:
-                    candidate = [*included, fact.text]
-                    left = len(store_facts) - len(candidate)
-                    lines = [MEMORY_LABEL, *[f"- {sanitize_untrusted(t)}" for t in candidate]]
-                    if left > 0:
-                        lines.append(f"({left} more fact{'s' if left != 1 else ''} left out.)")
-                    block = "\n".join(lines)
-                    if included and estimate_memory_tokens(block) > MEMORY_MAX_PROMPT_TOKENS:
-                        break
-                    included = candidate
-                left_out = len(store_facts) - len(included)
-                final_lines = [MEMORY_LABEL, *[f"- {sanitize_untrusted(t)}" for t in included]]
-                if left_out > 0:
-                    final_lines.append(
-                        f"({left_out} more fact{'s' if left_out != 1 else ''} left out.)"
-                    )
-                memory_text = "\n".join(final_lines)
+        memory_text = ""
+        if self.config.memory_inject:
+            memory_text = self.memory.render_for_prompt()
+            if not memory_text and user_query.strip():
+                inj = inject_memories(
+                    self.memory_index,
+                    user_query,
+                    window_tokens=self.config.context_window_tokens,
+                    max_inject=self.config.memory_max_inject,
+                    floor=self.config.memory_floor,
+                    compact=self.config.short_descriptions,
+                    extra_terms=self._touched_paths,
+                )
+                self._last_memory_injection = inj
+                memory_text = inj.text
+            elif not memory_text:
+                self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
+        else:
+            self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
         if memory_text:
             parts.append(memory_text)
         rendered = "\n\n".join(parts)
@@ -466,9 +462,17 @@ class Agent:
             reset_fn()
         if reset or not self.messages:
             self._read_cache.clear()
-            self.messages = [Message(role="system", content=self.build_system_prompt())]
+            self.messages = [
+                Message(
+                    role="system",
+                    content=self.build_system_prompt(user_query=user_prompt),
+                )
+            ]
         elif self.messages[0].role == "system":
-            self.messages[0] = Message(role="system", content=self.build_system_prompt())
+            self.messages[0] = Message(
+                role="system",
+                content=self.build_system_prompt(user_query=user_prompt),
+            )
         self._record(Message(role="user", content=user_prompt))
 
         tools: list[Any] = self._visible_tools()
@@ -608,10 +612,16 @@ class Agent:
 
                 total_tool_calls += 1
                 tool_obj = self.executor.registry.get(call.name)
+                call_risk = getattr(tool_obj, "risk", None) if tool_obj is not None else None
+                if (
+                    call.name == "memory"
+                    and str(call.arguments.get("operation", "")).strip() == "recall"
+                ):
+                    call_risk = Risk.READ
                 self._emit(
                     ToolRequested(
                         call=call,
-                        risk=getattr(tool_obj, "risk", None) if tool_obj is not None else None,
+                        risk=call_risk,
                     )
                 )
                 path_arg = call.arguments.get("path")

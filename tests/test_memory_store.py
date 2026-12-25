@@ -262,4 +262,12 @@ def test_store_edge_cases_slug_corrupt_next_id_lock_and_parser(
     assert f1.path is not None
     with pytest.raises(MemoryError, match="Could not allocate temp file"):
         _atomic_write_text(f1.path, "x")
+    monkeypatch.undo()
+
+    def _fail_fsync(_fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("butter.memory.store.os.fsync", _fail_fsync)
+    with pytest.raises(MemoryError, match="disk full"):
+        _atomic_write_text(f1.path, "x")
 

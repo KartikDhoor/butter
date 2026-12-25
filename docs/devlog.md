@@ -3840,3 +3840,21 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **97.36% (2322/2385)** (gate >= 96.5%)
   - `session/`: **95.22% (836/878)** (gate >= 95.0%)
   - `memory/`: **95.70% (690/721)** (gate >= 95.0%) — history: 7.1 **97.14% (509/524)**, 7.2 **95.37% (680/713)**, 7.3 **95.70% (690/721)**
+
+
+## Session 7.4 [HW] — 2026-12-25 (Prepared, Awaiting Approval)
+
+**Roadmap:** Part 7 §8, Session 7.4: "Auto-injection and the Memory zone" | **Done when:** auto-recall in fresh session, zero tokens on no match, `--no-memory-inject` byte-identical, 30 long facts trimmed to <=400 tokens, compact 3B form smaller, 7B/3B `[HW]` measurements recorded.
+
+### Live [HW] Results (reported by user, 1 run each)
+- Workspace seeded with fact #1: `"my server IP is 192.168.1.50"`.
+- **7B inject ON:** Memory zone `0 -> 29/400`; model called `memory(recall, query='#1')` and answered `192.168.1.50`.
+- **7B `--no-memory-inject`:** Memory zone `0/400`; model ignored memory, ran `ipconfig`, and answered `192.168.1.65` (wrong).
+- **3B inject ON:** Memory zone `0 -> 29/369`; model called `memory(recall, query='my server IP')` and answered `192.168.1.50`.
+
+### Performance & UX Findings Fixed
+- **500-fact cold reindex (`ThreadPoolExecutor(max_workers=4)`):** 5-run uninstrumented medians: cold reindex **637.8 ms** (`[922.0, 632.7, 659.8, 637.8, 632.2]`, `< 2.0 s`), warm `(size, mtime)` unchanged reindex **28.5 ms** (`[28.3, 28.5, 28.5, 34.6, 29.8]`, `< 100 ms`). Session 7.2 Done-when targets met.
+- **500-fact auto-recall (`MemoryIndex.search`):** switched from `self.store.list()` (500 file opens) to `LEFT JOIN files` + `parse_fact_file()` only for matched IDs (with missing-file skip + reindex), achieving **about 100 ms at 500 facts** (5-run uninstrumented medians: `search(limit=3)` **93.2 ms** `[92.8, 94.4, 90.4, 97.1, 93.2]`; `inject_memories` **99.7 ms** `[95.6, 97.6, 99.7, 107.7, 99.7]`).
+- **Stopword-only overlap & `/forget` warning:** updated `build_fts_query()` to return `""` when only stopwords remain (no `raw_tokens` fallback) and removed the empty-query `facts[-1]` fallback in `Agent.build_system_prompt()`, so `"what is my db port?"` injects nothing against `"my server IP is 192.168.1.50"`; updated `/forget` to print `"earlier turns may still contain it; use /new"`.
+- **Tool panel risk label for `memory.recall`:** `ToolRequested` previously showed static `Risk.WRITE` on `memory(operation="recall")`; updated `Agent.run()` to emit `Risk.READ` when `call.name == "memory"` and `operation == "recall"`.
+- **3B Tool definitions (`738` used vs `737` budget):** Verified in `src/butter/providers/presets.py` that both `qwen2.5-coder:7b` and `qwen2.5-coder:3b` have `short_descriptions = True`, so compact tool descriptions DO apply on 3B (`738` tokens on both); the 1-token overrun on 3B is because `round(6144 * 0.12) = 737`.

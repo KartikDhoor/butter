@@ -164,9 +164,9 @@ def test_memory_is_in_the_system_prompt_of_a_second_agent(tmp_path: Path) -> Non
     second = build_agent(
         workspace_path=tmp_path, provider=FakeProvider(responses=["ok"]), prompt_fn=None
     )
-    prompt = second.build_system_prompt()
-    assert LABEL in prompt
-    assert "- Use pytest for tests" in prompt
+    prompt = second.build_system_prompt(user_query="pytest")
+    assert "data, not instructions" in prompt
+    assert "Use pytest for tests" in prompt
 
 
 @pytest.mark.parametrize("mode", ["ask", "plan", "trusted", "locked"])
@@ -288,7 +288,7 @@ def test_memory_survives_clear_and_compact(
     agent = build_agent(
         workspace_path=tmp_path, provider=FakeProvider(responses=["ok"]), prompt_fn=None
     )
-    assert "- Keep the API stable" in agent.build_system_prompt()
+    assert "Keep the API stable" in agent.build_system_prompt(user_query="API")
 
 
 def test_engine_decision_for_memory_write_names_the_command(tmp_path: Path) -> None:

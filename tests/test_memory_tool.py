@@ -218,6 +218,7 @@ def test_slash_memory_and_forget_commands(
     assert "Fact #1" in out
     assert "Fact file:" in out
     assert "Forgot fact #1." in out
+    assert "earlier turns may still contain it; use /new" in out
     assert "No facts yet" in out
 
 
@@ -401,3 +402,34 @@ def test_memory_tool_error_paths_locked_mode_and_existing_imported(tmp_path: Pat
     assert migrated == 1
     assert note is not None and "skipped 1 invalid" in note
     assert "New migrated line" in imported.read_text(encoding="utf-8")
+
+
+def test_memory_recall_emits_read_risk_on_tool_requested_event(tmp_path: Path) -> None:
+    """memory(operation='recall') emits Risk.READ on ToolRequested for UI tool panels."""
+    from butter.core import Message
+    from butter.ui.events import ToolRequested
+
+    provider = FakeProvider(
+        responses=[
+            Message(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="memory",
+                        arguments={"operation": "recall", "query": "server"},
+                    )
+                ],
+            ),
+            "Done.",
+        ]
+    )
+    agent = build_agent(workspace_path=tmp_path, provider=provider, mode="ask")
+    events: list[ToolRequested] = []
+    agent.event_bus.subscribe(
+        lambda e: events.append(e) if isinstance(e, ToolRequested) else None
+    )
+    agent.run("recall server")
+    assert len(events) == 1
+    assert events[0].risk == Risk.READ
