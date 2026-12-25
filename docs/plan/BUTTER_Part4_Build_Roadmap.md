@@ -26,6 +26,10 @@
 
 9. Phase 6: Packaging, VS Code, Docs, Release (14 sessions)
 
+9A. Phase 7: Small-Model Memory, llama.cpp Runtime, Self-Healing, Usage (23 sessions, Part 7)
+
+9B. Phase 8: Optional Planner/Executor, Data-Flow Safety, Web Search (25 sessions, Part 8)
+
 10. Milestones and Exit Gates
 
 11. Slippage and Buffer Policy
@@ -214,6 +218,70 @@ Sessions are ordered so that dependencies flow downward: nothing in Phase N need
 | 6.13 | Release candidate: version bump, changelog, LICENSE, tag | v1.0.0-rc1 tagged |
 | 6.14 | **Release v1.0.0** \+ launch post | Published |
 
+**9A\. Phase 7: Small-Model Memory, llama.cpp Runtime, Self-Healing, Usage (Part 7)**
+
+**Goal:** make multi-file tasks reliable on a 7B, give Butter real file-based memory, run local models through llama.cpp, and let Butter notice and recover from its own failures. No vector DB, no planner, no heavy new dependencies.  
+**Duration:** 23 sessions. **Exit gate:** Task 11–13 pass, 25 Phase 2 + 8 new Phase 7 adversarial tests green, `butter reindex` lossless, `/undo --task` reverts created files, `llama-server` OOM/crash recovers, turn-1 prompt < 2,500 tokens.
+
+| \# | Block | Goal |
+| :---- | :---- | :---- |
+| 7.1 | A: Memory | Markdown memory store: one file per fact in `.butter/memory/`, atomic writes, stable ids, 300-char limit, secret rejection |
+| 7.2 | A: Memory | SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex` |
+| 7.3 | A: Memory | `memory` tool (`remember` / `recall` / `update` / `forget`), `/memory` and `/remember` commands, `MEMORY.md` migration |
+| 7.4 | A: Memory | **\[HW\]** Auto-recall injection and the Memory zone (400-token cap, `--no-memory-inject`, untrusted label); measure turn-1 prompt |
+| 7.5 | A: Memory | Memory hygiene: save rules, 3 saves per task, hit counters, `/memory prune`, 200-fact soft cap |
+| 7.6 | B: Multi-file | Fuzzy `edit_file` fallback (three-stage matcher, ADR-6 revision) |
+| 7.7 | B: Multi-file | **\[HW\]** `get_file_outline` tool (cheap repo map for `.py`/`.js`/`.ts`/`.tsx`/`.go`) |
+| 7.8 | B: Multi-file | Post-edit syntax check with automatic rollback (`.py`, `.json`, `.toml`) |
+| 7.9 | B: Multi-file | Mandatory stale-file guard (never overwrite a manual edit made in the editor) |
+| 7.10 | B: Multi-file | Pinned task checklist (`.butter/current_plan.md`) that survives compaction |
+| 7.11 | B: Multi-file | Task-scoped undo (`/undo --task`, including created files) |
+| 7.12 | C: llama.cpp | `llama-server` manager and provider preset (start, health, stop, attach mode, orphan cleanup) |
+| 7.13 | C: llama.cpp | Model registry (`.butter/models.toml`) and `butter model` commands (download with resume and SHA-256) |
+| 7.14 | C: llama.cpp | **\[HW\]** 4 GB VRAM tuning (GPU layers, context, KV cache), tool-call self-test, OOM fallback; Ollama vs llama.cpp benchmark |
+| 7.15 | D: Self-healing | Failure taxonomy and failure ledger (classified errors in JSONL, indexed) |
+| 7.16 | D: Self-healing | Mechanical repair ladder and same-failure loop breaker (never crosses a safety boundary) |
+| 7.17 | D: Self-healing | `butter doctor` and `/doctor`, `llama-server` crash recovery |
+| 7.18 | E: Usage | Usage ledger, `/usage`, pricing config, budgets, footer line (local tokens counted at cost 0) |
+| 7.19 | F: Integration | Editor-context bridge and Continue export (P2, may slide) |
+| 7.20 | F: Integration | Plan contradiction fixes and ADR updates (docs only; includes new ADR-12 for the SQLite cache) |
+| 7.21 | F: Integration | **\[HW\]** Validation Tasks 11-13 and the small-model capability matrix (runs R1-R5) |
+| 7.22 | F: Integration | **\[HW\]** Soak and stress tests (memory at 300 facts, runtime kills, 33 adversarial tests) |
+| 7.23 | F: Integration | Buffer, gate, tag `v1.1.0-alpha`, Part 8 go/reshape/defer checkpoint |
+
+**9B\. Phase 8: Optional Planner/Executor, Data-Flow Safety, Web Search (Part 8)**
+
+**Goal:** let users who opt in use a cloud model only for planning and review while the local worker does all editing, with every outbound byte previewable, every dollar capped, and measured proof it helps. Also adds self-hosted SearXNG web search and MCP search servers. Planner stays off by default until the Session 8.19 benchmark says otherwise.  
+**Duration:** 25 sessions. **Exit gate:** 5-file refactor runs end to end, planner-off prompt snapshot byte-identical to Phase 7, outbound preview + audit + canary scan pass, 12 planner + 12 web/MCP adversarial tests green, budget caps enforced, SearXNG + MCP search within budget.
+
+| \# | Block | Goal |
+| :---- | :---- | :---- |
+| 8.1 | A: Foundations | Planner provider role, per-project consent file, `/mode planner` command |
+| 8.2 | A: Foundations | Outbound data guard (single choke point, sensitive-file and private-fact filters, payload preview, size/hash audit) |
+| 8.3 | A: Foundations | Plan schema, mechanical validator, one repair retry |
+| 8.4 | A: Foundations | Planner prompt builder with cache-friendly ordering (under 3,000 tokens for a 5-file task) |
+| 8.5 | A: Foundations | Plan preview, edit, and approval (default: ask) |
+| 8.6 | B: Execution | Per-tier instruction styles in presets (7B: one file per unit) |
+| 8.7 | B: Execution | **\[HW\]** Executor loop for planned tasks (worker runs one unit at a time, under 60% of the window) |
+| 8.8 | B: Execution | **\[HW\]** Review pass (per unit or final; reviewer never bypasses a permission prompt) |
+| 8.9 | B: Execution | Escalation using the failure ledger (once per stuck unit) |
+| 8.10 | B: Execution | Actor-tagged audit logging and final report |
+| 8.11 | C: Cost & routing | Planner budget guard (per-call, per-task, daily, weekly caps; finish the unit, then continue solo) |
+| 8.12 | C: Cost & routing | **\[HW\]** Mechanical routing for `auto` mode, accuracy logging, peak-hour warning |
+| 8.13 | C: Cost & routing | Stage-level cost instrumentation (`usage --by-stage`, estimate vs actual) |
+| 8.14 | D: Compatibility | Provider compatibility layer and capability probe (JSON mode, thinking, truncation) |
+| 8.15 | D: Compatibility | **\[HW\]** Worker, runtime, and platform matrix; planner-off snapshot still byte-identical |
+| 8.16 | E: Testing | Recorded fixtures, fake planner, failure-mode suite |
+| 8.17 | E: Testing | Planner adversarial tests, crash, cancel, resume |
+| 8.18 | E: Testing | **\[HW\]** End-to-end five-file validation (Tasks 14-15) |
+| 8.19 | E: Testing | **\[HW\]** A/B cost and quality benchmark (solo vs planned); decision on defaults |
+| 8.20 | F: Web & MCP | SearXNG search backend (scoped loopback client; `fetch_url` to loopback stays blocked) |
+| 8.21 | F: Web & MCP | **\[HW\]** SearXNG setup assistant (`butter search setup/test`), doctor checks, port plan |
+| 8.22 | F: Web & MCP | MCP search servers: network flag, tool allowlist, pinning, dedup, consent |
+| 8.23 | F: Web & MCP | **\[HW\]** Web context discipline (result caps, per-task budgets, demotion to stubs) and the web failure ladder |
+| 8.24 | F: Web & MCP | Web/MCP adversarial tests and Tasks 17-20 |
+| 8.25 | G: Release | Docs, matrices, v1.1.0 release |
+
 **10\. Milestones and Exit Gates (summary)**
 
 | Milestone | After session | Date (proposed) | You can demo |
@@ -225,6 +293,8 @@ Sessions are ordered so that dependencies flow downward: nothing in Phase N need
 | M4: **Web \+ memory** | 4.10 | Feb 2, 2027 | consented web search, resumable sessions |
 | M5: **Product feel** | 5.17 | Feb 25, 2027 | full TUI, MCP servers, benchmarked |
 | M6: **v1.0.0 release** | 6.14 | Mar 13, 2027 | installable, documented, VS Code-integrated |
+| M7: **v1.1.0-alpha** | 7.23 | Post-v1.0 | file-based memory, llama.cpp runtime, self-healing, usage ledger |
+| M8: **v1.1.0 release** | 8.25 | Post-v1.0 | optional planner/executor, outbound data guard, SearXNG & MCP search |
 
 **11\. Slippage and Buffer Policy**
 
