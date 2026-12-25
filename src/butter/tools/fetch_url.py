@@ -13,6 +13,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from butter import __version__
 from butter.core import Risk, ToolResult
 from butter.session.audit import has_secret_pattern
 from butter.tools.base import Tool
@@ -29,7 +30,7 @@ TIMEOUT_SECONDS = 15.0
 MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 1024 * 1024
 MAX_TEXT_CHARS = 4000
-BUTTER_USER_AGENT = "Butter/0.1.0"
+BUTTER_USER_AGENT = f"Butter/{__version__}"
 ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
     {
         "text/html",

@@ -21,7 +21,7 @@ from butter.providers.ollama import OllamaConnectionError, OllamaModelNotFoundEr
 
 def test_version_string() -> None:
     """Test that version string is defined."""
-    assert __version__ == "0.1.0"
+    assert __version__ == "1.0.0rc1"
 
 
 def test_parser_creation() -> None:
@@ -39,7 +39,7 @@ def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
         main(["--version"])
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
-    assert "butter 0.1.0" in (captured.out + captured.err)
+    assert "butter 1.0.0rc1" in (captured.out + captured.err)
 
 
 def test_format_tool_activity_formatting() -> None:

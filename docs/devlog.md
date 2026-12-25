@@ -3726,3 +3726,28 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2075/2127 = 97.56%** (stmts 1544/1573, branches 531/554)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)
+
+
+## Session 6.13 — 2026-12-25
+
+**Roadmap:** Part 4, Phase 6, Session 6.13: "Release candidate: version bump, changelog, LICENSE, tag" | **Done when:** "`v1.0.0-rc1` tagged" (prepare only; no tag created).
+
+### What happened
+- **Single-source version bump (`1.0.0rc1`):**
+  - Updated `src/butter/__init__.py` (`__version__ = "1.0.0rc1"`).
+  - Updated `pyproject.toml` to `dynamic = ["version"]` with `[tool.setuptools.dynamic] version = {attr = "butter.__version__"}` so version lives in one place.
+  - Updated `src/butter/tools/fetch_url.py` to derive `BUTTER_USER_AGENT = f"Butter/{__version__}"` from `butter.__version__`.
+  - Updated the two version assertions in `tests/test_cli.py` (`test_version_string` and `test_cli_version_flag`) from `"0.1.0"` to `"1.0.0rc1"`.
+- **Changelog:** Created `CHANGELOG.md` summarizing Phases 1–6 and pending release items (`v1.0.0-rc1` tag, `LICENSE` review, Session 6.11/6.12 beta).
+- **LICENSE check:** Confirmed `LICENSE` exists at repo root (`MIT License placeholder for Butter. / Copyright (c) 2026 Kartik / See https://opensource.org/licenses/MIT for full license terms.`). Left untouched; replacing the 3-line placeholder with the full MIT text before final `v1.0.0` is `TODO(user)`.
+- Tracker box left unchecked because `v1.0.0-rc1` tag was intentionally not created (`TODO(user)`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `python -m butter.cli --version`: `butter 1.0.0rc1`
+- `pytest --tb=short -q`: **1098 passed, 3 skipped** in 148.60s
+- `python scripts/check_coverage.py`:
+  - `permissions/`: **99.36% (465/468)** (gate >= 99.0%)
+  - `tools/`: **97.56% (2076/2128)** (gate >= 96.5%)
+  - `session/`: **95.22% (836/878)** (gate >= 95.0%)

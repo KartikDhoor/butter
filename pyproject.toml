@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "butter-agent"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Terminal-based AI coding agent built for ordinary hardware."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -42,6 +42,9 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "butter.rules" = ["defaults/*.md"]
+
+[tool.setuptools.dynamic]
+version = {attr = "butter.__version__"}
 
 [tool.ruff]
 line-length = 100
