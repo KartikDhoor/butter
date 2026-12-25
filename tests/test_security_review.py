@@ -243,4 +243,17 @@ def test_no_direct_tool_execute_outside_executor() -> None:
         for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
             if ".execute(" in line and "conn.execute(" not in line:
                 hits.append(f"{rel}:{lineno}")
-    assert hits == ["tools/executor.py:166"]
+    assert hits == ["tools/executor.py:180"]
+
+
+def test_direct_tool_execute_scan_catches_tool_execute_calls() -> None:
+    """The executor scan rule catches tool.execute() while ignoring conn.execute()."""
+    sample_lines = [
+        "conn.execute('SELECT 1')",
+        "tool.execute(args)",
+        "self.execute(call)",
+    ]
+    caught = [
+        line for line in sample_lines if ".execute(" in line and "conn.execute(" not in line
+    ]
+    assert caught == ["tool.execute(args)", "self.execute(call)"]

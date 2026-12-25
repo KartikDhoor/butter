@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from butter.core import Decision, ToolCall, ToolResult, wrap_untrusted
-from butter.permissions.engine import NeedsAsk, PermissionEngine, PromptChoice
+from butter.permissions.engine import (
+    NeedsAsk,
+    PermissionContext,
+    PermissionEngine,
+    PromptChoice,
+)
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 from butter.permissions.policy import PermissionPolicy
 from butter.session.audit import AuditLogger
@@ -88,6 +93,11 @@ class ToolExecutor:
         self.prompt_fn = prompt_fn
         self.audit_logger = audit_logger
         self.audit_log: list[AuditEntry] = []
+        self.has_untrusted_content: bool = False
+
+    def reset_task_state(self) -> None:
+        """Reset per-task state (such as untrusted-read tracking)."""
+        self.has_untrusted_content = False
 
     def validate_step(self, tool: Tool, args: dict[str, Any]) -> None:
         """Step 1: Validate arguments against tool's parameter schema.
@@ -124,7 +134,11 @@ class ToolExecutor:
         Returns:
             Decision object containing allowed flag and reason string.
         """
-        outcome = self.policy.decide(tool, args)
+        if isinstance(self.policy, PermissionEngine):
+            ctx = PermissionContext(has_untrusted_content=self.has_untrusted_content)
+            outcome = self.policy.decide(tool, args, ctx=ctx)
+        else:
+            outcome = self.policy.decide(tool, args)
         if isinstance(outcome, Decision):
             return outcome
 
@@ -195,11 +209,35 @@ class ToolExecutor:
         step: str,
     ) -> AuditEntry:
         """Step 6: Record call to the in-memory audit log and optional file logger."""
+        audit_args = dict(args)
+        audit_result = result
+        if tool_name == "memory" and str(audit_args.get("operation", "")) in {
+            "remember",
+            "update",
+            "forget",
+        }:
+            op = str(audit_args.get("operation", ""))
+            raw_text = audit_args.pop("text", None)
+            text_len = len(str(raw_text)) if raw_text is not None else None
+            sanitized_args: dict[str, Any] = {"operation": op}
+            if "id" in audit_args:
+                sanitized_args["id"] = audit_args["id"]
+            if text_len is not None:
+                sanitized_args["length"] = text_len
+            audit_args = sanitized_args
+            id_part = f"id={sanitized_args.get('id')}" if "id" in sanitized_args else "id=?"
+            len_part = f", length={text_len}" if text_len is not None else ""
+            audit_result = ToolResult(
+                ok=result.ok,
+                output=f"memory.{op} ({id_part}{len_part})",
+                truncated_from=result.truncated_from,
+            )
+
         entry = AuditEntry(
             tool_name=tool_name,
-            arguments=dict(args),
+            arguments=audit_args,
             decision=decision,
-            result=result,
+            result=audit_result,
             step=step,
             timestamp=time.time(),
         )
@@ -207,9 +245,9 @@ class ToolExecutor:
         if self.audit_logger is not None:
             self.audit_logger.log_tool_call(
                 tool_name=tool_name,
-                args=args,
+                args=audit_args,
                 decision=decision,
-                result=result,
+                result=audit_result,
                 step=step,
             )
         return entry
@@ -338,6 +376,12 @@ class ToolExecutor:
         final_result = self.cap_step(tool, raw_result)
 
         # Step 5.25: UNTRUSTED WRAPPER (after the cap, so it cannot be truncated)
+        if final_result.ok and (
+            tool.untrusted
+            or tool.name in {"fetch_url", "web_search"}
+            or getattr(tool, "is_mcp", False)
+        ):
+            self.has_untrusted_content = True
         if final_result.ok and tool.untrusted:
             default_kind = "MCP tool output" if getattr(tool, "is_mcp", False) else "tool output"
             final_result = ToolResult(

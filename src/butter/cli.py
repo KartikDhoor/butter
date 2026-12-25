@@ -30,7 +30,13 @@ from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.errors import classify, format_user_error, get_exit_code
 from butter.mcp import McpManager, save_mcp_selection
-from butter.memory import MemoryError, format_memory_list
+from butter.memory import (
+    SOFT_FACT_CAP,
+    MarkdownMemoryStore,
+    MemoryError,
+    MemoryIndex,
+    normalize_fact,
+)
 from butter.permissions import (
     NeedsAsk,
     PathEscape,
@@ -76,11 +82,13 @@ from butter.tools import (
     BackupStore,
     EditFileTool,
     FetchUrlTool,
+    MemoryTool,
     RunCommandTool,
     ToolExecutor,
     WebSearchTool,
     WriteFileTool,
     create_default_registry,
+    migrate_legacy_memory,
 )
 from butter.ui import (
     ContextNotice,
@@ -421,6 +429,13 @@ def build_agent(
     registry.register(WriteFileTool(guard=guard, backup_store=backup_store))
     registry.register(EditFileTool(guard=guard, backup_store=backup_store))
     registry.register(RunCommandTool(guard=guard))
+    mem_store = MarkdownMemoryStore(ws)
+    mem_index = MemoryIndex(mem_store)
+    _migrated_count, migration_note = migrate_legacy_memory(mem_store)
+    if migration_note:
+        print(f"[memory] {migration_note}")
+        mem_index.reindex()
+    registry.register(MemoryTool(store=mem_store, index=mem_index))
     active_policy: PermissionPolicy | PermissionEngine = (
         policy if policy is not None else PermissionEngine(mode=mode)
     )
@@ -1509,27 +1524,137 @@ def _run_interactive_chat_impl(
             print("[rules] Usage: /rule <instruction text>")
 
     def _cmd_remember(arg: str) -> None:
-        memory = agent.memory
+        mem_store = agent.memory_store
         if not arg:
-            print(format_memory_list(memory))
+            _cmd_memory("")
             return
+        wanted = normalize_fact(" ".join(arg.split()))
+        already_exists = any(normalize_fact(f.text) == wanted for f in mem_store.list())
         try:
-            saved = memory.add(arg)
+            saved = mem_store.add(arg, source="user")
         except MemoryError as err:
             print(f"[memory] {err}")
             return
+        if already_exists:
+            print(f"[memory] That fact is already saved (#{saved.id}): {saved.text}")
+            return
+        agent.memory_index.reindex()
+        facts_count = len(mem_store.list())
         logger = agent.executor.audit_logger
         if logger is not None:
             logger.log_event(
-                "memory_add", {"length": len(saved.text), "facts": memory.count()}
+                "memory_add",
+                {"id": saved.id, "length": len(saved.text), "facts": facts_count},
             )
         print(
-            f"[memory] Saved a {len(saved.text)}-character fact. "
-            f"{memory.count()} fact(s) in {memory.path.as_posix()}"
+            f"[memory] Saved fact #{saved.id} ({len(saved.text)} chars). "
+            f"{facts_count} fact(s) in {mem_store.memory_dir.as_posix()}"
         )
-        warning = memory.soft_cap_warning()
-        if warning:
-            print(f"[memory] {warning}")
+        if facts_count > SOFT_FACT_CAP:
+            print(
+                f"[memory] Memory has {facts_count} facts, over the soft cap of "
+                f"{SOFT_FACT_CAP}. Consider pruning old facts."
+            )
+
+    def _cmd_memory(arg: str) -> None:
+        mem_store = agent.memory_store
+        tokens = arg.strip().split()
+        sub = tokens[0].lower() if tokens else ""
+        if sub == "show" and len(tokens) >= 2:
+            try:
+                fact_id = int(tokens[1])
+            except ValueError:
+                print("[memory] Usage: /memory show <id>")
+                return
+            fact = mem_store.get(fact_id)
+            if fact is None:
+                print(f"[memory] Fact {fact_id} not found.")
+                return
+            print(
+                f"Fact #{fact.id} ({fact.source}, created {fact.created}, "
+                f"updated {fact.updated}, hits={fact.hits}, tags={list(fact.tags)}):\n"
+                f"  {fact.text}"
+            )
+            return
+        if sub == "edit" and len(tokens) >= 2:
+            try:
+                fact_id = int(tokens[1])
+            except ValueError:
+                print("[memory] Usage: /memory edit <id>")
+                return
+            fact = mem_store.get(fact_id)
+            if fact is None or fact.path is None:
+                print(f"[memory] Fact {fact_id} not found.")
+                return
+            editor = os.environ.get("EDITOR", "").strip()
+            if editor:
+                import subprocess
+
+                from butter.memory.store import parse_fact_file, validate_fact_text
+
+                before_bytes = fact.path.read_bytes()
+                subprocess.run([editor, str(fact.path)], check=False)
+                edited = parse_fact_file(fact.path)
+                try:
+                    if edited is None:
+                        raise MemoryError("Edited file has invalid front matter or empty body.")
+                    if "\n" in edited.text or "\r" in edited.text:
+                        raise MemoryError("Fact must be a single line.")
+                    validate_fact_text(edited.text)
+                except MemoryError as err:
+                    fact.path.write_bytes(before_bytes)
+                    print(f"[memory] Rejected edit (restored original): {err}")
+                    return
+                agent.memory_index.reindex()
+                print(f"[memory] Reindexed after editing {fact.path.name}.")
+            else:
+                print(f"[memory] Fact file: {fact.path}")
+            return
+        if sub in {"show", "edit"}:
+            print(f"[memory] Usage: /memory {sub} <id>")
+            return
+
+        facts = mem_store.list()
+        if not facts:
+            print(
+                f"[memory] No facts yet. Usage: /remember <fact> "
+                f"(dir: {mem_store.memory_dir})"
+            )
+            return
+        total_bytes = sum(
+            f.path.stat().st_size for f in facts if f.path is not None and f.path.exists()
+        )
+        all_tags = sorted({tag for f in facts for tag in f.tags})
+        print(
+            f"[memory] {len(facts)} fact(s), {total_bytes} bytes in "
+            f"{mem_store.memory_dir.as_posix()}"
+        )
+        for fact in facts[-10:]:
+            date_str = (fact.updated or fact.created)[:10] or "unknown"
+            print(f"  {fact.id} | {date_str} | {fact.text}")
+        if all_tags:
+            print(f"  tags: {', '.join(all_tags)}")
+        if len(facts) > SOFT_FACT_CAP:
+            print(
+                f"[memory] Memory has {len(facts)} facts, over the soft cap of "
+                f"{SOFT_FACT_CAP}."
+            )
+
+    def _cmd_forget(arg: str) -> None:
+        raw = arg.strip()
+        if not raw:
+            print("[memory] Usage: /forget <id>")
+            return
+        try:
+            fact_id = int(raw)
+        except ValueError:
+            print("[memory] Usage: /forget <id>")
+            return
+        if agent.memory_store.delete(fact_id):
+            agent.memory_index.reindex()
+            print(f"[memory] Forgot fact #{fact_id}.")
+        else:
+            print(f"[memory] Fact #{fact_id} not found.")
 
     def _cmd_mode(arg: str) -> None:
         handle_mode_command(agent, arg)
@@ -1711,6 +1836,15 @@ def _run_interactive_chat_impl(
     slash_registry.register("/rule", "/rule <text>", "Add a session rule", _cmd_rule)
     slash_registry.register(
         "/remember", "/remember <text>", "Save a project memory fact", _cmd_remember
+    )
+    slash_registry.register(
+        "/memory",
+        "/memory [show <id>|edit <id>]",
+        "Inspect project memory facts",
+        _cmd_memory,
+    )
+    slash_registry.register(
+        "/forget", "/forget <id>", "Delete a project memory fact by ID", _cmd_forget
     )
     slash_registry.register("/mode", "/mode [name]", "Show or switch permission mode", _cmd_mode)
     slash_registry.register(

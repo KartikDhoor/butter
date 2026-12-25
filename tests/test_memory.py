@@ -220,12 +220,14 @@ def test_remember_command_adds_lists_and_refuses(
     with patch("butter.cli.OllamaProvider", return_value=FakeProvider(responses=[])):
         assert main(["--workspace", str(tmp_path)]) == 0
     out = capsys.readouterr().out
-    assert "Saved a" in out
+    assert "Saved fact #1" in out
     assert "1 fact(s)" in out
-    assert "1. Run tests with python -m pytest" in out
+    assert "1 | " in out
 
-    store = MemoryStore(tmp_path)
-    assert store.count() == 1
+    from butter.memory import MarkdownMemoryStore
+
+    store = MarkdownMemoryStore(tmp_path)
+    assert len(store.list()) == 1
 
     scripted = iter(
         [
@@ -279,8 +281,10 @@ def test_memory_survives_clear_and_compact(
         assert main(["--workspace", str(tmp_path)]) == 0
     capsys.readouterr()
 
-    store = MemoryStore(tmp_path)
-    assert store.count() == 1
+    from butter.memory import MarkdownMemoryStore
+
+    store = MarkdownMemoryStore(tmp_path)
+    assert len(store.list()) == 1
     agent = build_agent(
         workspace_path=tmp_path, provider=FakeProvider(responses=["ok"]), prompt_fn=None
     )

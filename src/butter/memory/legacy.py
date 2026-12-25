@@ -63,11 +63,27 @@ def estimate_tokens(text: str) -> int:
 
 
 def is_memory_path(path_value: str) -> bool:
-    """Return True when a path points at the project memory file."""
-    normalized = path_value.replace("\\", "/").lower()
+    """Return True when a path points at project memory files or the derived index."""
+    normalized = path_value.replace("\\", "/").lower().strip()
     parts = [part for part in normalized.split("/") if part not in ("", ".")]
-    if len(parts) >= 2 and parts[-2:] == [".butter", "memory.md"]:
+    if len(parts) >= 2 and parts[-2:] in (
+        [".butter", "memory.md"],
+        [".butter", "memory.md.imported"],
+        [".butter", "memory"],
+        [".butter", "index.db"],
+        [".butter", "index.db.bad"],
+    ):
         return True
+    if ".butter" in parts:
+        idx = parts.index(".butter")
+        if idx + 1 < len(parts) and parts[idx + 1] in {
+            "memory",
+            "memory.md",
+            "memory.md.imported",
+            "index.db",
+            "index.db.bad",
+        }:
+            return True
     return normalized in {".butter/memory.md", "memory.md"} or normalized.endswith(
         "/.butter/memory.md"
     )

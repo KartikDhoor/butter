@@ -101,15 +101,19 @@ BUILTIN_DENYLIST_RULES: tuple[DenylistRule, ...] = (
         ),
         description="Potential credential or sensitive-file network exfiltration",
     ),
-    # 9. Writes to the user-owned memory file (Sessions 4.9, 7.3)
+    # 9. Writes to user-owned memory files or derived index.db (Sessions 4.9, 7.3)
     DenylistRule(
         category="memory-file",
         pattern=re.compile(
             r"(?i)(?:(?:>>?|\btee\b|\bcp\b|\bmv\b|\brm\b|\bdel\b|\berase\b|\bcopy\b|"
-            r"\bSet-Content\b|\bAdd-Content\b|\bOut-File\b|\bsed\s+-i\b)[^\n;|&]*\bmemory\.md\b|"
-            r"\bmemory\.md\b[^\n;|&]*(?:>>?|\|))"
+            r"\bSet-Content\b|\bAdd-Content\b|\bOut-File\b|\bsed\s+-i\b)[^\n;|&]*"
+            r"(?:\bmemory\.md\b|\.butter[/\\]memory\b|\.butter[/\\]index\.db\b)|"
+            r"(?:\bmemory\.md\b|\.butter[/\\]memory\b|\.butter[/\\]index\.db\b)[^\n;|&]*(?:>>?|\|))"
         ),
-        description="Write to the memory file, which only /remember may change",
+        description=(
+            "Write to project memory files or index.db, "
+            "which only /remember or the memory tool may change"
+        ),
     ),
 )
 

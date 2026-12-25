@@ -11,6 +11,7 @@ from butter.tools.hints import (
     find_error_hint,
     inject_error_hint,
 )
+from butter.tools.memory import MemoryTool, migrate_legacy_memory
 from butter.tools.read_tools import (
     ListFilesTool,
     ReadFileTool,
@@ -47,9 +48,11 @@ __all__ = [
     "ErrorHintRule",
     "FetchUrlTool",
     "ListFilesTool",
+    "MemoryTool",
     "MAX_BUILTIN_TOOLS",
     "MAX_MCP_TOOLS",
     "MAX_TOTAL_TOOLS",
+    "migrate_legacy_memory",
     "ReadFileTool",
     "RunCommandTool",
     "SchemaValidationError",

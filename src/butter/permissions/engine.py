@@ -88,6 +88,7 @@ class PermissionContext:
     path_outside_workspace: str | None = None
     blocked_address: str | None = None
     sensitive_paths: tuple[str, ...] = ()
+    has_untrusted_content: bool = False
 
 
 def _extract_candidate_paths(tool: Tool, args: dict[str, Any]) -> list[str]:
@@ -320,7 +321,7 @@ class PermissionEngine:
                         reason=f"Blocked address: {url_reason}; Butter cannot fetch {url_value}",
                     )
 
-        # 1b. Memory file is user-owned: the model may not write it in any mode
+        # 1b. Memory files/index are protected: write_file/edit_file may not touch them
         if tool.name in {"write_file", "edit_file"}:
             for candidate in _extract_candidate_paths(tool, args):
                 if is_memory_path(candidate):
@@ -328,6 +329,35 @@ class PermissionEngine:
                         allowed=False,
                         reason="Blocked: the memory file is user-owned. Use /remember.",
                     )
+
+        # 1c. Memory tool: recall is READ (auto-allowed in all modes); writes always prompt
+        # with exact fact text and no always-allow option.
+        if tool.name == "memory":
+            op = str(args.get("operation", "")).strip()
+            if op == "recall":
+                return Decision(allowed=True, reason="memory recall is read-only")
+            if self.mode == "plan":
+                return Decision(
+                    allowed=False,
+                    reason="Blocked in plan mode: memory write operations are not read-only",
+                )
+            if self.mode == "locked":
+                return Decision(
+                    allowed=False,
+                    reason="Blocked in locked mode: memory write operations are disabled",
+                )
+            rendered_preview = preview
+            if context.has_untrusted_content:
+                rendered_preview = (
+                    f"{preview}\n"
+                    "Warning: untrusted content was read earlier in this task."
+                )
+            return NeedsAsk(
+                tool_name=tool.name,
+                risk=Risk.WRITE,
+                preview=rendered_preview,
+                options=("y", "n", "e", "x"),
+            )
 
         # 2. Mode filter (plan mode blocks all non-read tools)
         if self.mode == "plan" and tool.risk != Risk.READ:

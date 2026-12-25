@@ -20,8 +20,21 @@ from butter.agent.budget import (
     compact_messages,
 )
 from butter.agent.prompts import build_system_prompt
-from butter.core import Message, Risk, ToolCall, ToolResult
-from butter.memory import MemoryStore
+from butter.core import Message, Risk, ToolCall, ToolResult, sanitize_untrusted
+from butter.memory import (
+    LABEL as MEMORY_LABEL,
+)
+from butter.memory import (
+    MAX_PROMPT_TOKENS as MEMORY_MAX_PROMPT_TOKENS,
+)
+from butter.memory import (
+    MarkdownMemoryStore,
+    MemoryIndex,
+    MemoryStore,
+)
+from butter.memory import (
+    estimate_tokens as estimate_memory_tokens,
+)
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
 from butter.ui.events import (
@@ -178,6 +191,8 @@ class Agent:
             self.workspace_root = self.executor.guard.root
 
         self.memory = MemoryStore(self.workspace_root)
+        self.memory_store = MarkdownMemoryStore(self.workspace_root)
+        self.memory_index = MemoryIndex(self.memory_store)
         self.messages: list[Message] = []
 
     def _emit(self, event: Event) -> None:
@@ -247,6 +262,11 @@ class Agent:
             mem_mtime = self.memory.path.stat().st_mtime_ns
         except OSError:
             mem_mtime = None
+        mem_dir_mtime: int | None = None
+        try:
+            mem_dir_mtime = self.memory_store.memory_dir.stat().st_mtime_ns
+        except OSError:
+            mem_dir_mtime = None
         mcp_sel = self.executor.registry.mcp_selection()
         mcp_sel_key = (
             None if mcp_sel is None else tuple(sorted(mcp_sel))
@@ -258,6 +278,7 @@ class Agent:
             self.config.short_descriptions,
             tuple(self._touched_paths),
             mem_mtime,
+            mem_dir_mtime,
             len(self.executor.registry),
             len(getattr(self.rules_loader, "_session_rules", ())),
             mcp_sel_key,
@@ -276,6 +297,27 @@ class Agent:
             if rules_text:
                 parts.append(rules_text)
         memory_text = self.memory.render_for_prompt()
+        if not memory_text:
+            store_facts = list(reversed(self.memory_store.list()))
+            if store_facts:
+                included: list[str] = []
+                for fact in store_facts:
+                    candidate = [*included, fact.text]
+                    left = len(store_facts) - len(candidate)
+                    lines = [MEMORY_LABEL, *[f"- {sanitize_untrusted(t)}" for t in candidate]]
+                    if left > 0:
+                        lines.append(f"({left} more fact{'s' if left != 1 else ''} left out.)")
+                    block = "\n".join(lines)
+                    if included and estimate_memory_tokens(block) > MEMORY_MAX_PROMPT_TOKENS:
+                        break
+                    included = candidate
+                left_out = len(store_facts) - len(included)
+                final_lines = [MEMORY_LABEL, *[f"- {sanitize_untrusted(t)}" for t in included]]
+                if left_out > 0:
+                    final_lines.append(
+                        f"({left_out} more fact{'s' if left_out != 1 else ''} left out.)"
+                    )
+                memory_text = "\n".join(final_lines)
         if memory_text:
             parts.append(memory_text)
         rendered = "\n\n".join(parts)
@@ -419,6 +461,9 @@ class Agent:
         Returns:
             AgentResult containing final text, finish reason, and history.
         """
+        reset_fn = getattr(self.executor, "reset_task_state", None)
+        if callable(reset_fn):
+            reset_fn()
         if reset or not self.messages:
             self._read_cache.clear()
             self.messages = [Message(role="system", content=self.build_system_prompt())]

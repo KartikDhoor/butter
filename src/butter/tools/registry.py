@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+from typing import Any
 
 from butter.core import Risk
 from butter.tools.base import Tool
@@ -10,6 +11,56 @@ from butter.tools.base import Tool
 MAX_TOTAL_TOOLS = 16
 MAX_BUILTIN_TOOLS = 10
 MAX_MCP_TOOLS = 6
+
+
+class _PlanRecallMemoryTool:
+    """Plan-mode read-only view of the `memory` tool exposing only `recall`."""
+
+    risk = Risk.READ
+    is_mcp = False
+    path_parameters: tuple[str, ...] = ()
+
+    def __init__(self, inner: Tool) -> None:
+        self._inner = inner
+        self.name = inner.name
+        self.description = "Recall durable project facts (read-only in plan mode)."
+        self.description_short = "Recall durable project facts."
+        self.max_output_chars = inner.max_output_chars
+        self.parameters = {
+            "type": "object",
+            "properties": {
+                "operation": {
+                    "type": "string",
+                    "enum": ["recall"],
+                    "description": "Read-only recall operation.",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "Search query for recall.",
+                },
+            },
+            "required": ["operation", "query"],
+        }
+
+    def preview(self, args: dict[str, Any]) -> str:
+        preview_fn = getattr(self._inner, "preview", None)
+        if callable(preview_fn):
+            return str(preview_fn(args))
+        return f"{self.name}({args})"
+
+    def execute(self, args: dict[str, Any], context: Any = None) -> Any:
+        raise NotImplementedError("Plan-mode view is schema-only; execute via ToolExecutor.")
+
+    def to_openai_schema(self, short: bool = False) -> dict[str, Any]:
+        desc = self.description_short if short else self.description
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": desc,
+                "parameters": self.parameters,
+            },
+        }
 
 
 class DuplicateToolError(ValueError):
@@ -100,8 +151,12 @@ class ToolRegistry:
         builtins: list[Tool] = []
         mcp_candidates: list[Tool] = []
         for tool in self._tools.values():
-            if mode == "plan" and tool.risk != Risk.READ:
-                continue
+            if mode == "plan":
+                if tool.name == "memory":
+                    builtins.append(_PlanRecallMemoryTool(tool))  # type: ignore[arg-type]
+                    continue
+                if tool.risk != Risk.READ:
+                    continue
             if offline and tool.risk == Risk.NETWORK:
                 continue
             if getattr(tool, "is_mcp", False):

@@ -3815,3 +3815,28 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **97.57% (2091/2143)** (gate >= 96.5%)
   - `session/`: **95.22% (836/878)** (gate >= 95.0%)
   - `memory/`: **95.37% (680/713)** (gate >= 95.0%)
+
+
+## Session 7.3 — 2026-12-25
+
+**Roadmap:** Part 7 §8, Session 7.3: "Memory tool, slash commands, migration" | **Done when:** `remember`/`recall`/`update`/`forget` via `memory` tool, `MEMORY.md` -> `.butter/memory/` + `MEMORY.md.imported`, plan mode exposes `recall` only, `/remember`/`/memory`/`/forget` commands.
+
+### What happened
+- Implemented `MemoryTool` (`remember`, `recall`, `update`, `forget`) and idempotent `migrate_legacy_memory()` in `src/butter/tools/memory.py`, registered in `build_agent()` (9 built-in tools).
+- Updated `MemoryTool.preview()` to strip ANSI/control characters, show character count, tags, and source on all three write previews, and include `"Warning: untrusted content was read earlier in this task."` when `ToolExecutor.has_untrusted_content` is set (`fetch_url`, `web_search`, MCP).
+- Updated `PermissionEngine` (`src/butter/permissions/engine.py`) so `recall` is `Risk.READ` (auto-allowed in all modes; `plan` mode exposes `_PlanRecallMemoryTool` with `operation: ["recall"]` only), while `remember`/`update`/`forget` always prompt with `NeedsAsk(options=("y", "n", "e", "x"))` (no `[a]` always-allow, even in `trusted` mode) and are blocked in `plan`/`locked` modes.
+- Extended `is_memory_path()` (`src/butter/memory/legacy.py`) and `CommandDenylist` rule #9 (`src/butter/tools/shell.py`) to block `write_file`, `edit_file`, and shell writes/deletes/redirects targeting `.butter/memory/` and `.butter/index.db`.
+- Redacted fact text from `ToolExecutor.log_step()` for `memory` writes so audit events record `id` and `length` only.
+- Wired `/remember`, `/memory [show|edit <id>]` (re-running 300-char, secret, and one-line checks after `$EDITOR`), and user-only `/forget <id>` in `src/butter/cli.py`.
+- Updated 2 assertions in `tests/test_memory.py` (`MarkdownMemoryStore` after `/remember`) and 2 assertions in `tests/test_modes.py` (`plan` mode includes `memory` with `recall`-only schema).
+- Added 8 tests in `tests/test_memory_tool.py` and 1 test in `tests/test_security_review.py` (`test_direct_tool_execute_scan_catches_tool_execute_calls`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 62 source files`
+- `pytest --tb=short -q`: **1128 passed, 4 skipped** in 154.31s
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39% (488/491)** (gate >= 99.0%)
+  - `tools/`: **97.36% (2322/2385)** (gate >= 96.5%)
+  - `session/`: **95.22% (836/878)** (gate >= 95.0%)
+  - `memory/`: **95.70% (690/721)** (gate >= 95.0%) — history: 7.1 **97.14% (509/524)**, 7.2 **95.37% (680/713)**, 7.3 **95.70% (690/721)**
