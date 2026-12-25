@@ -3681,3 +3681,28 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `tools/`: **2059/2109 = 97.63%** (stmts 1528/1555, branches 531/554)
   - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
   - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)
+
+
+## Session 6.9 — 2026-12-25
+
+**Roadmap:** Part 4, Phase 6, Session 6.9: "Extension: ask-about-selection, open-Butter-terminal, diff view for backups" | **Done when:** "Works on a sample project".
+
+### What happened
+- Extended `vscode-extension/package.json` with `butter.askSelection` ("Butter: Ask About Selection", editor context menu when `editorHasSelection`) and `butter.diffLatestBackup` ("Butter: View Latest Backup Diff").
+- Implemented `isInsideWorkspace()`, `toWorkspaceRelative()`, `buildAskSelectionCommand()` (`--file` + `--selection <start>-<end>`), `sendAskSelection()`, `loadLatestBackup()` (`.butter/backups/index.json`), and `resolveBackupDiffPaths()` in `vscode-extension/src/butterTerminal.ts`.
+- Wired both commands in `vscode-extension/src/extension.ts`, refusing any file or backup path outside the active workspace.
+- Updated `vscode-extension/src/test/extension.test.ts` (4 Node `node:test` tests covering terminal reuse, `--file`/`--selection` command generation, workspace-escape refusal, and sample-project backup diff resolution). Live VS Code UI testing is `TODO(user)`.
+
+### Verification & Test Coverage
+- `npm ci --offline`: `added 290 packages, and audited 291 packages in 58s` (`found 0 vulnerabilities`)
+- `npm run compile` (`tsc -p ./`) and `npm run lint` (`tsc --noEmit -p ./`): passed (exit 0)
+- `npm test` (`node --test out/test/extension.test.js`): `tests 4, pass 4, fail 0`
+- `npx --no-install @vscode/vsce package --allow-missing-repository -o "%TEMP%\butter-vscode-0.1.0.vsix"`: `DONE Packaged: C:\Users\Laptop\AppData\Local\Temp\butter-vscode-0.1.0.vsix (7 files, 7.29 KB)`
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 58 source files`
+- `pytest --tb=short -q`: **1096 passed, 3 skipped** in 139.06s
+- Combined statement+branch coverage:
+  - `permissions/`: **465/468 = 99.36%** (stmts 326/328, branches 139/140)
+  - `tools/`: **2059/2109 = 97.63%** (stmts 1528/1555, branches 531/554)
+  - `session/`: **836/878 = 95.22%** (stmts 624/646, branches 212/232)
+  - `agent/`: **816/831 = 98.19%** (stmts 608/617, branches 208/214)

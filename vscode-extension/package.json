@@ -12,7 +12,9 @@
     "Other"
   ],
   "activationEvents": [
-    "onCommand:butter.openTerminal"
+    "onCommand:butter.openTerminal",
+    "onCommand:butter.askSelection",
+    "onCommand:butter.diffLatestBackup"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -20,8 +22,25 @@
       {
         "command": "butter.openTerminal",
         "title": "Butter: Open Terminal"
+      },
+      {
+        "command": "butter.askSelection",
+        "title": "Butter: Ask About Selection"
+      },
+      {
+        "command": "butter.diffLatestBackup",
+        "title": "Butter: View Latest Backup Diff"
       }
-    ]
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "butter.askSelection",
+          "when": "editorHasSelection",
+          "group": "butter@1"
+        }
+      ]
+    }
   },
   "scripts": {
     "compile": "tsc -p ./",
