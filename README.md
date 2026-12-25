@@ -176,6 +176,10 @@ the plan:
 6. **Web content can try to manipulate the model.** Butter labels it untrusted
    and gates every action behind permissions; still, review what the agent
    fetched before approving anything it proposes.
+7. **Approved `run_command` calls are not network-isolated.** `fetch_url` blocks
+   localhost and private/link-local addresses, but an approved `run_command`
+   (such as `python -c "import urllib.request..."`) can still reach local or
+   private-network services. Review shell commands before approving them.
 
 ## Docs
 

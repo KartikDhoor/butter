@@ -12,7 +12,14 @@
 - [ ] Run `python scripts/check_coverage.py` and confirm coverage floors (`permissions >= 99.0%`, `tools >= 96.5%`, `session >= 95.0%`).
 - [ ] In `vscode-extension/`, run `npm ci --offline`, `npm run compile`, `npm run lint`, and `npm test`.
 
-## 2. Open Pre-Release Items (`TODO(user)`)
+## 2. Release Blockers & Open Pre-Release Items (`TODO(user)`)
+### Open Validation & Manual Gates (Release Blockers)
+- [ ] **Session 3.15 (Phase 3 Gate M3):** Long live session compaction, repeat Gemini suite run, raw provider finish-reason logging on every run, and manual `/undo` test.
+- [ ] **Session 4.13 (Phase 4 Gate):** Live web Task 7 and W1–W3 passing on 7B and Gemini, closing the Phase 4 Exit Gate.
+- [ ] **Session 5.9 / 5.3–5.9 Manual Terminal Check:** Tab completion, Up-arrow history, spinner, 80/160 columns, `Alt+Enter`/`Ctrl+J`, pasted multi-line input, and live footer after `/mode` in Windows Terminal and `cmd.exe`.
+- [ ] **Session 5.17 [HW]:** Full 10-task suite on 7B and on Gemini (`docs/benchmarks.md`).
+
+### Pre-Release Tasks (`TODO(user)`)
 - [ ] **Session 6.11 [HW]:** Complete beta testing with 3 friends on different hardware and collect issue list.
 - [ ] **Session 6.12:** Fix top beta issues and re-run gates.
 - [ ] **LICENSE:** Replace the 3-line MIT placeholder in `LICENSE` with the full MIT License text (`TODO(user)`).

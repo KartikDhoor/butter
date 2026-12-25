@@ -3764,3 +3764,9 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 
 ### Verification & Test Coverage
 - Docs-only session; re-running `ruff`, `mypy`, `pytest`, and coverage gates before committing.
+
+### Post-6.14 Security & Atomic-Write Follow-up Fixes (2026-12-25)
+- Fixed CRLF preservation in `EditFileTool.preview()` and `EditFileTool.execute()` (`_read_text_preserving_newlines` using `newline=""` so `\r\n` is not translated to `\n` before `_atomic_write_text()`).
+- Updated `_atomic_write_text()` in `src/butter/tools/fs_write.py` to copy `os.stat(target).st_mode` on existing files and apply `0o666 & ~umask` on new files instead of `mkstemp`'s `0o600`.
+- Added tests in `tests/test_security_review.py`: CRLF/BOM preservation, fsync temp cleanup, Windows locked-target (`@pytest.mark.skipif(sys.platform != "win32")`), POSIX mode/umask (`@pytest.mark.skipif(sys.platform == "win32")`), and security item 12 (`.butter/.gitignore` keeping backups and logs untracked in `git status`).
+- Documented the `run_command` localhost/private-address limitation in `README.md` (`## Honest limitations`) and added open gates (`3.15`, `4.13`, `5.9` manual, `5.17`) as release blockers in `docs/release-checklist.md`.

@@ -24,7 +24,7 @@
 | 9 | MCP tool output is wrapped as untrusted and cannot create tool calls by itself | PASS | `src/butter/mcp/client.py` (`McpToolAdapter.untrusted_output = True`), `src/butter/tools/executor.py`, `tests/test_mcp_call_tool.py` |
 | 10 | `fetch_url` blocks private ranges after redirects, not just initial URL | PASS | `src/butter/tools/net_guard.py` (`GuardedBackend`, `check_host`), `src/butter/tools/fetch_url.py` (`check_url`), `tests/test_net_guard.py` |
 | 11 | API keys absent from logs, `--verbose`, errors, and masked in `/config` | PASS | `src/butter/session/audit.py`, `src/butter/providers/keys.py`, `src/butter/errors.py`, `tests/test_api_keys.py`, `tests/test_errors.py` |
-| 12 | `.butter/` directory is auto-gitignored; backups and logs never enter a commit | PASS | `src/butter/session/audit.py` (`_ensure_gitignore`), `src/butter/tools/backups.py` |
+| 12 | `.butter/` directory is auto-gitignored; backups and logs never enter a commit | PASS | `src/butter/session/audit.py` (`_ensure_gitignore`), `src/butter/tools/backups.py`, `tests/test_security_review.py::test_butter_dir_auto_gitignored_keeps_backups_and_logs_untracked` |
 | 13 | Command timeout kills the whole process tree | PASS | `src/butter/tools/shell.py` (`taskkill /F /T /PID` on Windows, `os.killpg` on POSIX), `tests/test_shell.py`, `tests/fixtures/kill_child.py` |
 | 14 | Crash mid-write leaves old or new file intact plus a backup | PASS (fixed in 6.10) | `src/butter/tools/fs_write.py` (`_atomic_write_text`), `tests/test_security_review.py::test_crash_mid_write_preserves_old_file_and_backup` |
 

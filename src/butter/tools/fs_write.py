@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -25,9 +26,20 @@ PREVIEW_NEW_FILE_LINES = 40
 PREVIEW_DIFF_LINES = 60
 
 
+def _read_text_preserving_newlines(target: Path) -> str:
+    """Read UTF-8 text without universal-newline translation."""
+    with target.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+        return handle.read()
+
+
 def _atomic_write_text(target: Path, content: str) -> None:
     """Write UTF-8 text atomically via a sibling temp file + os.replace()."""
     target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        existing_mode: int | None = stat.S_IMODE(os.stat(target).st_mode)
+    except FileNotFoundError:
+        existing_mode = None
+
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target.name}.",
         suffix=".tmp",
@@ -39,6 +51,12 @@ def _atomic_write_text(target: Path, content: str) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        if existing_mode is not None:
+            os.chmod(tmp_path, existing_mode)
+        else:
+            current_umask = os.umask(0)
+            os.umask(current_umask)
+            os.chmod(tmp_path, 0o666 & ~current_umask)
         os.replace(tmp_path, target)
     except BaseException:
         try:
@@ -232,7 +250,7 @@ class EditFileTool(Tool):
         if not old_text:
             return f"edit_file({relpath}): old_text is empty"
 
-        current_text = target.read_text(encoding="utf-8", errors="replace")
+        current_text = _read_text_preserving_newlines(target)
         count = current_text.count(old_text)
         if count == 0:
             return f"edit_file({relpath}): old_text not found"
@@ -259,7 +277,7 @@ class EditFileTool(Tool):
         if not old_text:
             return ToolResult(ok=False, output="old_text must be non-empty.")
 
-        current_text = target.read_text(encoding="utf-8", errors="replace")
+        current_text = _read_text_preserving_newlines(target)
         count = current_text.count(old_text)
         if count == 0:
             return ToolResult(
