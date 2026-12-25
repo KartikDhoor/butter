@@ -1,6 +1,6 @@
 # Butter Roadmap Progress Tracker
 
-Current focus: Phases 0-6 (ships v1.0 at Session 6.14). Next session: 6.8 (Phase 6 local work on branch phase6-release; 6.11/6.12 pending).
+Current focus: Phase 7 (branch `phase7-memory`). Phase 7 started while the Phase 3/4/5 gates and Sessions 6.11-6.14 are open.
 
 ## Phase 0: Setup and Foundations (6 sessions)
 - [x] **Session 0.1 (2026-11-29):** Create repo, pyproject.toml, src layout, butter --version entry point
