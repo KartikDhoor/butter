@@ -41,6 +41,7 @@ class ButterConfig:
     memory_inject: bool = True
     memory_max_inject: int = 3
     memory_floor: float = 0.0
+    memory_soft_cap: int = 200
 
 
 @dataclass(frozen=True)
@@ -68,12 +69,14 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "memory_inject": bool,
     "memory_max_inject": int,
     "memory_floor": float,
+    "memory_soft_cap": int,
 }
 
 _MEMORY_FIELDS: dict[str, str] = {
     "inject": "memory_inject",
     "max_inject": "memory_max_inject",
     "floor": "memory_floor",
+    "soft_cap": "memory_soft_cap",
 }
 
 _WEB_FIELDS: tuple[str, ...] = (
@@ -107,6 +110,16 @@ def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
 
 def _coerce_value(key: str, raw: Any) -> Any:
     """Coerce a raw config value to the expected field type."""
+    value = _coerce_typed(key, raw)
+    if key == "memory_soft_cap" and value < 1:
+        raise ValueError(
+            f"Invalid value for 'memory_soft_cap': {value!r} (must be >= 1)"
+        )
+    return value
+
+
+def _coerce_typed(key: str, raw: Any) -> Any:
+    """Coerce a raw config value to its field type without range checks."""
     target = _FIELD_TYPES[key]
     if isinstance(raw, target) and not (target is int and isinstance(raw, bool)):
         return raw

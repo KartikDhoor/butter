@@ -84,6 +84,11 @@ class MemorySearchResult:
     last_used: str
 
 
+def relevance_from_bm25(raw_rank: float) -> float:
+    """Flip an FTS5 bm25 rank (negative is better) to a positive relevance score."""
+    return max(0.0, -float(raw_rank))
+
+
 def build_fts_query(query: str) -> str:
     """Build an escaped FTS5 prefix OR query, dropping common stop words."""
     raw_tokens = _TOKEN_RE.findall(query.lower())
@@ -368,7 +373,7 @@ class MemoryIndex:
                     id=fact.id,
                     text=fact.text,
                     tags=fact.tags,
-                    score=-raw_rank,
+                    score=relevance_from_bm25(raw_rank),
                     created=fact.created,
                     updated=fact.updated,
                     hits=fact.hits,

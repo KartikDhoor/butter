@@ -3858,3 +3858,30 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - **Stopword-only overlap & `/forget` warning:** updated `build_fts_query()` to return `""` when only stopwords remain (no `raw_tokens` fallback) and removed the empty-query `facts[-1]` fallback in `Agent.build_system_prompt()`, so `"what is my db port?"` injects nothing against `"my server IP is 192.168.1.50"`; updated `/forget` to print `"earlier turns may still contain it; use /new"`.
 - **Tool panel risk label for `memory.recall`:** `ToolRequested` previously showed static `Risk.WRITE` on `memory(operation="recall")`; updated `Agent.run()` to emit `Risk.READ` when `call.name == "memory"` and `operation == "recall"`.
 - **3B Tool definitions (`738` used vs `737` budget):** Verified in `src/butter/providers/presets.py` that both `qwen2.5-coder:7b` and `qwen2.5-coder:3b` have `short_descriptions = True`, so compact tool descriptions DO apply on 3B (`738` tokens on both); the 1-token overrun on 3B is because `round(6144 * 0.12) = 737`.
+
+## Session 7.5 — 2026-12-25
+
+**Roadmap:** Part 7 §8, Session 7.5: "Memory hygiene: bounded growth" | **Done when:** 4th `remember` fails with the limit, hits persist across sessions and change ranking, `/memory prune` lists only stale/duplicate candidates and needs confirmation, 214 facts show the soft-cap warning.
+
+### What happened
+- Added `src/butter/memory/hygiene.py`: `SaveLimiter` (3 attempts per task), `HitTracker` (once per fact per task, flushed in `finally`), `rank_score`/`rerank_results` (`bm25 * (1 + 0.1 * min(hits, 10))` plus fixed +5% recency boost over 30 days, floor applied before boost), `find_prune_items` (stale >60 days, similarity >=0.9), `soft_cap_warning`, `footer_warning`, `union_tags`.
+- `Agent.run()` resets the limiter and hit tracker per user prompt, blocks the 4th `memory remember` before the executor permission prompt, and flushes hits in a `finally` block. Recalls mark shown facts; injected facts mark `fact_ids`.
+- `MarkdownMemoryStore.record_hit()` re-reads before writing and uses the atomic writer; `set_tags()` replaces tags without changing timestamps.
+- `MemoryTool.recall` applies the boost ranking and marks shown fact ids; system prompt guideline 8 adds the save rules (31 tokens): full sentences like "my editor is vim"; the `text` parameter asks for a full self-contained sentence and the full tool description says so; `description_short` stays short.
+- CLI: `/memory prune` (per-item keep/forget/merge, optional `[e]` edit, forget goes through `/forget` with `memory_forget` audit of id+length only), `/memory tag <id> add|remove <tags...>` with tag validation, soft-cap warning in `/memory` header and status footer, `[memory] soft_cap` config (default 200, warn only).
+- Live-test follow-up: `remember_text_error` rejects empty or one-word model `remember` text before any prompt and without using a save slot (also enforced in `MemoryTool.execute`); the limit message is directive ("do not retry, tell the user which facts were not saved"); footer fact count is cached on `Agent` and invalidated after add/forget; `/memory prune` forgets print no `/forget` note; `MarkdownMemoryStore.get` reads only the matching file, so `record_hit` keeps `updated` and hits flush is fast at 500 facts.
+- Second live-test follow-up (7B called `remember(query='my editor is vim')` with no `text`): `resolve_remember_text(args)` uses `text`, falls back to `query` when `text` is absent and runs the same one-word/empty check; no `text` and no `query` gives `MISSING_TEXT_ERROR` naming the `text` argument (`remember needs the `text` argument: the full sentence to save, e.g. text='my editor is vim'`); `text`/`query` parameter descriptions say `remember` uses `text`; `/memory prune` duplicate prompt is `keep, forget <id>, forget both, or merge?` (no longer deletes both on a bare `forget`); `memory_soft_cap` must be >= 1; removed unreachable `/memory tag` usage branch; `find_prune_items` precomputes normalized text and skips pairs whose length-ratio upper bound is below 0.9.
+- Live re-test: 7B passed (three full-sentence saves, 4th blocked with no prompt, model reported the unsaved fact). 3B is a known limitation: it emitted argument-only JSON as text (no tool call, nothing saved).
+- Tests: `tests/test_memory_hygiene.py` (22 tests).
+- `/context` System prompt tokens: 7B 371 -> 402, 3B 371 -> 402 (+31 tokens total, rule line 31 tok).
+- 500 facts, 5 runs (`agent.run` with injection + hit flush): `191.82, 199.42, 202.81, 205.55, 209.08 ms` (median `202.81 ms`, max `209.08 ms`; before the `get()` fix: `910.49–969.77 ms`). `reindex` of 500 facts: `295.0 ms`.
+
+### Verification & Test Coverage
+- `ruff check .`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 64 source files`
+- `pytest --tb=short -q`: **1162 passed, 4 skipped**
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (gate >= 99.0%)
+  - `tools/`: **97.35%** (gate >= 96.5%)
+  - `session/`: **95.22%** (gate >= 95.0%)
+  - `memory/`: **96.28%** (gate >= 95.0%)

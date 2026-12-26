@@ -22,11 +22,15 @@ from butter.agent.budget import (
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, Risk, ToolCall, ToolResult
 from butter.memory import (
+    SAVE_LIMIT_MESSAGE,
+    HitTracker,
     MarkdownMemoryStore,
     MemoryIndex,
     MemoryInjectionResult,
     MemoryStore,
+    SaveLimiter,
     inject_memories,
+    resolve_remember_text,
 )
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
 from butter.tools.executor import ToolExecutor
@@ -67,6 +71,7 @@ class AgentConfig:
     memory_inject: bool = True
     memory_max_inject: int = 3
     memory_floor: float = 0.0
+    memory_soft_cap: int = 200
 
 
 @dataclass
@@ -189,8 +194,25 @@ class Agent:
         self.memory = MemoryStore(self.workspace_root)
         self.memory_store = MarkdownMemoryStore(self.workspace_root)
         self.memory_index = MemoryIndex(self.memory_store)
+        self.save_limiter = SaveLimiter()
+        self.hit_tracker = HitTracker(self.memory_store)
+        self._memory_count: int | None = None
+        mem_tool = self.executor.registry.get("memory")
+        set_on_change = getattr(mem_tool, "set_on_change", None)
+        if callable(set_on_change):
+            set_on_change(self.invalidate_memory_count)
         self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
         self.messages: list[Message] = []
+
+    def memory_fact_count(self) -> int:
+        """Return the cached memory fact count used by footer rendering."""
+        if self._memory_count is None:
+            self._memory_count = len(self.memory_store.list())
+        return self._memory_count
+
+    def invalidate_memory_count(self) -> None:
+        """Drop the cached fact count after a memory add or forget."""
+        self._memory_count = None
 
     def _emit(self, event: Event) -> None:
         """Emit an event on the agent's EventBus."""
@@ -309,6 +331,8 @@ class Agent:
                     extra_terms=self._touched_paths,
                 )
                 self._last_memory_injection = inj
+                for fact_id in inj.fact_ids:
+                    self.hit_tracker.mark(fact_id)
                 memory_text = inj.text
             elif not memory_text:
                 self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
@@ -439,6 +463,34 @@ class Agent:
         self._read_cache[key] = (mtime_ns, current_turn)
 
     def run(
+        self,
+        user_prompt: str,
+        reset: bool = True,
+        cancel_event: threading.Event | None = None,
+        on_tool_activity: Callable[[ToolCall, ToolResult], None] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+        on_notice: Callable[[str], None] | None = None,
+    ) -> AgentResult:
+        """Execute one user task and flush memory hygiene state in a finally block."""
+        self.save_limiter.begin_task()
+        self.hit_tracker.begin_task()
+        mem_tool = self.executor.registry.get("memory")
+        set_tracker = getattr(mem_tool, "set_hit_tracker", None)
+        if callable(set_tracker):
+            set_tracker(self.hit_tracker)
+        try:
+            return self._run_task(
+                user_prompt,
+                reset=reset,
+                cancel_event=cancel_event,
+                on_tool_activity=on_tool_activity,
+                on_delta=on_delta,
+                on_notice=on_notice,
+            )
+        finally:
+            self.hit_tracker.flush()
+
+    def _run_task(
         self,
         user_prompt: str,
         reset: bool = True,
@@ -637,8 +689,22 @@ class Agent:
                         )
                 result = self._maybe_duplicate_read(call)
                 if result is None:
+                    is_remember = (
+                        call.name == "memory"
+                        and str(call.arguments.get("operation", "")).strip() == "remember"
+                    )
                     network_disabled = self.config.offline or self.config.no_web
-                    if (
+                    if is_remember:
+                        _, invalid_remember = resolve_remember_text(call.arguments)
+                    else:
+                        invalid_remember = None
+                    if invalid_remember:
+                        # Invalid text uses no save slot and no permission prompt.
+                        result = ToolResult(ok=False, output=invalid_remember)
+                    elif is_remember and not self.save_limiter.attempt():
+                        # Limit check runs before the permission prompt (no prompt for save 4+).
+                        result = ToolResult(ok=False, output=SAVE_LIMIT_MESSAGE)
+                    elif (
                         network_disabled
                         and tool_obj is not None
                         and getattr(tool_obj, "risk", None) == Risk.NETWORK

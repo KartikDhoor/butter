@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
 from butter.core import sanitize_untrusted
+from butter.memory.hygiene import rerank_results
 from butter.memory.index import MemoryIndex
 from butter.memory.legacy import estimate_tokens
 
@@ -45,6 +47,7 @@ def inject_memories(
     floor: float = 0.0,
     compact: bool = False,
     extra_terms: Iterable[str] = (),
+    now: datetime | None = None,
 ) -> MemoryInjectionResult:
     """Recall top matching facts for `query` and render a capped Memory-zone block."""
     terms = [query.strip(), *(str(t).strip() for t in extra_terms if str(t).strip())]
@@ -52,10 +55,12 @@ def inject_memories(
     if not combined_query or max_inject < 1:
         return MemoryInjectionResult("", 0, 0, 0, ())
 
-    candidates = index.search(combined_query, limit=max(max_inject * 2, max_inject))
-    passing = [hit for hit in candidates if hit.score >= floor][:max_inject]
-    if not passing:
+    candidates = index.search(combined_query, limit=max(max_inject * 4, 10))
+    # Apply the relevance floor first, then apply hit/recency boosts for ordering.
+    above_floor = [hit for hit in candidates if hit.score >= floor]
+    if not above_floor:
         return MemoryInjectionResult("", 0, 0, 0, ())
+    passing = rerank_results(above_floor, now=now)[:max_inject]
 
     cap = memory_zone_cap(window_tokens)
     kept_lines: list[str] = []

@@ -298,12 +298,33 @@ class MarkdownMemoryStore:
         """Return all stored fact IDs in ascending order."""
         return [fact.id for fact in self.list()]
 
-    def get(self, fact_id: int) -> Fact | None:
-        """Return the Fact with `fact_id`, or None if not found."""
-        for fact in self.list():
-            if fact.id == fact_id:
-                return fact
+    def _path_for_id(self, fact_id: int) -> Path | None:
+        """Find the fact file whose name starts with the zero-padded id prefix."""
+        if fact_id < 1 or not self.memory_dir.is_dir():
+            return None
+        prefix = f"{fact_id:04d}-"
+        try:
+            entries = sorted(self.memory_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return None
+        for entry in entries:
+            if (
+                entry.name.startswith(prefix)
+                and entry.suffix.lower() == ".md"
+                and _FACT_FILE_RE.match(entry.name)
+            ):
+                return entry
         return None
+
+    def get(self, fact_id: int) -> Fact | None:
+        """Return the Fact with `fact_id` by reading only its file, or None."""
+        path = self._path_for_id(fact_id)
+        if path is None:
+            return None
+        fact = parse_fact_file(path)
+        if fact is None or fact.id != fact_id:
+            return None
+        return fact
 
     def add(
         self,
@@ -379,3 +400,45 @@ class MarkdownMemoryStore:
                 return False
             existing.path.unlink(missing_ok=True)
             return True
+
+    def set_tags(self, fact_id: int, tags: Iterable[str]) -> Fact:
+        """Replace a fact's tags atomically, preserving text and timestamps."""
+        clean_tags = validate_tags(tags)
+        with self._locked():
+            existing = self.get(fact_id)
+            if existing is None or existing.path is None:
+                raise MemoryError(f"Memory fact {fact_id} not found.")
+            updated = Fact(
+                id=existing.id,
+                text=existing.text,
+                created=existing.created,
+                updated=existing.updated,
+                source=existing.source,
+                tags=clean_tags,
+                hits=existing.hits,
+                last_used=existing.last_used,
+                path=existing.path,
+            )
+            _atomic_write_text(existing.path, format_fact_file(updated))
+            return updated
+
+    def record_hit(self, fact_id: int, when: str | None = None) -> Fact | None:
+        """Re-read a fact, increment `hits`, set `last_used`, and write atomically."""
+        stamp = when if when else _now_iso()
+        with self._locked():
+            existing = self.get(fact_id)
+            if existing is None or existing.path is None:
+                return None
+            updated = Fact(
+                id=existing.id,
+                text=existing.text,
+                created=existing.created,
+                updated=existing.updated,
+                source=existing.source,
+                tags=existing.tags,
+                hits=existing.hits + 1,
+                last_used=stamp,
+                path=existing.path,
+            )
+            _atomic_write_text(existing.path, format_fact_file(updated))
+            return updated

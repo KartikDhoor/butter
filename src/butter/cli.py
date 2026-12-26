@@ -31,11 +31,14 @@ from butter.core import Message, ToolCall, ToolResult
 from butter.errors import classify, format_user_error, get_exit_code
 from butter.mcp import McpManager, save_mcp_selection
 from butter.memory import (
-    SOFT_FACT_CAP,
     MarkdownMemoryStore,
     MemoryError,
     MemoryIndex,
+    find_prune_items,
+    footer_warning,
     normalize_fact,
+    soft_cap_warning,
+    union_tags,
 )
 from butter.permissions import (
     NeedsAsk,
@@ -430,6 +433,7 @@ def build_agent(
     memory_inject: bool = True,
     memory_max_inject: int = 3,
     memory_floor: float = 0.0,
+    memory_soft_cap: int = 200,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
@@ -494,6 +498,7 @@ def build_agent(
             memory_inject=memory_inject,
             memory_max_inject=memory_max_inject,
             memory_floor=memory_floor,
+            memory_soft_cap=memory_soft_cap,
         ),
         workspace_root=guard.root,
         rules_loader=active_rules,
@@ -1251,6 +1256,11 @@ def _agent_status_footer(agent: Agent) -> str:
         provider_name=agent.provider.name,
         model_name=model_now,
     )
+    mem_warning = footer_warning(
+        agent.memory_fact_count(), agent.config.memory_soft_cap
+    )
+    if mem_warning:
+        footer += f" | {mem_warning}"
     inj = getattr(agent, "_last_memory_injection", None)
     if inj is not None and getattr(inj, "injected_count", 0) > 0:
         n = inj.injected_count
@@ -1557,6 +1567,7 @@ def _run_interactive_chat_impl(
             print(f"[memory] That fact is already saved (#{saved.id}): {saved.text}")
             return
         agent.memory_index.reindex()
+        agent.invalidate_memory_count()
         facts_count = len(mem_store.list())
         logger = agent.executor.audit_logger
         if logger is not None:
@@ -1568,16 +1579,130 @@ def _run_interactive_chat_impl(
             f"[memory] Saved fact #{saved.id} ({len(saved.text)} chars). "
             f"{facts_count} fact(s) in {mem_store.memory_dir.as_posix()}"
         )
-        if facts_count > SOFT_FACT_CAP:
-            print(
-                f"[memory] Memory has {facts_count} facts, over the soft cap of "
-                f"{SOFT_FACT_CAP}. Consider pruning old facts."
-            )
+        warn = soft_cap_warning(facts_count, agent.config.memory_soft_cap)
+        if warn:
+            print(f"[memory] {warn}")
+
+    def _memory_tag(tokens: list[str]) -> None:
+        from butter.memory.store import validate_tags
+
+        mem_store = agent.memory_store
+        if len(tokens) < 4 or tokens[2].lower() not in {"add", "remove"}:
+            print("[memory] Usage: /memory tag <id> add|remove <tags...>")
+            return
+        try:
+            fact_id = int(tokens[1])
+        except ValueError:
+            print("[memory] Usage: /memory tag <id> add|remove <tags...>")
+            return
+        fact = mem_store.get(fact_id)
+        if fact is None:
+            print(f"[memory] Fact {fact_id} not found.")
+            return
+        action = tokens[2].lower()
+        try:
+            new_tags = validate_tags([" ".join(t.split()) for t in tokens[3:] if t.strip()])
+        except MemoryError as err:
+            print(f"[memory] {err}")
+            return
+        if action == "add":
+            combined = union_tags(fact.tags, new_tags)
+        else:
+            drop = {t.lower() for t in new_tags}
+            combined = tuple(t for t in fact.tags if t.lower() not in drop)
+        try:
+            updated = mem_store.set_tags(fact_id, combined)
+        except MemoryError as err:
+            print(f"[memory] {err}")
+            return
+        agent.memory_index.reindex()
+        print(f"[memory] Tags for fact #{fact_id}: [{', '.join(updated.tags)}]")
+
+    def _memory_prune() -> None:
+        mem_store = agent.memory_store
+        facts = mem_store.list()
+        items = find_prune_items(facts)
+        if not items:
+            print("[memory] Nothing to prune: no stale or near-duplicate facts.")
+            return
+        by_id = {fact.id: fact for fact in facts}
+        print(
+            f"[memory] {len(items)} prune candidate(s). "
+            "Nothing changes until you confirm."
+        )
+        for item in items:
+            if item.kind == "stale":
+                fact = by_id.get(item.ids[0])
+                if fact is None:
+                    continue
+                print(f"  stale #{fact.id} ({item.reason}): {fact.text}")
+                answer = read_input("  keep or forget? [keep]: ").strip().lower() or "keep"
+                if answer in {"forget", "f"}:
+                    _cmd_forget(str(fact.id), note=False)
+                else:
+                    print(f"  kept #{fact.id}.")
+            else:
+                first = by_id.get(item.ids[0])
+                second = by_id.get(item.ids[1])
+                if first is None or second is None:
+                    continue
+                print(f"  duplicate #{first.id} and #{second.id} ({item.reason}):")
+                print(f"    #{first.id}: {first.text}")
+                print(f"    #{second.id}: {second.text}")
+                answer = (
+                    read_input(
+                        "  keep, forget <id>, forget both, or merge? [keep]: "
+                    ).strip().lower()
+                    or "keep"
+                )
+                parts = answer.split()
+                choice = parts[0] if parts else "keep"
+                target_ids: list[int] = []
+                if choice in {"forget", "f"}:
+                    arg = parts[1].lstrip("#") if len(parts) >= 2 else ""
+                    if arg == "both":
+                        target_ids = [first.id, second.id]
+                    elif arg in {str(first.id), str(second.id)}:
+                        target_ids = [int(arg)]
+                    else:
+                        print(
+                            f"  Give an id to forget: forget #{first.id}, "
+                            f"forget #{second.id}, or forget both."
+                        )
+                if target_ids:
+                    for fact_id in target_ids:
+                        _cmd_forget(str(fact_id), note=False)
+                elif choice in {"merge", "m"}:
+                    merged_tags = union_tags(first.tags, second.tags)
+                    try:
+                        edit_answer = read_input("  edit kept fact text? [y/N]: ").strip().lower()
+                        if edit_answer in {"y", "yes", "e"}:
+                            new_text = read_input("  new text: ")
+                            mem_store.update(first.id, text=new_text, tags=merged_tags)
+                        else:
+                            mem_store.set_tags(first.id, merged_tags)
+                    except MemoryError as err:
+                        print(f"[memory] Merge failed: {err}")
+                        continue
+                    agent.memory_index.reindex()
+                    print(
+                        f"[memory] Merged into #{first.id}; "
+                        f"tags: [{', '.join(merged_tags)}]"
+                    )
+                    _cmd_forget(str(second.id), note=False)
+                else:
+                    print(f"  kept #{first.id} and #{second.id}.")
 
     def _cmd_memory(arg: str) -> None:
         mem_store = agent.memory_store
         tokens = arg.strip().split()
         sub = tokens[0].lower() if tokens else ""
+        if sub == "prune":
+            _memory_prune()
+            return
+        if sub == "tag":
+            _memory_tag(tokens)
+            return
         if sub == "show" and len(tokens) >= 2:
             try:
                 fact_id = int(tokens[1])
@@ -1647,18 +1772,16 @@ def _run_interactive_chat_impl(
             f"[memory] {len(facts)} fact(s), {total_bytes} bytes in "
             f"{mem_store.memory_dir.as_posix()}"
         )
+        warning = soft_cap_warning(len(facts), agent.config.memory_soft_cap)
+        if warning:
+            print(f"[memory] {warning}")
         for fact in facts[-10:]:
             date_str = (fact.updated or fact.created)[:10] or "unknown"
             print(f"  {fact.id} | {date_str} | {fact.text}")
         if all_tags:
             print(f"  tags: {', '.join(all_tags)}")
-        if len(facts) > SOFT_FACT_CAP:
-            print(
-                f"[memory] Memory has {len(facts)} facts, over the soft cap of "
-                f"{SOFT_FACT_CAP}."
-            )
 
-    def _cmd_forget(arg: str) -> None:
+    def _cmd_forget(arg: str, *, note: bool = True) -> None:
         raw = arg.strip()
         if not raw:
             print("[memory] Usage: /forget <id>")
@@ -1668,12 +1791,26 @@ def _run_interactive_chat_impl(
         except ValueError:
             print("[memory] Usage: /forget <id>")
             return
+        existing = agent.memory_store.get(fact_id)
         if agent.memory_store.delete(fact_id):
             agent.memory_index.reindex()
-            print(
-                f"[memory] Forgot fact #{fact_id}. "
-                "Note: earlier turns may still contain it; use /new to start a fresh session."
-            )
+            agent.invalidate_memory_count()
+            audit = agent.executor.audit_logger
+            if audit is not None:
+                audit.log_event(
+                    "memory_forget",
+                    {
+                        "id": fact_id,
+                        "length": len(existing.text) if existing is not None else 0,
+                    },
+                )
+            if note:
+                print(
+                    f"[memory] Forgot fact #{fact_id}. "
+                    "Note: earlier turns may still contain it; use /new to start a fresh session."
+                )
+            else:
+                print(f"[memory] Forgot fact #{fact_id}.")
         else:
             print(f"[memory] Fact #{fact_id} not found.")
 
@@ -1860,7 +1997,7 @@ def _run_interactive_chat_impl(
     )
     slash_registry.register(
         "/memory",
-        "/memory [show <id>|edit <id>]",
+        "/memory [show <id>|edit <id>|tag <id> add|remove <tags>|prune]",
         "Inspect project memory facts",
         _cmd_memory,
     )
@@ -1977,6 +2114,9 @@ def _run_interactive_chat_impl(
                     mode=footer_mode,
                     provider_name=agent.provider.name,
                     model_name=footer_model,
+                    suffix=footer_warning(
+                        agent.memory_fact_count(), agent.config.memory_soft_cap
+                    ),
                 )
             # Every event was appended already; catch any missed message
             live.ensure()
@@ -2148,6 +2288,7 @@ def main(argv: list[str] | None = None) -> int:
                 memory_inject=loaded_cfg.config.memory_inject,
                 memory_max_inject=loaded_cfg.config.memory_max_inject,
                 memory_floor=loaded_cfg.config.memory_floor,
+                memory_soft_cap=loaded_cfg.config.memory_soft_cap,
             )
         except ProviderError as exc:
             kind = classify(exc)

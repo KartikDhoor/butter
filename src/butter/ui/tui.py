@@ -47,13 +47,17 @@ def format_status_footer(
     mode: str,
     provider_name: str,
     model_name: str,
+    suffix: str = "",
 ) -> str:
     """Format the live status footer line with tokens, mode, and provider."""
     pct = round(100 * tokens_used / window_tokens) if window_tokens > 0 else 0
-    return (
+    line = (
         f"tokens: {tokens_used}/{window_tokens} ({pct}%) | "
         f"mode: {mode} | provider: {provider_name}:{model_name}"
     )
+    if suffix:
+        line += f" | {suffix}"
+    return line
 
 
 def _console_width(console: Console) -> int:
@@ -172,6 +176,7 @@ class RichRenderer:
         mode: str,
         provider_name: str,
         model_name: str,
+        suffix: str = "",
     ) -> None:
         """Render the dim status footer line."""
         line = format_status_footer(
@@ -180,6 +185,7 @@ class RichRenderer:
             mode=mode,
             provider_name=provider_name,
             model_name=model_name,
+            suffix=suffix,
         )
         self.console.print(Text(line, style="dim"))
 

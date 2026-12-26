@@ -143,7 +143,7 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 - [x] **Session 7.2 (2026-12-25):** SQLite FTS5 index (rebuildable cache), hash-based reindex, corruption fallback, `butter reindex` (4-worker read/hash: `0.62–0.72 s` cold `<2.0 s`, `20.8–32.5 ms` warm `<100 ms`)
 - [x] **Session 7.3 (2026-12-25):** `memory` tool (`remember` / `recall` / `update` / `forget`), `/memory` and `/remember` commands, `MEMORY.md` migration
 - [x] **Session 7.4 [HW] (2026-12-25):** Auto-recall injection and the Memory zone (400-token cap, `--no-memory-inject`, untrusted label, stopword-safe recall, ~100 ms at 500 facts); 7B/3B `[HW]` prompt measurements recorded
-- [ ] **Session 7.5:** Memory hygiene: save rules, 3 saves per task, hit counters, `/memory prune`, 200-fact soft cap
+- [x] **Session 7.5 (2026-12-25):** Memory hygiene: save rules in system prompt (31 tok), 3 saves per task checked before the prompt, batched hit counters with ranking boost, `/memory prune` (stale >60d / near-duplicates >=0.9), `/memory tag`, 200-fact warn-only soft cap
 
 ### Block B: Multi-file reliability
 - [ ] **Session 7.6:** Fuzzy `edit_file` fallback (three-stage matcher, ADR-6 revision)

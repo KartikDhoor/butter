@@ -11,6 +11,8 @@ from butter.memory import (
     MemoryError,
     MemoryIndex,
     is_fact_line,
+    rerank_results,
+    resolve_remember_text,
 )
 from butter.tools.base import Tool
 
@@ -73,8 +75,9 @@ class MemoryTool(Tool):
     name = "memory"
     description = (
         "Remember, recall, update, or forget durable project facts (paths, conventions, "
-        "commands, decisions). Not for task progress; not for code. Include 2-3 keyword "
-        "tags (e.g. 'server, host, ip') when saving."
+        "commands, decisions). Write facts as full self-contained sentences "
+        "(e.g. 'my editor is vim'), not bare values. Not for task progress; not for code. "
+        "Include 2-3 keyword tags (e.g. 'server, host, ip') when saving."
     )
     description_short = "Recall or save durable project facts (not task progress or code)."
     risk = Risk.WRITE
@@ -89,7 +92,12 @@ class MemoryTool(Tool):
             },
             "text": {
                 "type": "string",
-                "description": "Fact text (<=300 chars) for remember or update.",
+                "description": (
+                    "Fact text as a full self-contained sentence "
+                    "(e.g. 'my editor is vim'), <=300 chars, for remember or update. "
+                    "Remember uses `text`, not `query`. "
+                    "Never a bare value like 'vim'."
+                ),
             },
             "tags": {
                 "type": "array",
@@ -98,7 +106,10 @@ class MemoryTool(Tool):
             },
             "query": {
                 "type": "string",
-                "description": "Search query for recall.",
+                "description": (
+                    "Query for recall lookups (update/forget use `id`); "
+                    "remember uses `text`, not `query`."
+                ),
             },
             "id": {
                 "type": "integer",
@@ -115,6 +126,20 @@ class MemoryTool(Tool):
     ) -> None:
         self.store = store
         self.index = index or MemoryIndex(store)
+        self.hit_tracker: Any = None
+        self._on_change: Any = None
+
+    def set_hit_tracker(self, tracker: Any) -> None:
+        """Attach the per-task hit buffer (owned by Agent.run)."""
+        self.hit_tracker = tracker
+
+    def set_on_change(self, callback: Any) -> None:
+        """Attach a callback that runs after a fact add or forget (count cache)."""
+        self._on_change = callback
+
+    def _notify_change(self) -> None:
+        if callable(self._on_change):
+            self._on_change()
 
     def preview(self, args: dict[str, Any]) -> str:
         """Render ANSI-stripped preview with exact fact text, char count, tags, and source."""
@@ -129,7 +154,8 @@ class MemoryTool(Tool):
             return _strip_ansi_and_control(str(raw_tags)) if raw_tags else ""
 
         if op == "remember":
-            text = _strip_ansi_and_control(str(args.get("text", "")))
+            resolved, _ = resolve_remember_text(args)
+            text = _strip_ansi_and_control(resolved)
             tags_str = _fmt_tags(args.get("tags"))
             return (
                 f"memory.remember -> save fact ({len(text)} chars, source=model, "
@@ -177,11 +203,12 @@ class MemoryTool(Tool):
                 query = str(args.get("query", "")).strip()
                 if not query:
                     return ToolResult(ok=False, output="query is required for recall.")
-                all_hits = self.index.search(query, limit=50)
+                all_hits = rerank_results(self.index.search(query, limit=50))
                 if not all_hits:
                     return ToolResult(ok=True, output="No matching facts found.")
                 lines: list[str] = []
                 shown = 0
+                shown_ids: list[int] = []
                 for hit in all_hits[:RECALL_MAX_RESULTS]:
                     date_str = (hit.updated or hit.created)[:10] or "unknown"
                     line = f"{hit.id} | {date_str} | {hit.text}"
@@ -190,16 +217,23 @@ class MemoryTool(Tool):
                         break
                     lines.append(line)
                     shown += 1
+                    shown_ids.append(hit.id)
+                if self.hit_tracker is not None:
+                    for fact_id in shown_ids:
+                        self.hit_tracker.mark(fact_id)
                 omitted = len(all_hits) - shown
                 if omitted > 0:
                     lines.append(f"... ({omitted} more matching fact(s) omitted)")
                 return ToolResult(ok=True, output="\n".join(lines))
 
             if op == "remember":
-                text = str(args.get("text", ""))
+                text, invalid = resolve_remember_text(args)
+                if invalid:
+                    return ToolResult(ok=False, output=invalid)
                 tags = args.get("tags")
                 fact = self.store.add(text, tags=tags, source="model")
                 self.index.reindex()
+                self._notify_change()
                 return ToolResult(
                     ok=True,
                     output=f"Saved fact {fact.id}: {fact.text}",
@@ -231,6 +265,7 @@ class MemoryTool(Tool):
                 if not deleted:
                     return ToolResult(ok=False, output=f"Memory fact {raw_id} not found.")
                 self.index.reindex()
+                self._notify_change()
                 text_note = f" ({existing.text})" if existing is not None else ""
                 return ToolResult(ok=True, output=f"Forgot fact {raw_id}{text_note}.")
 
