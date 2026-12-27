@@ -1,0 +1,27 @@
+# Curated local model suggestions shipped with Butter (Session 7.13).
+# Advisory only: repository names and file names change on Hugging Face.
+# Updated by release, never fetched at runtime.
+
+[[models]]
+name = "qwen2.5-coder-3b-q4"
+repo = "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF"
+quant = "Q4_K_M"
+max_vram_mb = 4500
+size_gb = 2.0
+notes = "Fits fully in 4 GB VRAM. Good first local model; tool calls may need repair."
+
+[[models]]
+name = "qwen2.5-coder-7b-q4"
+repo = "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF"
+quant = "Q4_K_M"
+max_vram_mb = 6500
+size_gb = 4.7
+notes = "Best quality for 4 GB VRAM with partial offload (about 20 GPU layers)."
+
+[[models]]
+name = "qwen2.5-coder-7b-q4"
+repo = "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF"
+quant = "Q4_K_M"
+max_vram_mb = 24576
+size_gb = 4.7
+notes = "Fits fully in 6 GB VRAM or more; tune GPU layers after download."

@@ -10,9 +10,16 @@ from __future__ import annotations
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_LOCAL_OPENAI_BASE_URL = "http://localhost:11434/v1"
+LLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
+
+
+def llama_default_base_url() -> str:
+    """Return the fallback base URL for an attached `llama-server`."""
+    return LLAMA_DEFAULT_BASE_URL
 
 PROVIDER_BASE_URLS: dict[str, str] = {
     "gemini": GEMINI_BASE_URL,
+    "llama": LLAMA_DEFAULT_BASE_URL,
 }
 
 PROVIDER_DEFAULT_MODELS: dict[str, str] = {
@@ -20,7 +27,7 @@ PROVIDER_DEFAULT_MODELS: dict[str, str] = {
 }
 
 OPENAI_COMPAT_PROVIDERS: frozenset[str] = frozenset(
-    {"openai", "custom", "lmstudio", "vllm", "gemini"}
+    {"openai", "custom", "lmstudio", "vllm", "gemini", "llama"}
 )
 
 KEY_REQUIRED_PROVIDERS: frozenset[str] = frozenset({"gemini"})

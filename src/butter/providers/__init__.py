@@ -14,10 +14,21 @@ from butter.providers.base import (
     ToolSpec,
     Usage,
 )
+from butter.providers.capability import (
+    SelfTestResult,
+    TuneResult,
+    TuneSettings,
+    choose_settings,
+    detect_vram_mb,
+    oom_fallback_steps,
+    run_tool_call_self_test,
+    tune_model,
+)
 from butter.providers.cloud import (
     DEFAULT_LOCAL_OPENAI_BASE_URL,
     GEMINI_BASE_URL,
     GEMINI_DEFAULT_MODEL,
+    LLAMA_DEFAULT_BASE_URL,
     default_base_url,
     default_model,
     is_openai_compat_provider,
@@ -25,23 +36,52 @@ from butter.providers.cloud import (
 )
 from butter.providers.fake import FakeProvider, RecordedCall
 from butter.providers.keys import ResolvedKey, key_env_var, resolve_api_key
+from butter.providers.llama_server import (
+    LlamaServerError,
+    LlamaServerManager,
+    LlamaServerMissing,
+    LlamaServerStartError,
+    LlamaSettings,
+)
+from butter.providers.models import (
+    DownloadPlan,
+    ModelEntry,
+    ModelRegistry,
+    format_model_table,
+    suggest_models,
+)
 from butter.providers.ollama import (
     OllamaConnectionError,
     OllamaModelNotFoundError,
     OllamaProvider,
 )
 from butter.providers.openai_compat import OpenAICompatProvider
-from butter.providers.presets import PRESET_ALIASES, PRESETS, ModelPreset, lookup_preset
+from butter.providers.presets import (
+    PRESET_ALIASES,
+    PRESETS,
+    ModelPreset,
+    apply_tool_calling_override,
+    lookup_preset,
+)
 
 __all__ = [
     "DEFAULT_LOCAL_OPENAI_BASE_URL",
     "GEMINI_BASE_URL",
     "GEMINI_DEFAULT_MODEL",
+    "LLAMA_DEFAULT_BASE_URL",
     "AuthError",
     "Capabilities",
     "ChatResponse",
     "ContextOverflow",
+    "DownloadPlan",
     "FakeProvider",
+    "LlamaServerError",
+    "LlamaServerManager",
+    "LlamaServerMissing",
+    "LlamaServerStartError",
+    "LlamaSettings",
+    "ModelEntry",
+    "ModelRegistry",
     "ModelNotFound",
     "ModelPreset",
     "OllamaConnectionError",
@@ -57,13 +97,24 @@ __all__ = [
     "RecordedCall",
     "ResolvedKey",
     "ResponsesExhaustedError",
+    "SelfTestResult",
     "ToolSpec",
+    "TuneResult",
+    "TuneSettings",
     "Usage",
+    "apply_tool_calling_override",
+    "choose_settings",
     "default_base_url",
+    "detect_vram_mb",
+    "format_model_table",
+    "oom_fallback_steps",
     "default_model",
     "is_openai_compat_provider",
     "key_env_var",
     "lookup_preset",
     "requires_api_key",
     "resolve_api_key",
+    "run_tool_call_self_test",
+    "suggest_models",
+    "tune_model",
 ]

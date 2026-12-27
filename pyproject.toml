@@ -42,6 +42,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "butter.rules" = ["defaults/*.md"]
+"butter.data" = ["*.toml"]
 
 [tool.setuptools.dynamic]
 version = {attr = "butter.__version__"}

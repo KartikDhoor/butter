@@ -5,7 +5,7 @@ Implements Part 2 Section 9.4 & Part 3 Section 11.5 (Session 3.8).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 
@@ -68,6 +68,15 @@ PRESETS: dict[str, ModelPreset] = {
         short_descriptions=False,
         keep_alive="10m",
     ),
+    "default-llama": ModelPreset(
+        name="default-llama",
+        num_ctx=8192,
+        temperature=0.2,
+        max_output=1024,
+        tool_calling="native",
+        short_descriptions=True,
+        keep_alive="10m",
+    ),
     "default-local": ModelPreset(
         name="default-local",
         num_ctx=6144,
@@ -90,25 +99,47 @@ PRESET_ALIASES: dict[str, str] = {
 _CLOUD_MODEL_PREFIXES: tuple[str, ...] = ("gemini", "gpt-", "claude", "o1", "o3")
 _CLOUD_PROVIDERS: frozenset[str] = frozenset({"gemini", "openai", "anthropic"})
 
+TOOL_CALLING_OVERRIDES: dict[str, Literal["native", "unreliable", "none"]] = {}
+"""Runtime overrides set by the 7.14 tool-call self-test (never persisted here)."""
+
+
+def apply_tool_calling_override(
+    preset_name: str, value: Literal["native", "unreliable", "none"]
+) -> None:
+    """Record a tool-calling override for one preset name."""
+    TOOL_CALLING_OVERRIDES[preset_name] = value
+
+
+def _with_override(preset: ModelPreset) -> ModelPreset:
+    """Return the preset with any self-test override applied."""
+    override = TOOL_CALLING_OVERRIDES.get(preset.name)
+    if override is None or override == preset.tool_calling:
+        return preset
+    return replace(preset, tool_calling=override)
+
 
 def lookup_preset(model: str | None = None, provider: str | None = None) -> ModelPreset:
     """Look up preset by alias, exact model name, family prefix, or conservative fallback."""
     if model:
         key = model.strip().lower()
         if key in PRESET_ALIASES:
-            return PRESETS[PRESET_ALIASES[key]]
+            return _with_override(PRESETS[PRESET_ALIASES[key]])
         if key in PRESETS:
-            return PRESETS[key]
+            return _with_override(PRESETS[key])
         # Family prefix match (e.g. 'qwen2.5-coder:7b-instruct-q4_K_M' -> 'qwen2.5-coder:7b')
         for preset_name, preset in PRESETS.items():
             if preset_name.startswith("default-"):
                 continue
             if key.startswith(preset_name):
-                return preset
+                return _with_override(preset)
         if any(key.startswith(prefix) for prefix in _CLOUD_MODEL_PREFIXES):
-            return PRESETS["default-cloud"]
+            return _with_override(PRESETS["default-cloud"])
 
-    if provider and provider.strip().lower() in _CLOUD_PROVIDERS:
-        return PRESETS["default-cloud"]
+    if provider:
+        pname = provider.strip().lower()
+        if pname in _CLOUD_PROVIDERS:
+            return _with_override(PRESETS["default-cloud"])
+        if pname == "llama":
+            return _with_override(PRESETS["default-llama"])
 
-    return PRESETS["default-local"]
+    return _with_override(PRESETS["default-local"])
