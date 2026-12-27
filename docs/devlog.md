@@ -4344,4 +4344,28 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `planner/`: **95.68%** (`2439/2549`, gate `>= 95.0%`)
 
 
+## Phase 8 / Block D (Sessions 8.14–8.15) — 2026-12-27
+
+**Roadmap:** Part 8, Block D (Sessions 8.14–8.15): "Compatibility" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.14 — Provider compatibility & capability probe:** Created `src/butter/planner/capability.py` (`probe_provider_capabilities()`, `save_capabilities()`, `load_capabilities()`, `format_capability_table()`, `check_model_id()`, `complete_with_compat()`, `strip_reasoning_blocks()`), storing profiles in `planner-capabilities.toml`. Wired `<think>` block stripping into `planner/schema.py`, `response_format` forwarding into `PlannerGateway.complete()`, `startup_model_check()` + capability recording into `PlannerRuntime.test_call()`, `butter planner <subcmd>` into `cli.py`, and documented the 5-provider compatibility matrix in `docs/providers.md`.
+- **8.15 — Worker, runtime & platform matrix (`[HW]` pending):** Added automated CI matrix tests (`tests/test_planner_matrix.py`) across `3B`/`7B`/`32B`, `ollama`/`llama`, and Phase 7 toggles (`memory_inject`, `fuzzy_edit`, `ladder`), verifying `planner-off` prompt assembly is byte-identical across every cell, and recorded the matrix table in `docs/benchmarks.md` (`[HW]` cells `PENDING [HW]`).
+- Added 58 tests across `tests/test_planner_capability.py` and `tests/test_planner_matrix.py`.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 96 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1745 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3493/3612`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **98.86%** (`951/962`, gate `>= 95.0%`)
+  - `usage/`: **96.58%** (`875/906`, gate `>= 95.0%`)
+  - `planner/`: **95.30%** (`2638/2768`, gate `>= 95.0%`)
+
+
+
 

@@ -338,3 +338,18 @@ The automated parts run in CI (`tests/test_soak_and_stress.py`) with the fake pr
 | 10,000 usage events, `/usage` | < 200 ms | PENDING | CI covered |
 | 10,000 usage events, `butter reindex` | < 5 s | PENDING | CI covered |
 | Adversarial tests 1-33 | all green | PENDING | 25 Phase 2 + 8 Phase 7 |
+
+### Planner Worker, Runtime, and Platform Matrix (Session 8.15)
+
+Automated CI matrix (`tests/test_planner_matrix.py`) verifies planner logic,
+instruction styles, Phase 7 toggle orthogonality (`memory_inject`, `fuzzy_edit`,
+`ladder`), and byte-identical `planner-off` prompt assembly on Windows and Linux.
+Live 5-file hardware runs remain `PENDING [HW]`.
+
+| Worker | Runtime | Style | Planner Off Snapshot | Automated CI (fakes) | Live 5-file `[HW]` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `qwen2.5-coder:3b` | `ollama` | `exact_diff` (1 file) | Byte-identical | PASS (`test_planner_matrix.py`) | PENDING `[HW]` |
+| `qwen2.5-coder:7b` | `ollama` | `exact_diff` (1 file) | Byte-identical | PASS (`test_planner_matrix.py`) | PENDING `[HW]` |
+| `qwen2.5-coder:7b` | `llama.cpp` | `exact_diff` (1 file) | Byte-identical | PASS (`test_planner_matrix.py`) | PENDING `[HW]` |
+| `qwen2.5-coder:32b` (30B) | `ollama` | `goal_constraints` (3 files) | Byte-identical | PASS (`test_planner_matrix.py`) | Optional / PENDING `[HW]` |
+| `default-cloud` | `openai_compat` | `full_context` (12 files) | Byte-identical | PASS (`test_planner_matrix.py`) | n/a (planner role) |

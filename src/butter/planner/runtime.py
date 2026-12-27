@@ -479,7 +479,7 @@ class PlannerRuntime:
         )
 
     def test_call(self) -> tuple[bool, str]:
-        """Send one tiny guarded payload and report the echo."""
+        """Send one tiny guarded payload, probe capabilities, and store profile."""
         if not self._ready():
             return False, self._not_ready_reason() + " Use '/planner consent' first."
         payload = build_outbound(
@@ -499,11 +499,52 @@ class PlannerRuntime:
             return False, f"[planner] Test failed: {exc}"
         echo = " ".join(response.text.split())[:120]
         self.last_response = response
+
+        from datetime import date
+
+        from butter.planner.capability import (
+            ProviderCapabilities,
+            format_capability_table,
+            load_all_capabilities,
+            save_capabilities,
+        )
+
+        caps = ProviderCapabilities(
+            provider=self.config.provider,
+            model=self.config.model,
+            accepts_model_id=True,
+            json_object_mode=False,
+            json_word_satisfied=True,
+            max_tokens_respected=response.completion_tokens <= 64,
+            usage_fields_present=not response.estimated_usage,
+            cache_hit_field_present=response.cached_tokens > 0,
+            reasoning_default="forced" if "<think>" in response.text.lower() else "off",
+            last_verified=date.today().isoformat(),
+        )
+        save_capabilities(caps)
+        table = format_capability_table(load_all_capabilities())
         return True, (
             f"[planner] Test ok: {response.provider}/{response.model} echoed "
             f"'{echo or '(empty)'}' "
             f"({response.prompt_tokens}+{response.completion_tokens} tok, "
-            f"sha {response.payload_sha256[:12]})."
+            f"sha {response.payload_sha256[:12]}).\n{table}"
+        )
+
+    def startup_model_check(self) -> str | None:
+        """Warn if planner mode != off and the configured model id is unknown."""
+        if self.mode == "off" or not self._ready():
+            return None
+        from butter.planner.capability import check_model_id
+
+        ok, suggestions = check_model_id(
+            self._get_provider(), configured_model=self.config.model
+        )
+        if ok:
+            return None
+        hint = f" Suggested: {', '.join(suggestions)}" if suggestions else ""
+        return (
+            f"[planner] Configured model '{self.config.model}' was not found on "
+            f"'{self.config.provider}'.{hint}"
         )
 
     # -- plan flow ---------------------------------------------------------

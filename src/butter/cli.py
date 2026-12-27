@@ -3409,6 +3409,18 @@ def main(argv: list[str] | None = None) -> int:
             print(format_budget_status(ledger.budget()))
             return 0
 
+        if args.task == "planner":
+            planner = planner_runtime_from_config(
+                ws_path or Path.cwd(),
+                loaded_cfg.config,
+                offline=bool(args.offline or args.no_web),
+            )
+            ok = handle_planner_command(
+                planner,
+                " ".join(str(x) for x in args.extra),
+            )
+            return 0 if ok else 1
+
         if args.task == "model":
             return handle_model_cli(
                 list(args.extra),

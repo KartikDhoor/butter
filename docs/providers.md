@@ -225,3 +225,18 @@ it through the OpenAI-compatible adapter. The model comes from
 - **Recovery:** a dead managed server restarts on the same port and key.
   `butter doctor` reports an orphan and stops it when `runtime.json` proves
   Butter started it.
+
+## Planner Provider Compatibility Matrix (Session 8.14)
+
+`butter planner test` (and `/planner test`) probes the configured planner
+endpoint and saves the observed flags to `~/.butter/planner-capabilities.toml`.
+The probe is the source of truth over documentation whenever a provider changes
+model IDs or response behavior.
+
+| Provider | JSON Object Mode | Usage Fields | Cache Reporting | Reasoning Default | Known Quirks | Last Verified |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `deepseek` (reference) | Yes (`response_format={"type": "json_object"}` with `"json"` in prompt) | Yes | Yes (`prompt_cache_hit_tokens` -> `cached_tokens`) | `off` (`deepseek-chat`) | Requires `"json"` word in prompt when JSON mode is enabled; peak pricing 00:30–16:30 UTC | 2026-12-27 |
+| `gemini` (OpenAI-compat) | Yes (`response_format={"type": "json_object"}`) | Yes | Partial (provider-dependent) | `off` (unless thinking model selected) | Invalid key returns HTTP 400 `API_KEY_INVALID` (mapped to `AuthError`) | 2026-12-27 |
+| `groq` | Yes (supported on Llama/Qwen models) | Yes | No | `off` | Strict rate-limit headers (`Retry-After`); prompt-only JSON fallback works when JSON mode is rejected | 2026-12-27 |
+| `openrouter` | Model-dependent (falls back to prompt-only JSON) | Yes | Model-dependent | Model-dependent (`<think>` blocks stripped) | Some routed models omit `usage` or force `<think>` blocks; `strip_reasoning_blocks()` handles them | 2026-12-27 |
+| Custom `/v1` base URL | Probed at runtime (falls back to prompt-only JSON) | Probed | Probed | Probed (`<think>` stripped) | Non-HTTPS URLs refused unless explicit loopback (`localhost` / `127.0.0.1` / `::1`) | 2026-12-27 |

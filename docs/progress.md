@@ -209,8 +209,8 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [x] **Session 8.13 (2026-12-27):** Stage-level cost instrumentation (`usage/stages.py`, `UsageEvent.peak` / `template_version`, `/usage --by-stage` & `--variance`, `butter usage --by-stage --csv`)
 
 ### Block D: Compatibility
-- [ ] **Session 8.14:** Provider compatibility layer and capability probe (JSON mode, thinking, truncation)
-- [ ] **Session 8.15 [HW]:** Worker, runtime, and platform matrix; planner-off snapshot still byte-identical
+- [x] **Session 8.14 (2026-12-27):** Provider compatibility layer and capability probe (`planner/capability.py`, `planner-capabilities.toml`, `docs/providers.md`, JSON fallback, `<think>` stripping, length retry, `butter planner test`)
+- [ ] **Session 8.15 [HW]:** Worker, runtime, and platform matrix; planner-off snapshot still byte-identical — automated CI matrix (`tests/test_planner_matrix.py`) & `docs/benchmarks.md` table done; `[HW]` pending
 
 ### Block E: Testing and proof
 - [ ] **Session 8.16:** Recorded fixtures, fake planner, failure-mode suite

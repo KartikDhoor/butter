@@ -133,6 +133,10 @@ def parse_plan(text: str, finish_reason: str | None = None) -> dict[str, Any]:
     repair path treats as invalid (Session 8.3).
     """
     body = _strip_fences(text or "")
+    if "<think>" in body.lower():
+        from butter.planner.capability import strip_reasoning_blocks
+
+        body = _strip_fences(strip_reasoning_blocks(body))
     if not body:
         raise PlanParseError("Planner returned no text.", truncated=False)
     try:

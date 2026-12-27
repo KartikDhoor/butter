@@ -185,6 +185,7 @@ class PlannerGateway:
         *,
         prompt_version: str = PROMPT_VERSION,
         stage: str = "plan",
+        response_format: dict[str, Any] | None = None,
     ) -> PlannerResponse:
         """Send one guarded payload and log size, hash, and (optionally) masked text."""
         if not isinstance(payload, OutboundPayload):
@@ -226,7 +227,10 @@ class PlannerGateway:
             )
 
         started = self._clock()
-        response = self.provider.chat(messages)
+        chat_kwargs: dict[str, Any] = (
+            {"response_format": response_format} if response_format is not None else {}
+        )
+        response = self.provider.chat(messages, **chat_kwargs)
         wall_ms = int((self._clock() - started) * 1000)
         usage: Usage | None = response.usage
         prompt_tokens = usage.prompt_tokens if usage is not None else 0
