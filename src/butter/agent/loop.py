@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,9 @@ from butter.agent.budget import (
 )
 from butter.agent.prompts import build_system_prompt
 from butter.core import Message, Risk, ToolCall, ToolResult
+from butter.health.ladder import LoopBreaker
+from butter.health.ledger import FailureLedger
+from butter.health.taxonomy import classify_provider_failure, event_for, path_from_args
 from butter.memory import (
     SAVE_LIMIT_MESSAGE,
     HitTracker,
@@ -33,7 +37,9 @@ from butter.memory import (
     resolve_remember_text,
 )
 from butter.providers.base import Provider, ProviderUnavailable, RateLimited
+from butter.session.audit import AuditLogger
 from butter.tools.executor import ToolExecutor
+from butter.tools.plan_state import TaskChecklist
 from butter.ui.events import (
     ContextNotice,
     Event,
@@ -44,6 +50,12 @@ from butter.ui.events import (
     ThinkingDelta,
     ToolFinished,
     ToolRequested,
+)
+from butter.usage import (
+    UsageEvent,
+    UsageFooter,
+    UsageLedger,
+    provider_is_local,
 )
 
 
@@ -173,12 +185,22 @@ class Agent:
         on_message: Callable[[Message], None] | None = None,
         event_bus: EventBus | None = None,
         mcp_manager: Any = None,
+        loop_breaker: LoopBreaker | None = None,
+        failure_ledger: FailureLedger | None = None,
+        audit_logger: AuditLogger | None = None,
+        on_provider_unavailable: Callable[[BaseException], bool] | None = None,
+        usage_ledger: UsageLedger | None = None,
     ) -> None:
         self.provider = provider
         self.executor = executor
         self.on_message = on_message
         self.event_bus = event_bus if event_bus is not None else EventBus()
         self.mcp_manager = mcp_manager
+        self.loop_breaker = loop_breaker or LoopBreaker()
+        self.failure_ledger = failure_ledger or getattr(executor, "ledger", None)
+        self.audit_logger = audit_logger or getattr(executor, "audit_logger", None)
+        self.on_provider_unavailable = on_provider_unavailable
+        self.usage_ledger = usage_ledger
         self.config = config or AgentConfig()
         self.rules_loader = rules_loader
         self.token_estimator = token_estimator or TokenEstimator()
@@ -203,6 +225,15 @@ class Agent:
             set_on_change(self.invalidate_memory_count)
         self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
         self.messages: list[Message] = []
+        self.backup_store = getattr(
+            self.executor.registry.get("write_file"), "backup_store", None
+        )
+        self.checklist = TaskChecklist(
+            self.workspace_root, backup_store=self.backup_store
+        )
+        self._task_id: str | None = None
+        self._session_id: str = ""
+        self._task_seq = 0
 
     def memory_fact_count(self) -> int:
         """Return the cached memory fact count used by footer rendering."""
@@ -217,6 +248,12 @@ class Agent:
     def _emit(self, event: Event) -> None:
         """Emit an event on the agent's EventBus."""
         self.event_bus.emit(event)
+
+    def new_task_id(self) -> str:
+        """Return a fresh task id like `t-20270324-101502-1`."""
+        self._task_seq += 1
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return f"t-{stamp}-{self._task_seq}"
 
     def _emit_notice(
         self, message: str, on_notice: Callable[[str], None] | None = None
@@ -303,6 +340,7 @@ class Agent:
             len(self.executor.registry),
             len(getattr(self.rules_loader, "_session_rules", ())),
             mcp_sel_key,
+            self.checklist.revision,
         )
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
@@ -340,6 +378,9 @@ class Agent:
             self._last_memory_injection = MemoryInjectionResult("", 0, 0, 0, ())
         if memory_text:
             parts.append(memory_text)
+        pinned_text = self.checklist.render_pinned()
+        if pinned_text:
+            parts.append(pinned_text)
         rendered = "\n\n".join(parts)
         self._sys_prompt_cache = (cache_key, rendered)
         return rendered
@@ -419,6 +460,20 @@ class Agent:
                     cancel=cancel_event,
                 )
             except (RateLimited, ProviderUnavailable) as exc:
+                if isinstance(exc, ProviderUnavailable):
+                    self._record_provider_failure(exc)
+                    recovered = False
+                    if self.on_provider_unavailable is not None:
+                        try:
+                            recovered = bool(self.on_provider_unavailable(exc))
+                        except Exception:
+                            recovered = False
+                    if recovered:
+                        self._emit_notice(
+                            "Local model server restarted; retrying the same call.",
+                            on_notice,
+                        )
+                        continue
                 retryable = getattr(exc, "retryable", True)
                 if not retryable or attempt >= self.config.retry_max_retries:
                     raise
@@ -447,6 +502,123 @@ class Agent:
                 else:
                     time.sleep(delay)
 
+    def record_usage(
+        self,
+        response: Any,
+        *,
+        prompt_messages: list[Message],
+        tools: list[Any] | None,
+        wall_ms: int,
+        actor: str = "worker",
+    ) -> UsageEvent | None:
+        """Record one model call in the usage ledger (Session 7.18).
+
+        Provider usage counts win; without them the calibrated estimator marks
+        the event `estimated=True`.
+        """
+        ledger = self.usage_ledger
+        if ledger is None:
+            return None
+        model_name = str(
+            getattr(self.provider, "model", None)
+            or getattr(self.provider, "model_name", None)
+            or self.provider.name
+        )
+        usage = getattr(response, "usage", None)
+        estimated = usage is None or (
+            int(getattr(usage, "prompt_tokens", 0) or 0) <= 0
+            and int(getattr(usage, "completion_tokens", 0) or 0) <= 0
+        )
+        if estimated:
+            input_tokens = self.token_estimator.estimate_messages(
+                prompt_messages, tools=tools, model=model_name
+            )
+            output_tokens = self.token_estimator.estimate_text(
+                str(getattr(getattr(response, "message", None), "content", "") or ""),
+                model=model_name,
+            )
+            cached_tokens = 0
+        else:
+            input_tokens = max(0, int(getattr(usage, "prompt_tokens", 0) or 0))
+            output_tokens = max(
+                0, int(getattr(usage, "completion_tokens", 0) or 0)
+            )
+            cached_tokens = max(
+                0, int(getattr(usage, "cached_tokens", 0) or 0)
+            )
+        event = UsageEvent(
+            ts=datetime.now(timezone.utc).isoformat(),
+            session=str(getattr(self, "_session_id", "") or ""),
+            task_id=str(self._task_id or ""),
+            unit_id=None,
+            actor=actor,
+            provider=str(getattr(self.provider, "name", "unknown")),
+            model=model_name,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            wall_ms=max(0, int(wall_ms)),
+            local=provider_is_local(self.provider),
+            cost_usd=0.0,
+            estimated=bool(estimated),
+        )
+        return ledger.record(event)
+
+    def usage_footer(self) -> UsageFooter | None:
+        """Return the short usage footer for the active session, if any."""
+        if self.usage_ledger is None:
+            return None
+        return self.usage_ledger.session_footer(
+            str(getattr(self, "_session_id", "") or "")
+        )
+
+    def _usage_cap_message(self) -> str:
+        """Return the refusal text when a cloud budget is at 100%."""
+        ledger = self.usage_ledger
+        if ledger is None or provider_is_local(self.provider):
+            return ""
+        status = ledger.budget()
+        if not status.capped:
+            return ""
+        detail = "; ".join(status.reasons) or "budget reached"
+        return (
+            "Cloud usage cap reached ("
+            f"{detail}). Cloud model calls are blocked; local calls still work. "
+            "Raise usage.weekly_token_budget or usage.daily_usd_cap in config.toml "
+            "to continue."
+        )
+
+    def _record_provider_failure(self, exc: BaseException) -> None:
+        """Record one provider failure in the ledger and audit JSONL."""
+        error_class = classify_provider_failure(exc)
+        model = str(getattr(self.provider, "model", None) or self.provider.name)
+        provider = str(getattr(self.provider, "name", "unknown"))
+        event = event_for(
+            tool="provider",
+            error_class=error_class,
+            model=model,
+            provider=provider,
+            session=str(getattr(self, "_session_id", "") or ""),
+            task_id=str(self._task_id or ""),
+            turn=0,
+        )
+        if self.failure_ledger is not None:
+            self.failure_ledger.record(event)
+        if self.audit_logger is not None:
+            self.audit_logger.log_failure(event.to_record())
+
+    def _set_health_context(self, turn: int) -> None:
+        """Feed the current task/turn/model context into the failure ledger."""
+        set_ctx = getattr(self.executor, "set_failure_context", None)
+        if callable(set_ctx):
+            set_ctx(
+                session=str(getattr(self, "_session_id", "") or ""),
+                task_id=str(self._task_id or ""),
+                turn=turn,
+                model=str(getattr(self.provider, "model", None) or self.provider.name),
+                provider=str(getattr(self.provider, "name", "unknown")),
+            )
+
     def _record_read_cache(self, call: ToolCall, result: ToolResult) -> None:
         """Cache mtime and assistant turn index for a successful read_file call."""
         if not result.ok:
@@ -462,6 +634,44 @@ class Agent:
         current_turn = sum(1 for m in self.messages if m.role == "assistant")
         self._read_cache[key] = (mtime_ns, current_turn)
 
+    def _invalidate_read_cache(self, call: ToolCall) -> None:
+        """Drop duplicate-read entries for a file that changed on disk (Session 7.9)."""
+        raw_path = call.arguments.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return
+        try:
+            resolved = self.executor.guard.resolve_inside(raw_path).as_posix()
+        except Exception:
+            return
+        for key in [key for key in self._read_cache if key[0] == resolved]:
+            self._read_cache.pop(key, None)
+
+    def _record_plan_items(self, call: ToolCall, result: ToolResult) -> None:
+        """Check the pinned checklist after a successful write or edit (Session 7.10)."""
+        if not result.ok or call.name not in {"write_file", "edit_file"}:
+            return
+        relpaths = list(result.changed_files)
+        if not relpaths:
+            raw_path = call.arguments.get("path")
+            if isinstance(raw_path, str) and raw_path.strip():
+                relpaths = [raw_path]
+        actions: dict[str, str] = {}
+        if self.backup_store is not None and self._task_id is not None:
+            for entry in self.backup_store.task_entries(self._task_id):
+                actions[entry.target_path] = (
+                    "created" if entry.action == "created" else "edited"
+                )
+        wrote_any = False
+        for relpath in relpaths:
+            normalized = relpath.replace("\\", "/")
+            status = actions.get(normalized, "edited")
+            if self.checklist.record(normalized, status=status):
+                wrote_any = True
+        if wrote_any and self.messages and self.messages[0].role == "system":
+            self.messages[0] = Message(
+                role="system", content=self.build_system_prompt()
+            )
+
     def run(
         self,
         user_prompt: str,
@@ -474,6 +684,10 @@ class Agent:
         """Execute one user task and flush memory hygiene state in a finally block."""
         self.save_limiter.begin_task()
         self.hit_tracker.begin_task()
+        self._task_id = self.new_task_id()
+        if self.backup_store is not None:
+            self.backup_store.begin_task(self._task_id)
+        self.checklist.begin_task(self._task_id)
         mem_tool = self.executor.registry.get("memory")
         set_tracker = getattr(mem_tool, "set_hit_tracker", None)
         if callable(set_tracker):
@@ -489,6 +703,11 @@ class Agent:
             )
         finally:
             self.hit_tracker.flush()
+            if self.backup_store is not None:
+                self.backup_store.end_task()
+            self._task_id = None
+            if self.checklist.end_task():
+                self._emit_notice("[plan] current_plan.md cleared (task finished).")
 
     def _run_task(
         self,
@@ -512,6 +731,7 @@ class Agent:
         reset_fn = getattr(self.executor, "reset_task_state", None)
         if callable(reset_fn):
             reset_fn()
+        self.loop_breaker.reset()
         if reset or not self.messages:
             self._read_cache.clear()
             self.messages = [
@@ -535,6 +755,7 @@ class Agent:
         total_tool_calls = 0
 
         for turn in range(1, self.config.max_turns + 1):
+            self._set_health_context(turn)
             if cancel_event and cancel_event.is_set():
                 return self._finish(
                     text="Cancelled.",
@@ -567,8 +788,19 @@ class Agent:
                 if on_delta is not None:
                     on_delta(delta)
 
+            cap_message = self._usage_cap_message()
+            if cap_message:
+                self._emit_notice(cap_message, on_notice)
+                return self._finish(
+                    text=cap_message,
+                    finish_reason="usage_cap",
+                    turns=turn,
+                    tool_calls_count=total_tool_calls,
+                )
+
             stream_filter = _ToolCallStreamBuffer(_emit_delta)
             self._emit(ProviderCallStarted())
+            call_started = time.perf_counter()
             try:
                 chat_response = self._chat_with_retry(
                     messages=prompt_messages,
@@ -578,6 +810,7 @@ class Agent:
                     on_notice=on_notice,
                 )
             finally:
+                call_wall_ms = int((time.perf_counter() - call_started) * 1000)
                 self._emit(ProviderCallFinished())
             if chat_response is None:
                 return self._finish(
@@ -586,6 +819,12 @@ class Agent:
                     turns=turn,
                     tool_calls_count=total_tool_calls,
                 )
+            self.record_usage(
+                chat_response,
+                prompt_messages=prompt_messages,
+                tools=tools,
+                wall_ms=call_wall_ms,
+            )
             if chat_response.usage is not None and chat_response.usage.prompt_tokens > 0:
                 self.token_estimator.calibrate(
                     model=model_name,
@@ -720,6 +959,12 @@ class Agent:
                     else:
                         result = self.executor.run(call)
                         self._record_read_cache(call, result)
+                        if (
+                            not result.ok
+                            and "file changed on disk since last read" in result.output
+                        ):
+                            self._invalidate_read_cache(call)
+                        self._record_plan_items(call, result)
 
                 self._emit(ToolFinished(call=call, result=result))
                 if on_tool_activity is not None:
@@ -789,11 +1034,25 @@ class Agent:
                 )
                 self._record(tool_msg)
 
-                # Track failure count
+                # Track failure count and same-failure loop breaker
                 if not result.ok:
                     consecutive_failures += 1
+                    stuck_same = self.loop_breaker.observe(
+                        call.name,
+                        result.error_class,
+                        path_from_args(call.arguments),
+                    )
+                    self.loop_breaker.record_step(result.ladder_step)
+                    if stuck_same:
+                        return self._finish(
+                            text=self.loop_breaker.reason(),
+                            finish_reason="stuck",
+                            turns=turn,
+                            tool_calls_count=total_tool_calls,
+                        )
                 else:
                     consecutive_failures = 0
+                    self.loop_breaker.reset()
 
                 if (
                     consecutive_failures >= self.config.max_failures

@@ -39,5 +39,5 @@ jobs:
       - name: Tests with coverage
         run: python -m pytest --tb=short -q --cov=butter --cov-report=term-missing --cov-report=json
 
-      - name: Coverage gates (permissions 99, tools 96.5, session 95, memory 95)
+      - name: Coverage gates (permissions 99, tools 96.5, session 95, memory 95, health 95, usage 95)
         run: python scripts/check_coverage.py coverage.json

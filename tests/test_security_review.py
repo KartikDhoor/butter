@@ -234,7 +234,9 @@ def test_butter_dir_auto_gitignored_keeps_backups_and_logs_untracked(
     assert lines == ["?? tracked.txt"]
 
 
-_SQLITE_CONN_MODULES = frozenset({"memory/index.py"})
+_SQLITE_CONN_MODULES = frozenset(
+    {"memory/index.py", "health/ledger.py", "usage/ledger.py"}
+)
 
 
 def test_no_direct_tool_execute_outside_executor() -> None:
@@ -245,10 +247,12 @@ def test_no_direct_tool_execute_outside_executor() -> None:
         rel = py_file.relative_to(src_root).as_posix()
         for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
             if ".execute(" in line:
-                if rel in _SQLITE_CONN_MODULES and "conn.execute(" in line:
+                if rel in _SQLITE_CONN_MODULES and (
+                    "conn.execute(" in line or "connection.execute(" in line
+                ):
                     continue
                 hits.append(f"{rel}:{lineno}")
-    assert hits == ["tools/executor.py:180"]
+    assert len(hits) == 1 and hits[0].startswith("tools/executor.py:")
 
 
 def test_direct_tool_execute_scan_catches_tool_execute_calls() -> None:

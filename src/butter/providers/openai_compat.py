@@ -315,10 +315,13 @@ class OpenAICompatProvider:
 
                 raw_usage = getattr(chunk, "usage", None)
                 if raw_usage is not None:
+                    details = getattr(raw_usage, "prompt_tokens_details", None)
+                    cached = int(getattr(details, "cached_tokens", 0) or 0)
                     usage = Usage(
                         prompt_tokens=int(getattr(raw_usage, "prompt_tokens", 0) or 0),
                         completion_tokens=int(getattr(raw_usage, "completion_tokens", 0) or 0),
                         total_tokens=int(getattr(raw_usage, "total_tokens", 0) or 0),
+                        cached_tokens=max(0, cached),
                     )
 
                 choices = getattr(chunk, "choices", None) or []

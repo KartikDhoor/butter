@@ -177,8 +177,10 @@ class RichRenderer:
         provider_name: str,
         model_name: str,
         suffix: str = "",
+        usage_text: str = "",
+        usage_level: str = "ok",
     ) -> None:
-        """Render the dim status footer line."""
+        """Render the dim status footer line and the usage line."""
         line = format_status_footer(
             tokens_used=tokens_used,
             window_tokens=window_tokens,
@@ -188,6 +190,9 @@ class RichRenderer:
             suffix=suffix,
         )
         self.console.print(Text(line, style="dim"))
+        if usage_text:
+            style = {"warn": "yellow", "cap": "red"}.get(usage_level, "dim")
+            self.console.print(Text(usage_text, style=style))
 
     def on_event(self, event: Event) -> None:
         """Handle an EventBus event."""

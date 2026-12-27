@@ -8,6 +8,8 @@ Gates (combined statement + branch coverage, percent):
     tools       >= 96.5
     session     >= 95.0
     memory      >= 95.0
+    health      >= 95.0
+    usage       >= 95.0
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ GATES: dict[str, float] = {
     "tools": 96.5,
     "session": 95.0,
     "memory": 95.0,
+    "health": 95.0,
+    "usage": 95.0,
 }
 
 

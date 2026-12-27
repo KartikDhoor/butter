@@ -14,7 +14,7 @@ import json
 import os
 import tomllib
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,15 @@ class ButterConfig:
     memory_max_inject: int = 3
     memory_floor: float = 0.0
     memory_soft_cap: int = 200
+    edit_fuzzy_threshold: float = 0.90
+    llama_binary: str = "auto"
+    llama_attach: str = ""
+    llama_vram_mb: int = 0
+    llama_models_dir: str = ""
+    health_ladder: bool = True
+    usage_weekly_token_budget: int = 0
+    usage_daily_usd_cap: float = 0.0
+    pricing: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,15 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "memory_max_inject": int,
     "memory_floor": float,
     "memory_soft_cap": int,
+    "edit_fuzzy_threshold": float,
+    "llama_binary": str,
+    "llama_attach": str,
+    "llama_vram_mb": int,
+    "llama_models_dir": str,
+    "health_ladder": bool,
+    "usage_weekly_token_budget": int,
+    "usage_daily_usd_cap": float,
+    "pricing": dict,
 }
 
 _MEMORY_FIELDS: dict[str, str] = {
@@ -77,6 +95,26 @@ _MEMORY_FIELDS: dict[str, str] = {
     "max_inject": "memory_max_inject",
     "floor": "memory_floor",
     "soft_cap": "memory_soft_cap",
+}
+
+_EDIT_FIELDS: dict[str, str] = {
+    "fuzzy_threshold": "edit_fuzzy_threshold",
+}
+
+_LLAMA_FIELDS: dict[str, str] = {
+    "binary": "llama_binary",
+    "attach": "llama_attach",
+    "vram_mb": "llama_vram_mb",
+    "models_dir": "llama_models_dir",
+}
+
+_HEALTH_FIELDS: dict[str, str] = {
+    "ladder": "health_ladder",
+}
+
+_USAGE_FIELDS: dict[str, str] = {
+    "weekly_token_budget": "usage_weekly_token_budget",
+    "daily_usd_cap": "usage_daily_usd_cap",
 }
 
 _WEB_FIELDS: tuple[str, ...] = (
@@ -105,15 +143,58 @@ def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
             raw = memory.get(sub_key)
             if raw is not None:
                 values[field_key] = raw
+    edit = data.get("edit")
+    if isinstance(edit, dict):
+        for sub_key, field_key in _EDIT_FIELDS.items():
+            raw = edit.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
+    llama = data.get("llama")
+    if isinstance(llama, dict):
+        for sub_key, field_key in _LLAMA_FIELDS.items():
+            raw = llama.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
+    health = data.get("health")
+    if isinstance(health, dict):
+        for sub_key, field_key in _HEALTH_FIELDS.items():
+            raw = health.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        for sub_key, field_key in _USAGE_FIELDS.items():
+            raw = usage.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
+    pricing = data.get("pricing")
+    if isinstance(pricing, dict):
+        values["pricing"] = {
+            str(model): dict(entry)
+            for model, entry in pricing.items()
+            if isinstance(entry, dict)
+        }
     return values
 
 
 def _coerce_value(key: str, raw: Any) -> Any:
     """Coerce a raw config value to the expected field type."""
+    if key == "llama_attach" and isinstance(raw, bool):
+        # `attach = true` means "attach to the default local server URL"; a
+        # string value is either a full URL or "true" for the same default.
+        if raw:
+            from butter.providers.cloud import llama_default_base_url
+
+            return llama_default_base_url()
+        return ""
     value = _coerce_typed(key, raw)
     if key == "memory_soft_cap" and value < 1:
         raise ValueError(
             f"Invalid value for 'memory_soft_cap': {value!r} (must be >= 1)"
+        )
+    if key == "edit_fuzzy_threshold" and not (0.0 < value <= 1.0):
+        raise ValueError(
+            f"Invalid value for 'edit.fuzzy_threshold': {value!r} (must be > 0 and <= 1)"
         )
     return value
 
@@ -123,6 +204,8 @@ def _coerce_typed(key: str, raw: Any) -> Any:
     target = _FIELD_TYPES[key]
     if isinstance(raw, target) and not (target is int and isinstance(raw, bool)):
         return raw
+    if target is dict:
+        raise ValueError(f"Invalid table value for '{key}': {raw!r} (expected a table)")
     if target is bool:
         if isinstance(raw, str):
             val = raw.strip().lower()
@@ -169,20 +252,31 @@ def load_config(
     # 2. Global config
     g_dir = global_config_dir if global_config_dir is not None else (Path.home() / ".butter")
     g_data, g_path = _read_config_file(g_dir)
-    for key, raw in _layer_values(g_data).items():
-        values[key] = _coerce_value(key, raw)
-        sources[key] = f"global ({g_path})"
+    def _apply_layer(
+        layer: dict[str, Any], source_label: str
+    ) -> None:
+        for key, raw in layer.items():
+            coerced = _coerce_value(key, raw)
+            if key == "pricing":
+                merged = dict(values.get("pricing") or {})
+                merged.update(coerced)
+                values[key] = merged
+            else:
+                values[key] = coerced
+            sources[key] = source_label
+
+    _apply_layer(_layer_values(g_data), f"global ({g_path})")
 
     # 3. Project config
     if workspace_root is not None:
         p_data, p_path = _read_config_file(workspace_root / ".butter")
-        for key, raw in _layer_values(p_data).items():
-            values[key] = _coerce_value(key, raw)
-            sources[key] = f"project ({p_path})"
+        _apply_layer(_layer_values(p_data), f"project ({p_path})")
 
     # 4. Environment variables (BUTTER_<KEY>)
     env_map = env if env is not None else os.environ
     for key in _FIELD_TYPES:
+        if key == "pricing":
+            continue
         env_key = f"BUTTER_{key.upper()}"
         if env_key in env_map and env_map[env_key] != "":
             values[key] = _coerce_value(key, env_map[env_key])

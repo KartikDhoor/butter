@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -25,7 +26,8 @@ DEFAULT_COMPACTION_TRIGGER_RATIO = 0.70
 DEFAULT_COMPACTION_KEEP_TURNS = 4
 COMPACTION_SUMMARY_PROMPT = (
     "Summarize the work so far in at most 150 words: "
-    "goal, files touched, decisions made, what remains."
+    "goal, files touched, decisions made, what remains. "
+    "Do not repeat or summarize the pinned task checklist; it is kept verbatim."
 )
 _MIN_FACTOR = 0.5
 _MAX_FACTOR = 2.5
@@ -253,6 +255,11 @@ def compute_context_budget(
         memory_text = last_inj_text
     else:
         memory_text = agent.memory.render_for_prompt()
+    pinned_text = ""
+    checklist = getattr(agent, "checklist", None)
+    if checklist is not None:
+        pinned_text = checklist.render_pinned()
+    pinned_used = estimator.estimate_text(pinned_text, model=model_name)
     memory_used = estimator.estimate_text(memory_text, model=model_name)
     sys_used = estimator.estimate_text(system_text, model=model_name)
     rules_used = estimator.estimate_text(rules_text, model=model_name)
@@ -292,9 +299,9 @@ def compute_context_budget(
         ),
         ContextBudgetZone(
             "Pinned checklist",
-            0,
+            pinned_used,
             pinned_budget,
-            0.0,
+            (pinned_used / window) * 100.0,
         ),
         ContextBudgetZone(
             "Output reserve", output_reserve, output_reserve, (output_reserve / window) * 100.0
@@ -307,7 +314,15 @@ def compute_context_budget(
         ),
     )
 
-    total_used = sys_used + rules_used + tools_used + memory_used + output_reserve + history_used
+    total_used = (
+        sys_used
+        + rules_used
+        + tools_used
+        + memory_used
+        + pinned_used
+        + output_reserve
+        + history_used
+    )
     remaining = max(0, window - total_used)
 
     return ContextBudgetReport(
@@ -495,14 +510,23 @@ def compact_messages(
     transcript = _format_middle_transcript(middle)
     method = "mechanical"
     summary_body = ""
+    summary_messages = [
+        Message(role="system", content=COMPACTION_SUMMARY_PROMPT),
+        Message(role="user", content=transcript),
+    ]
+    summary_started = time.perf_counter()
     try:
-        resp = agent.provider.chat(
-            messages=[
-                Message(role="system", content=COMPACTION_SUMMARY_PROMPT),
-                Message(role="user", content=transcript),
-            ],
-            tools=None,
-        )
+        resp = agent.provider.chat(messages=summary_messages, tools=None)
+        summary_wall_ms = int((time.perf_counter() - summary_started) * 1000)
+        record_usage = getattr(agent, "record_usage", None)
+        if callable(record_usage):
+            record_usage(
+                resp,
+                prompt_messages=summary_messages,
+                tools=None,
+                wall_ms=summary_wall_ms,
+                actor="system",
+            )
         candidate = resp.message.content.strip()
         if _is_valid_summary(candidate):
             summary_body = candidate
