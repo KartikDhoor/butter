@@ -16,6 +16,7 @@ from butter.core import Risk, ToolResult
 from butter.permissions import WorkspaceGuard, is_sensitive_path
 from butter.tools.base import Tool
 from butter.tools.registry import ToolRegistry
+from butter.tools.staleness import READ_STAMPS
 
 IGNORED_DIRS = {
     ".git",
@@ -233,6 +234,7 @@ class ReadFileTool(Tool):
         except OSError as exc:
             return ToolResult(ok=False, output=f"Error reading file '{raw_path}': {exc}")
 
+        READ_STAMPS.record(target_path)
         if not content:
             return ToolResult(ok=True, output="(File is empty)")
 

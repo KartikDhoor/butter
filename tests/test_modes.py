@@ -30,7 +30,13 @@ def test_plan_mode_exposes_only_read_tools_to_model(tmp_path: Path) -> None:
     assert len(provider.recorded_calls) == 1
     exposed_tools = provider.recorded_calls[0].tools
     assert exposed_tools is not None
-    assert [t.name for t in exposed_tools] == ["list_files", "read_file", "search_files", "memory"]
+    assert [t.name for t in exposed_tools] == [
+        "list_files",
+        "read_file",
+        "search_files",
+        "get_file_outline",
+        "memory",
+    ]
     assert all(t.risk == Risk.READ for t in exposed_tools)
 
 
@@ -144,7 +150,13 @@ def test_mode_command_and_mid_session_tool_filtering(tmp_path: Path) -> None:
     tools_t3 = [t.name for t in (provider.recorded_calls[2].tools or [])]
 
     assert "write_file" in tools_t1
-    assert tools_t2 == ["list_files", "read_file", "search_files", "memory"]
+    assert tools_t2 == [
+        "list_files",
+        "read_file",
+        "search_files",
+        "get_file_outline",
+        "memory",
+    ]
     assert "write_file" in tools_t3
 
     # System prompt in messages[0] reflects latest mode

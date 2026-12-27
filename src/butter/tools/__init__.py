@@ -12,6 +12,8 @@ from butter.tools.hints import (
     inject_error_hint,
 )
 from butter.tools.memory import MemoryTool, migrate_legacy_memory
+from butter.tools.outline import FileOutlineTool
+from butter.tools.plan_state import PlanItem, TaskChecklist
 from butter.tools.read_tools import (
     ListFilesTool,
     ReadFileTool,
@@ -28,6 +30,7 @@ from butter.tools.registry import (
 )
 from butter.tools.repair import DEFAULT_ALIAS_MAP, repair_tool_arguments
 from butter.tools.shell import BUILTIN_DENYLIST_RULES, CommandDenylist, RunCommandTool
+from butter.tools.staleness import READ_STAMPS, FileStampRegistry
 from butter.tools.validator import (
     SchemaValidationError,
     validate_arguments,
@@ -47,16 +50,21 @@ __all__ = [
     "EditFileTool",
     "ErrorHintRule",
     "FetchUrlTool",
+    "FileOutlineTool",
+    "FileStampRegistry",
     "ListFilesTool",
     "MemoryTool",
     "MAX_BUILTIN_TOOLS",
     "MAX_MCP_TOOLS",
     "MAX_TOTAL_TOOLS",
     "migrate_legacy_memory",
+    "PlanItem",
+    "READ_STAMPS",
     "ReadFileTool",
     "RunCommandTool",
     "SchemaValidationError",
     "SearchFilesTool",
+    "TaskChecklist",
     "Tool",
     "ToolExecutor",
     "ToolNotFoundError",

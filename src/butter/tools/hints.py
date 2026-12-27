@@ -99,6 +99,23 @@ DEFAULT_ERROR_HINTS: tuple[ErrorHintRule, ...] = (
         pattern=r"Content too large",
         hint="Reduce content size under 200 KB or split the output into smaller files.",
     ),
+    # Post-edit syntax check (Session 7.8)
+    ErrorHintRule(
+        pattern=r"(?i)syntax error in '",
+        hint=(
+            "Fix the syntax error at the reported line, then re-apply the edit. "
+            "The write was rolled back, so the file is unchanged."
+        ),
+    ),
+    # Mandatory stale-file guard (Session 7.9)
+    ErrorHintRule(
+        pattern=r"file changed on disk since last read",
+        hint="Call read_file on this file, then re-apply the edit with the current text.",
+    ),
+    ErrorHintRule(
+        pattern=r"would clobber",
+        hint="The file appeared on disk; call read_file to inspect it before writing.",
+    ),
     # Edit exact-match errors
     ErrorHintRule(
         pattern=r"old_text not found",
