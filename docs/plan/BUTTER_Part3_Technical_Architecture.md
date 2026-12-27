@@ -61,7 +61,7 @@ PowerShell is the default Windows shell; a no-key search backend ships first; gi
 
 **Goals (ordered)**
 
-1. **Readable:** the core is under \~2,000 lines; any module understandable in one sitting (Part 1, D5).
+1. **Readable:** the core loop and tools aim at \~2,000 lines, and the full codebase is expected at 4,000–6,000 lines; any module understandable in one sitting (Part 1, D5).
 
 2. **Safe by construction:** permission checks and path confinement sit in ONE place that every tool call must pass through; no tool can bypass them.
 
@@ -365,7 +365,7 @@ No tokenizer dependency by default: estimate tokens \~ len(text) / 3.5 for code-
 
 2. Tool results older than N turns (default 4\) are **demoted**: replaced in the prompt with a one-line stub like \[read\_file src/app.py lines 1-200: 3,100 chars, omitted from context; call again if needed\]. The full text stays in the session log.
 
-3. Duplicate reads of the same range within a session are detected; the second result is returned as "unchanged since your last read" when the file's mtime has not changed.
+3. Duplicate reads of the same range within a session are detected; the second result is returned as "unchanged since your last read" when the file's mtime and content hash have not changed.
 
 **7.4 Compaction algorithm**
 
@@ -709,11 +709,25 @@ API keys resolve through providers/keys.py: environment variable, then the OS ke
   config.toml                      \# optional overrides  
   mcp.toml                         \# optional MCP servers  
   rules/\*.md                       \# project rules  
-  MEMORY.md                        \# durable project facts  
+  memory/\<id\>-\<slug\>.md          \# TRUTH: one markdown file per fact  
+  memory/.next_id                  \# next fact id  
+  current_plan.md                  \# pinned task checklist (never summarized)  
+  editor-context.json              \# written by the VS Code extension (7.19)  
+  index.db                         \# DERIVED: FTS5 facts and files index (rebuildable)  
   sessions/\<id\>.jsonl              \# machine-readable history  
   log/\<timestamp\>.log              \# human-readable audit log  
   backups/\<session\>/\<n\>-\<relpath\>  \# pre-write copies  
-  backups/index.json               \# undo stack
+  backups/index.json               \# undo stack  
+  failures.jsonl                   \# failure ledger for doctor and the repair ladder
+
+\~/.butter/                         \# user-global, Phase 7 additions  
+  usage.jsonl                      \# TRUTH: append-only usage events  
+  usage.db                         \# DERIVED: usage index (rebuildable with butter reindex)  
+  models.toml                      \# TRUTH: model registry (hand-editable)  
+  runtime.json                     \# pid and port of a managed llama-server
+
+\<workspace\>/.continue/rules/        \# Continue folder (only with butter memory export --continue)  
+  butter-memory.md                 \# generated snapshot of stable facts; one-way
 
 **Retention**
 
@@ -870,8 +884,9 @@ Principle: every dependency must justify itself against \~20 lines of own code. 
 | ADR-3 | Event bus between loop and UI | direct prints | enables plain mode, tests, and future VS Code/server mode |
 | ADR-4 | Native Ollama adapter \+ separate OpenAI-compatible adapter | one adapter for everything | removes tool-support uncertainty and exposes num\_ctx/keep\_alive |
 | ADR-5 | HTML to text with a small parser (selectolax or bs4) | readability libraries | keep it small; revisit if quality is poor |
-| ADR-6 | Exact-match edit\_file | unified diff patches, whole-file rewrite | small models copy snippets reliably |
-| ADR-7 | Append-only JSONL sessions | SQLite | crash-safe, human-readable, no dependency |
+| ADR-6r | Three-stage edit\_file matcher: exact, whitespace-trimmed, 0.90 similarity with a single candidate | unified diff patches, whole-file rewrite | small models copy snippets reliably; whitespace retries disappear without losing exact-match safety (Part 7, 7.6) |
+| ADR-7 | Append-only JSONL sessions; JSONL, markdown, and TOML are truth | SQLite as a store | crash-safe, human-readable, no dependency |
+| ADR-16 | SQLite is allowed only as a rebuildable cache (`index.db`, `usage.db`); amend ADR-7, do not replace it | SQLite as the memory or session store | inspectable files stay the truth; FTS5 gives speed; deleting a cache loses nothing (Part 7, 7.2 and 7.18) |
 | ADR-8 | Compaction by asking the active model, with mechanical fallback | embeddings/RAG | simplicity; RAG is a v1.x consideration |
 | ADR-9 | Sequential tool execution | parallel | deterministic prompts, simpler permissions |
 | ADR-10 | Permission engine is pure logic; UI asks the human | engine prints/reads | testability |

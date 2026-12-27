@@ -36,7 +36,7 @@ def _result(text: str = "Done.", turns: int = 2) -> AgentResult:
 
 def test_suite_contains_all_tasks():
     ids = [task.id for task in VALIDATION_TASKS]
-    assert ids == [1, 2, 3, 4, 5, 6, 7, "W1", "W2", "W3", 8, 9, 10]
+    assert ids == [1, 2, 3, 4, 5, 6, 7, "W1", "W2", "W3", 8, 9, 10, 11, 12, 13]
 
 
 def test_run_header_uses_gemini_endpoint_not_ollama_host():

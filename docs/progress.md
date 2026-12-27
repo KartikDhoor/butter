@@ -146,32 +146,32 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 - [x] **Session 7.5 (2026-12-25):** Memory hygiene: save rules in system prompt (31 tok), 3 saves per task checked before the prompt, batched hit counters with ranking boost, `/memory prune` (stale >60d / near-duplicates >=0.9), `/memory tag`, 200-fact warn-only soft cap
 
 ### Block B: Multi-file reliability
-- [ ] **Session 7.6:** Fuzzy `edit_file` fallback (three-stage matcher, ADR-6 revision)
-- [ ] **Session 7.7 [HW]:** `get_file_outline` tool (cheap repo map for `.py`/`.js`/`.ts`/`.tsx`/`.go`)
-- [ ] **Session 7.8:** Post-edit syntax check with automatic rollback (`.py`, `.json`, `.toml`)
-- [ ] **Session 7.9:** Mandatory stale-file guard (never overwrite a manual edit made in the editor)
-- [ ] **Session 7.10:** Pinned task checklist (`.butter/current_plan.md`) that survives compaction
-- [ ] **Session 7.11:** Task-scoped undo (`/undo --task`, including created files)
+- [x] **Session 7.6 (2026-12-26):** Fuzzy `edit_file` fallback (three-stage matcher, `[edit] fuzzy_threshold`, nearest-region errors, ADR-14 revising ADR-6; `tests/test_fuzzy_edit.py` 18 tests)
+- [ ] **Session 7.7 [HW]:** `get_file_outline` tool (cheap repo map for `.py`/`.js`/`.ts`/`.tsx`/`.go`) — code + unit tests done (10 built-in tools, default rule 10); `[HW]` 7B benchmark pending
+- [x] **Session 7.8 (2026-12-26):** Post-edit syntax check with automatic rollback (`.py`, `.json`, `.toml`); rollback removes the undo entry and the backup file
+- [x] **Session 7.9 (2026-12-26):** Mandatory stale-file guard (`mtime` + SHA-256 read stamps, clobber refusal, preview mtime); manual editor check stays in 7.21 `[HW]`
+- [ ] **Session 7.10 [HW]:** Pinned task checklist (`.butter/current_plan.md`) that survives compaction — code + unit tests done (creation, clear, recovery, overflow, pinned zone); `[HW]` soak pending
+- [x] **Session 7.11 (2026-12-26):** Task-scoped undo (`/undo --task`, including created files, external-edit skip, crash-resumable)
 
 ### Block C: llama.cpp runtime
-- [ ] **Session 7.12:** `llama-server` manager and provider preset (start, health, stop, attach mode, orphan cleanup)
-- [ ] **Session 7.13:** Model registry (`.butter/models.toml`) and `butter model` commands (download with resume and SHA-256)
-- [ ] **Session 7.14 [HW]:** 4 GB VRAM tuning (GPU layers, context, KV cache), tool-call self-test, OOM fallback; Ollama vs llama.cpp benchmark
+- [x] **Session 7.12 (2026-12-26):** `llama-server` manager and provider preset (start, health, stop, attach mode, orphan cleanup, `runtime.json`, flag probe)
+- [x] **Session 7.13 (2026-12-26):** Model registry (`~/.butter/models.toml`) and `butter model` commands (https-only downloader with Range resume, SHA-256, GGUF header check, disk guard)
+- [ ] **Session 7.14 [HW]:** 4 GB VRAM tuning (GPU layers, context, KV cache), tool-call self-test, OOM fallback; Ollama vs llama.cpp benchmark — code + unit tests done; `[HW]` tuning, self-test, forced OOM, and benchmark pending
 
 ### Block D: Self-healing
-- [ ] **Session 7.15:** Failure taxonomy and failure ledger (classified errors in JSONL, indexed)
-- [ ] **Session 7.16:** Mechanical repair ladder and same-failure loop breaker (never crosses a safety boundary)
-- [ ] **Session 7.17:** `butter doctor` and `/doctor`, `llama-server` crash recovery
+- [x] **Session 7.15 (2026-12-26):** Failure taxonomy and failure ledger (23 classes, masked JSONL events, derived `failures` table rebuilt by `reindex`) — code + unit tests done; `[HW]` real planted-failure and index-rebuild checks pending
+- [x] **Session 7.16 (2026-12-26):** Mechanical repair ladder and same-failure loop breaker (read-only steps, 200-token cap, `stuck` reason names class and attempted steps) — code + unit tests done; `[HW]` real 7B injected-fault run pending
+- [x] **Session 7.17 (2026-12-26):** `butter doctor` and `/doctor`, `llama-server` crash recovery (exit codes 0/1/2, same-port/same-key restart, OOM fallback, attach-mode guard) — code + unit tests done; `[HW]` real kill/restart and doctor timing pending
 
 ### Block E: Usage visibility
-- [ ] **Session 7.18:** Usage ledger, `/usage`, pricing config, budgets, footer line (local tokens counted at cost 0)
+- [x] **Session 7.18 (2026-12-27):** Usage ledger, `/usage`, pricing config, budgets, footer line (local tokens counted at cost 0) — code + unit tests done; `[HW]` real local/cloud usage checks and reindex timing pending
 
 ### Block F: Integration and gate
-- [ ] **Session 7.19 (P2, may slide):** Editor-context bridge and Continue export
-- [ ] **Session 7.20:** Plan contradiction fixes and ADR updates (docs only; includes new ADR-12 for the SQLite cache)
-- [ ] **Session 7.21 [HW]:** Validation Tasks 11-13 and the small-model capability matrix (runs R1-R5)
-- [ ] **Session 7.22 [HW]:** Soak and stress tests (memory at 300 facts, runtime kills, 33 adversarial tests)
-- [ ] **Session 7.23:** Buffer, gate, tag `v1.1.0-alpha`, Part 8 go/reshape/defer checkpoint
+- [x] **Session 7.19 (2026-12-27):** Editor-context bridge and Continue export (`.butter/editor-context.json` from the VS Code extension, 200-token rules-zone summary, `/editor`, malformed-file warning, `butter memory export --continue` with `private` exclusion and 600-token cap) — code + tests done (Python 28 tests, extension 9 tests); `[HW]` editor and Continue checks pending
+- [x] **Session 7.20 (2026-12-27):** Plan contradiction fixes 1-8 across Parts 1-3 and 6, plus ADR-16 (SQLite only as a rebuildable cache; ADR-12/13/14/15 untouched) — docs only, eight devlog entries
+- [ ] **Session 7.21 [HW]:** Validation Tasks 11-13 and the small-model capability matrix (runs R1-R5) — evaluators, `task11_repo` fixture, deterministic harness tests, and `docs/benchmarks.md` R1-R5 / matrix stubs done; live runs `PENDING [HW]`
+- [ ] **Session 7.22 [HW]:** Soak and stress tests (memory at 300 facts, runtime kills, 33 adversarial tests) — CI soak targets and the 8 Phase 7 adversarial tests done (46 tests pass with the 25 Phase 2 tests); hardware soak and measured numbers `PENDING [HW]`
+- [ ] **Session 7.23 [HW]:** Buffer, gate, tag `v1.1.0-alpha`, Part 8 go/reshape/defer checkpoint — README feature list and `Honest limitations` updated; tag, gate sign-off, benchmark rows, and the checkpoint stay `TODO(user)` / `PENDING [HW]`
 
 ### Phase 7 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Task 11 (3-file signature change) passes on the 7B with Phase 7 features on; baseline with them off recorded.

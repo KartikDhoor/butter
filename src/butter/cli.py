@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
+import httpx
+
 from butter import __version__
 from butter.agent import (
     Agent,
@@ -29,11 +31,16 @@ from butter.agent import (
 from butter.config import LoadedConfig, format_config_table, load_config
 from butter.core import Message, ToolCall, ToolResult
 from butter.errors import classify, format_user_error, get_exit_code
+from butter.health.doctor import doctor_exit_code, run_doctor
+from butter.health.ladder import LoopBreaker, RepairLadder
+from butter.health.ledger import FailureLedger
 from butter.mcp import McpManager, save_mcp_selection
 from butter.memory import (
+    MAX_EXPORT_TOKENS,
     MarkdownMemoryStore,
     MemoryError,
     MemoryIndex,
+    export_continue_rules,
     find_prune_items,
     footer_warning,
     normalize_fact,
@@ -55,16 +62,41 @@ from butter.providers import (
     PRESET_ALIASES,
     PRESETS,
     AuthError,
+    LlamaServerError,
+    LlamaServerManager,
+    LlamaServerMissing,
+    LlamaSettings,
+    ModelEntry,
+    ModelRegistry,
     OpenAICompatProvider,
     default_base_url,
     default_model,
+    format_model_table,
     is_openai_compat_provider,
     key_env_var,
     lookup_preset,
     requires_api_key,
     resolve_api_key,
+    run_tool_call_self_test,
+    suggest_models,
+    tune_model,
 )
 from butter.providers.base import Provider, ProviderError
+from butter.providers.capability import detect_vram_mb
+from butter.providers.models import (
+    ChecksumError,
+    DiskSpaceError,
+    DownloadError,
+    GGUFSanityError,
+    ModelError,
+    check_disk_space,
+    download_file,
+    format_download_prompt,
+    parse_model_spec,
+    prepare_repo_plan,
+    prepare_url_plan,
+    register_downloaded,
+)
 from butter.providers.ollama import (
     OllamaConnectionError,
     OllamaModelNotFoundError,
@@ -85,6 +117,7 @@ from butter.tools import (
     BackupStore,
     EditFileTool,
     FetchUrlTool,
+    FileOutlineTool,
     MemoryTool,
     RunCommandTool,
     ToolExecutor,
@@ -93,6 +126,7 @@ from butter.tools import (
     create_default_registry,
     migrate_legacy_memory,
 )
+from butter.tools.net_guard import Resolver, build_guarded_transport
 from butter.ui import (
     ContextNotice,
     Event,
@@ -103,7 +137,18 @@ from butter.ui import (
     ToolFinished,
     format_status_footer,
 )
+from butter.ui.editor_context import (
+    EDITOR_CONTEXT_RELATIVE,
+    apply_editor_context,
+    read_editor_context,
+)
 from butter.ui.events import format_tool_activity
+from butter.usage import (
+    UsageFooter,
+    UsageLedger,
+    format_budget_status,
+    format_usage_report,
+)
 
 DEFAULT_MODEL = "qwen2.5-coder:3b"
 
@@ -219,10 +264,64 @@ def create_parser() -> argparse.ArgumentParser:
         help="Disable automatic memory injection into the prompt.",
     )
     parser.add_argument(
+        "--attach",
+        nargs="?",
+        const="true",
+        default=None,
+        metavar="URL",
+        help=(
+            "Attach to a running llama-server instead of starting one "
+            "(no URL = http://127.0.0.1:8080/v1)."
+        ),
+    )
+    parser.add_argument(
+        "--models-dir",
+        default=None,
+        metavar="PATH",
+        help="Folder for downloaded GGUF models (default: ~/.butter/models).",
+    )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        default=False,
+        help="Run only the quick doctor checks (used by /doctor).",
+    )
+    parser.add_argument(
+        "--csv",
+        action="store_true",
+        default=False,
+        help="Export usage events as CSV (with 'butter usage').",
+    )
+    parser.add_argument(
+        "--week",
+        action="store_true",
+        default=False,
+        help="Show the rolling 7-day usage window (with 'butter usage').",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        metavar="PATH",
+        help="Write the CSV export to PATH (with 'butter usage --csv').",
+    )
+    parser.add_argument(
+        "--continue",
+        dest="continue_export",
+        action="store_true",
+        default=False,
+        help="Write the Continue rules export (with 'butter memory export').",
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default=None,
         help="Single task description to execute. If omitted or 'chat', enters interactive mode.",
+    )
+    parser.add_argument(
+        "extra",
+        nargs="*",
+        default=[],
+        help=argparse.SUPPRESS,
     )
     return parser
 
@@ -434,14 +533,27 @@ def build_agent(
     memory_max_inject: int = 3,
     memory_floor: float = 0.0,
     memory_soft_cap: int = 200,
+    edit_fuzzy_threshold: float = 0.90,
+    api_key: str | None = None,
+    health_ladder: bool = True,
+    server: LlamaServerManager | None = None,
+    config_snapshot: Any = None,
+    usage_ledger: UsageLedger | None = None,
 ) -> Agent:
     """Assemble the full Butter runtime stack."""
     ws = (workspace_path or Path.cwd()).resolve()
     guard = WorkspaceGuard(root=ws)
     registry = create_default_registry(guard=guard)
+    registry.register(FileOutlineTool(guard=guard))
     backup_store = BackupStore(workspace_root=ws)
     registry.register(WriteFileTool(guard=guard, backup_store=backup_store))
-    registry.register(EditFileTool(guard=guard, backup_store=backup_store))
+    registry.register(
+        EditFileTool(
+            guard=guard,
+            backup_store=backup_store,
+            fuzzy_threshold=edit_fuzzy_threshold,
+        )
+    )
     registry.register(RunCommandTool(guard=guard))
     mem_store = MarkdownMemoryStore(ws)
     mem_index = MemoryIndex(mem_store)
@@ -465,13 +577,8 @@ def build_agent(
         )
     )
     registry.register(FetchUrlTool())
-    executor = ToolExecutor(
-        registry=registry,
-        policy=active_policy,
-        guard=guard,
-        prompt_fn=prompt_fn,
-        audit_logger=active_logger,
-    )
+    ledger = FailureLedger(ws)
+    ladder = RepairLadder(guard=guard) if health_ladder else None
     resolved_provider_name = provider.name if provider is not None else provider_name
     preset = lookup_preset(model, resolved_provider_name)
     active_provider: Provider = provider if provider is not None else build_provider(
@@ -479,8 +586,38 @@ def build_agent(
         model,
         base_url=base_url,
         audit_logger=active_logger,
+        api_key_override=api_key,
         ollama_url=ollama_url,
     )
+    executor = ToolExecutor(
+        registry=registry,
+        policy=active_policy,
+        guard=guard,
+        prompt_fn=prompt_fn,
+        audit_logger=active_logger,
+        ladder=ladder,
+        ledger=ledger,
+    )
+
+    def _recover_provider(_exc: BaseException) -> bool:
+        if server is None or server.attach_mode or provider is not None:
+            return False
+        if server.is_alive():
+            return False
+        try:
+            server.recover()
+        except Exception:
+            return False
+        nonlocal active_provider
+        active_provider = build_provider(
+            provider_name,
+            model,
+            base_url=server.base_url,
+            audit_logger=active_logger,
+            api_key_override=server.api_key or None,
+            ollama_url=ollama_url,
+        )
+        return True
     active_rules = (
         rules_loader if rules_loader is not None else RulesLoader(workspace_root=guard.root)
     )
@@ -503,6 +640,11 @@ def build_agent(
         workspace_root=guard.root,
         rules_loader=active_rules,
         mcp_manager=mcp_mgr,
+        loop_breaker=LoopBreaker(),
+        failure_ledger=ledger,
+        audit_logger=active_logger,
+        on_provider_unavailable=_recover_provider,
+        usage_ledger=usage_ledger,
     )
 
 
@@ -534,6 +676,9 @@ def run_single_task(
             cancel_event=cancel_event,
         )
         renderer.end_turn(result.text)
+        usage_text, _level = usage_footer_suffix(agent)
+        if usage_text:
+            print(usage_text)
         return 0 if result.finish_reason != "stuck" else 1
     except KeyboardInterrupt:
         cancel_event.set()
@@ -584,6 +729,56 @@ def handle_undo_command(
     if answer in ("y", "yes"):
         backup_store.restore_latest()
         out.write(f"[undo] Restored {entry.target_path} (backup #{entry.id}).\n")
+        out.flush()
+        return True
+
+    out.write("[undo] Cancelled.\n")
+    out.flush()
+    return False
+
+
+def handle_undo_task_command(
+    backup_store: BackupStore,
+    task_id: str | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    output: TextIO | None = None,
+) -> bool:
+    """Preview and revert every change of one task after confirmation (Session 7.11)."""
+    out = output if output is not None else sys.stdout
+    read_input = input_fn if input_fn is not None else input
+    resolved_id = task_id or backup_store.last_task_id
+    if resolved_id is None or not backup_store.task_entries(resolved_id):
+        out.write("Nothing to undo for this task.\n")
+        out.flush()
+        return False
+
+    preview = backup_store.preview_restore_task(resolved_id)
+    if preview is None:
+        out.write(f"Nothing to undo for task {resolved_id}.\n")
+        out.flush()
+        return False
+    diff_text, skipped = preview
+
+    out.write(f"\n[undo] Task {resolved_id}\n{diff_text}\n")
+    if skipped:
+        out.write(
+            "[undo] WARNING: these files changed on disk after the task and will "
+            f"be skipped: {', '.join(skipped)}\n"
+        )
+    out.flush()
+
+    try:
+        answer = read_input("Revert this task? [y/n]: ").strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        answer = "n"
+
+    if answer in ("y", "yes"):
+        restored, skipped_after = backup_store.restore_task(resolved_id)
+        out.write(f"[undo] Reverted {len(restored)} file(s) for task {resolved_id}.\n")
+        if skipped_after:
+            out.write(
+                "[undo] Skipped (changed on disk): " + ", ".join(skipped_after) + "\n"
+            )
         out.flush()
         return True
 
@@ -684,6 +879,23 @@ def handle_config_command(
     return True
 
 
+def handle_doctor_command(agent: Agent, output: TextIO | None = None) -> bool:
+    """Run read-only environment and failure diagnostics."""
+    out = output if output is not None else sys.stdout
+    config = getattr(agent, "config_snapshot", None)
+    if config is None:
+        class _Cfg:
+            provider = getattr(getattr(agent, "provider", None), "name", "unknown")
+            ollama_url = getattr(getattr(agent, "provider", None), "base_url", "")
+            llama_attach = ""
+
+        config = _Cfg()
+    report, text = run_doctor(agent.workspace_root, config, quick=True)
+    out.write(text + "\n")
+    out.flush()
+    return report.ok
+
+
 def handle_rules_command(
     rules_loader: RulesLoader,
     touched_paths: list[str] | tuple[str, ...] = (),
@@ -693,6 +905,35 @@ def handle_rules_command(
     out = output if output is not None else sys.stdout
     _, report = rules_loader.render(touched_paths=touched_paths)
     out.write(format_rules_report(report) + "\n")
+    out.flush()
+    return True
+
+
+def handle_editor_command(
+    rules_loader: RulesLoader,
+    workspace_root: Path,
+    output: TextIO | None = None,
+) -> bool:
+    """Reload `.butter/editor-context.json` and replace the editor rules-zone rule."""
+    out = output if output is not None else sys.stdout
+    summary, warning = apply_editor_context(rules_loader, workspace_root)
+    if warning:
+        out.write(f"[editor] {warning}\n")
+    context, _ = read_editor_context(workspace_root)
+    if summary:
+        tabs = len(context.open_tabs) if context is not None else 0
+        diags = len(context.diagnostics) if context is not None else 0
+        active = context.active_file if context is not None else ""
+        out.write(
+            f"[editor] Loaded context: active={active or '(none)'}, "
+            f"{tabs} tab(s), {diags} diagnostic(s), {len(summary)} chars.\n"
+        )
+        out.write(summary + "\n")
+    elif not warning:
+        out.write(
+            f"[editor] No {EDITOR_CONTEXT_RELATIVE.as_posix()} found; "
+            f"editor context is off for this session.\n"
+        )
     out.flush()
     return True
 
@@ -708,6 +949,45 @@ def handle_context_command(
     out.write(format_context_table(report) + "\n")
     out.flush()
     return True
+
+
+def handle_usage_command(
+    agent: Agent,
+    arg: str = "",
+    output: TextIO | None = None,
+) -> bool:
+    """Show today's token and cost totals, or the rolling 7-day view with --week."""
+    out = output if output is not None else sys.stdout
+    ledger: UsageLedger = getattr(agent, "usage_ledger", None) or UsageLedger()
+    week = "--week" in arg.split()
+    if week:
+        report = ledger.report(days=7)
+        out.write(
+            format_usage_report(report, title="Usage — rolling 7 days") + "\n"
+        )
+    else:
+        today = ledger.report(days=1)
+        out.write(format_usage_report(today, title="Usage — today") + "\n")
+        weekly = ledger.report(days=7)
+        out.write(
+            "Last 7 days: "
+            f"{weekly.calls} calls · {weekly.tokens:,} tok · "
+            f"${weekly.cost_usd:.4f}\n"
+        )
+    out.write(format_budget_status(ledger.budget()) + "\n")
+    out.flush()
+    return True
+
+
+def usage_footer_suffix(agent: Agent) -> tuple[str, str]:
+    """Return the short usage footer text and its level (ok/warn/cap)."""
+    footer: UsageFooter | None = None
+    footer_fn = getattr(agent, "usage_footer", None)
+    if callable(footer_fn):
+        footer = footer_fn()
+    if footer is None:
+        return "", "ok"
+    return footer.text, footer.level
 
 
 def handle_preset_command(
@@ -783,6 +1063,7 @@ def handle_preset_command(
 
 SUPPORTED_PROVIDERS: tuple[str, ...] = (
     "ollama",
+    "llama",
     "gemini",
     "openai",
     "custom",
@@ -1265,6 +1546,9 @@ def _agent_status_footer(agent: Agent) -> str:
     if inj is not None and getattr(inj, "injected_count", 0) > 0:
         n = inj.injected_count
         footer += f" | {n} recalled fact{'s' if n != 1 else ''} · {inj.tokens} tok"
+    usage_text, _level = usage_footer_suffix(agent)
+    if usage_text:
+        footer += f" | {usage_text}"
     return footer
 
 
@@ -1349,6 +1633,7 @@ def _run_interactive_chat_impl(
     session_notices: list[str] = []
     resumed: SessionLoadResult | None = None
     load_failed = False
+    agent._session_id = ""  # set to the active session id below
 
     if resume is not None:
         try:
@@ -1380,6 +1665,7 @@ def _run_interactive_chat_impl(
         agent.messages = []
         session_status = f"Started new session {session_id}."
 
+    agent._session_id = session_id
     live: LiveSession
     compacted_notice = ""
     if resumed is not None:
@@ -1543,6 +1829,9 @@ def _run_interactive_chat_impl(
 
     def _cmd_rules(_arg: str) -> None:
         handle_rules_command(active_rules)
+
+    def _cmd_editor(_arg: str) -> None:
+        handle_editor_command(active_rules, agent.workspace_root)
 
     def _cmd_rule(arg: str) -> None:
         if arg:
@@ -1830,6 +2119,30 @@ def _run_interactive_chat_impl(
         )
 
     def _cmd_model(arg: str) -> None:
+        trimmed = arg.strip()
+        sub, _, rest = trimmed.partition(" ")
+        if sub.lower() in (
+            "list",
+            "pull",
+            "info",
+            "rm",
+            "scan",
+            "suggest",
+            "tune",
+        ):
+            cfg_now = (
+                loaded_config.config
+                if loaded_config is not None
+                else load_config(workspace_root=agent.workspace_root).config
+            )
+            handle_model_cli(
+                [sub.lower(), *rest.split()],
+                cfg_now,
+                agent.workspace_root,
+                input_fn=read_input,
+                hf_token=os.environ.get("HF_TOKEN", ""),
+            )
+            return
         handle_model_command(
             agent,
             arg,
@@ -1953,7 +2266,17 @@ def _run_interactive_chat_impl(
         summaries = store.list_session_summaries(limit=20)
         print(format_sessions_list(summaries, live.session_id, agent.workspace_root))
 
-    def _cmd_undo(_arg: str) -> None:
+    def _cmd_undo(arg: str) -> None:
+        trimmed = arg.strip()
+        if trimmed == "--task" or trimmed.startswith("--task "):
+            task_ref = trimmed[len("--task") :].strip() or None
+            handle_undo_task_command(
+                active_backup_store, task_id=task_ref, input_fn=read_input
+            )
+            return
+        if trimmed:
+            print("Usage: /undo or /undo --task [task-id]")
+            return
         handle_undo_command(active_backup_store, input_fn=read_input)
 
     def _cmd_expand(_arg: str) -> None:
@@ -1982,6 +2305,12 @@ def _run_interactive_chat_impl(
         for tail_line in lines[-10:]:
             print(f"  {tail_line}")
 
+    def _cmd_doctor(_arg: str) -> None:
+        handle_doctor_command(agent)
+
+    def _cmd_usage(arg: str) -> None:
+        handle_usage_command(agent, arg)
+
     def _cmd_exit(_arg: str) -> bool:
         print("Goodbye!")
         return False
@@ -1991,6 +2320,12 @@ def _run_interactive_chat_impl(
         "/tools", "/tools [select]", "List active tools or select MCP tools", _cmd_tools
     )
     slash_registry.register("/rules", "/rules", "Show active rules and token budget", _cmd_rules)
+    slash_registry.register(
+        "/editor",
+        "/editor",
+        "Reload editor context from .butter/editor-context.json",
+        _cmd_editor,
+    )
     slash_registry.register("/rule", "/rule <text>", "Add a session rule", _cmd_rule)
     slash_registry.register(
         "/remember", "/remember <text>", "Save a project memory fact", _cmd_remember
@@ -2021,9 +2356,23 @@ def _run_interactive_chat_impl(
     slash_registry.register("/clear", "/clear", "Start a fresh session", _cmd_clear)
     slash_registry.register("/resume", "/resume <id>", "Resume a saved session by ID", _cmd_resume)
     slash_registry.register("/sessions", "/sessions", "List saved sessions", _cmd_sessions)
-    slash_registry.register("/undo", "/undo", "Undo the last file write/edit", _cmd_undo)
+    slash_registry.register(
+        "/undo",
+        "/undo [--task [id]]",
+        "Undo the last file write/edit, or a whole task",
+        _cmd_undo,
+    )
     slash_registry.register("/expand", "/expand", "Expand the last tool output", _cmd_expand)
     slash_registry.register("/log", "/log", "Show audit log path and recent entries", _cmd_log)
+    slash_registry.register(
+        "/doctor", "/doctor", "Show diagnostics and recovery hints", _cmd_doctor
+    )
+    slash_registry.register(
+        "/usage",
+        "/usage [--week]",
+        "Show token and cost usage by actor and model",
+        _cmd_usage,
+    )
     slash_registry.register(
         "/preset", "/preset [name]", "Show or apply a model preset", _cmd_preset
     )
@@ -2108,6 +2457,7 @@ def _run_interactive_chat_impl(
                 footer_tokens = agent.token_estimator.estimate_messages(
                     agent.messages, tools=agent._visible_tools(), model=footer_model
                 )
+                usage_text, usage_level = usage_footer_suffix(agent)
                 renderer.render_footer(
                     tokens_used=footer_tokens,
                     window_tokens=agent.config.context_window_tokens,
@@ -2117,6 +2467,8 @@ def _run_interactive_chat_impl(
                     suffix=footer_warning(
                         agent.memory_fact_count(), agent.config.memory_soft_cap
                     ),
+                    usage_text=usage_text,
+                    usage_level=usage_level,
                 )
             # Every event was appended already; catch any missed message
             live.ensure()
@@ -2189,11 +2541,464 @@ def _log_cli_error(
         return None
 
 
+MODEL_USAGE = """Usage: butter model <command>
+  list                 Show registered models (name, quant, size, last used, tools)
+  pull <repo[:quant]|url>  Download a GGUF model with resume and SHA-256 check
+  rm <name>            Unregister a model and delete its GGUF file
+  info <name>          Show one registry entry
+  scan                 Register GGUF files found in the models folder
+  suggest              Show small, curated model suggestions for this GPU
+  tune <name>          Pick GPU layers and context, then run the tool-call self-test"""
+
+
+def _model_registry(models_dir: str = "") -> ModelRegistry:
+    """Build a registry using the configured models folder (default ~/.butter/models)."""
+    folder = Path(models_dir).expanduser() if models_dir.strip() else None
+    return ModelRegistry(models_dir=folder)
+
+
+def _guarded_client(timeout: float = 30.0) -> httpx.Client:
+    """Build an HTTP client that pins every connection to a validated address."""
+    return httpx.Client(
+        transport=build_guarded_transport(),
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
+def resolve_local_model(name: str, registry: ModelRegistry) -> ModelEntry:
+    """Resolve a registered model name or a direct .gguf path to a registry entry."""
+    text = name.strip()
+    entry = registry.get(text)
+    if entry is not None:
+        if not entry.exists():
+            raise ModelError(
+                f"Registered model '{entry.name}' points to a missing file: {entry.path}. "
+                "Run 'butter model pull' again or 'butter model scan'."
+            )
+        return entry
+    candidate = Path(text).expanduser()
+    if text.lower().endswith(".gguf") and candidate.is_file():
+        return ModelEntry(
+            name=candidate.stem,
+            path=candidate.resolve().as_posix(),
+            size_bytes=candidate.stat().st_size,
+        )
+    raise ModelError(
+        f"No registered model named '{text}'. Run 'butter model list' or download one "
+        "with 'butter model pull <repo:quant>'."
+    )
+
+
+def _progress_printer(output: TextIO) -> Callable[[int, int], None]:
+    """Print a throttled download progress line."""
+    state = {"last": 0.0}
+
+    def report(done: int, total: int) -> None:
+        now = time.monotonic()
+        finished = total and done >= total
+        if not finished and now - state["last"] < 0.5:
+            return
+        state["last"] = now
+        if total:
+            line = (
+                f"\r[model] {100.0 * done / total:5.1f}%  "
+                f"{done / 1e9:.2f}/{total / 1e9:.2f} GB"
+            )
+        else:
+            line = f"\r[model] {done / 1e9:.2f} GB"
+        output.write(line + ("\n" if finished else ""))
+        output.flush()
+
+    return report
+
+
+def _pull_model(
+    spec: str,
+    *,
+    registry: ModelRegistry,
+    config_offline: bool,
+    output: TextIO,
+    input_fn: Callable[[str], str],
+    hf_token: str = "",
+    client: httpx.Client | None = None,
+    resolver: Resolver | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    config_no_web: bool = False,
+) -> ModelEntry:
+    """Resolve, confirm, download, verify, and register one model."""
+    if config_offline or config_no_web:
+        flag = "--offline" if config_offline else "--no-web"
+        raise ModelError(
+            f"Model downloads are refused by {flag}. Re-run without {flag} to download."
+        )
+    parsed_kind, payload = parse_model_spec(spec)
+    owns_client = client is None
+    http_client = client if client is not None else _guarded_client()
+    try:
+        if parsed_kind == "url":
+            plan = prepare_url_plan(
+                payload, registry=registry, client=http_client, resolver=resolver
+            )
+        else:
+            repo, quant = payload.split("\x00", 1)
+            plan = prepare_repo_plan(
+                repo,
+                quant,
+                registry=registry,
+                client=http_client,
+                resolver=resolver,
+                token=hf_token,
+            )
+        check_disk_space(plan)
+        output.write(format_download_prompt(plan) + "\n")
+        output.flush()
+        try:
+            answer = input_fn("Download this model? [y/n]: ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            answer = "n"
+        if answer not in ("y", "yes"):
+            raise ModelError("Download cancelled.")
+        reporter = progress if progress is not None else _progress_printer(output)
+        download_file(
+            plan, client=http_client, resolver=resolver, progress=reporter
+        )
+        entry = register_downloaded(plan, registry)
+        output.write(
+            f"[model] Registered '{entry.name}' ({entry.size_bytes / 1e9:.2f} GB) "
+            f"at {entry.path}.\n"
+        )
+        output.flush()
+        return entry
+    finally:
+        if owns_client:
+            http_client.close()
+
+
+def _tune_registered_model(
+    entry: ModelEntry,
+    *,
+    registry: ModelRegistry,
+    config: Any,
+    workspace_root: Path,
+    output: TextIO,
+) -> int:
+    """Run `butter model tune <name>`: probe settings, self-test, save values."""
+    if str(config.llama_attach or "").strip():
+        output.write(
+            "Error: tune needs to start and stop its own llama-server; "
+            "turn off llama.attach first.\n"
+        )
+        output.flush()
+        return 2
+    vram_mb, vram_source = detect_vram_mb(config.llama_vram_mb)
+    output.write(
+        f"[tune] VRAM {vram_mb} MB (source: {vram_source}); model "
+        f"{entry.size_bytes / 1e9:.2f} GB; target ctx {entry.ctx}.\n"
+    )
+    output.flush()
+    manager = LlamaServerManager(
+        workspace_root=workspace_root,
+        settings=LlamaSettings(
+            binary=config.llama_binary,
+            attach=config.llama_attach,
+            ctx=entry.ctx,
+            ngl=entry.ngl,
+        ),
+    )
+
+    def probe(settings: Any) -> bool:
+        manager.start(entry.path, ctx=settings.ctx, ngl=settings.ngl)
+        manager.stop()
+        return True
+
+    def self_test() -> Any:
+        manager.start(entry.path, ctx=entry.ctx, ngl=entry.ngl)
+        try:
+            provider = OpenAICompatProvider(
+                model=entry.name,
+                base_url=manager.base_url,
+                api_key=manager.api_key or "local",
+                name="llama",
+            )
+            return run_tool_call_self_test(provider)
+        finally:
+            manager.stop()
+
+    def report(message: str) -> None:
+        output.write(f"[tune] {message}\n")
+        output.flush()
+
+    result = tune_model(
+        entry,
+        registry=registry,
+        probe=probe,
+        vram_mb=vram_mb,
+        self_test=self_test,
+        on_status=report,
+    )
+    for warning in manager.warnings:
+        output.write(f"[tune] WARNING: {warning}\n")
+    output.write(
+        f"[tune] Done in {result.attempts} attempt(s): ngl={result.settings.ngl} "
+        f"ctx={result.settings.ctx} tool_call_ok={result.tool_call_ok or 'untested'}.\n"
+    )
+    output.flush()
+    return 0
+
+
+def handle_model_cli(
+    command_args: list[str],
+    config: Any,
+    workspace_root: Path,
+    *,
+    output: TextIO | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    hf_token: str = "",
+    client: httpx.Client | None = None,
+    resolver: Resolver | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> int:
+    """Dispatch `butter model <command>` and return the process exit code."""
+    out = output if output is not None else sys.stdout
+    read_input = input_fn if input_fn is not None else input
+    if not command_args or command_args[0].lower() in ("help", "-h", "--help"):
+        out.write(MODEL_USAGE + "\n")
+        out.flush()
+        return 0 if command_args else 2
+
+    command = command_args[0].lower()
+    rest = command_args[1:]
+    try:
+        registry = _model_registry(config.llama_models_dir)
+        if command == "list":
+            out.write(format_model_table(registry.entries()) + "\n")
+            out.write(f"Models folder: {registry.models_dir.as_posix()}\n")
+            out.flush()
+            return 0
+        if command == "info":
+            if not rest:
+                out.write("Usage: butter model info <name>\n")
+                out.flush()
+                return 2
+            entry = registry.get(rest[0])
+            if entry is None:
+                raise ModelError(f"No registered model named '{rest[0]}'.")
+            for key, value in entry.to_dict().items():
+                out.write(f"{key:<14} {value}\n")
+            out.write(f"{'file_present':<14} {entry.exists()}\n")
+            out.flush()
+            return 0
+        if command == "rm":
+            if not rest:
+                out.write("Usage: butter model rm <name>\n")
+                out.flush()
+                return 2
+            entry = registry.get(rest[0])
+            if entry is None:
+                raise ModelError(f"No registered model named '{rest[0]}'.")
+            freed = 0
+            removed_file = False
+            target = Path(entry.path)
+            try:
+                inside = target.resolve().is_relative_to(registry.models_dir.resolve())
+            except OSError:
+                inside = False
+            if inside and target.is_file():
+                freed = target.stat().st_size
+                target.unlink()
+                removed_file = True
+            registry.remove(entry.name)
+            note = f"deleted the GGUF file and freed {freed / 1e9:.2f} GB" if removed_file else (
+                "left the GGUF file in place (outside the models folder)"
+            )
+            out.write(f"[model] Removed '{entry.name}': {note}.\n")
+            out.flush()
+            return 0
+        if command == "scan":
+            added = registry.scan()
+            if added:
+                for entry in added:
+                    out.write(f"[model] Added '{entry.name}' ({entry.size_bytes / 1e9:.2f} GB).\n")
+            else:
+                out.write("[model] No new GGUF files found.\n")
+            out.flush()
+            return 0
+        if command == "suggest":
+            vram_mb, source = detect_vram_mb(config.llama_vram_mb)
+            out.write(f"[model] VRAM {vram_mb} MB (source: {source}).\n")
+            for item in suggest_models(vram_mb):
+                label = f"{item.get('repo', '')}:{item.get('quant', '')}"
+                out.write(
+                    f"  {item.get('name', '?'):<24} {label}  "
+                    f"~{item.get('size_gb', '?')} GB  {item.get('notes', '')}\n"
+                )
+            out.flush()
+            return 0
+        if command == "pull":
+            if not rest:
+                out.write("Usage: butter model pull <repo[:quant]|https://...gguf>\n")
+                out.flush()
+                return 2
+            _pull_model(
+                rest[0],
+                registry=registry,
+                config_offline=bool(config.offline),
+                config_no_web=bool(getattr(config, "no_web", False)),
+                output=out,
+                input_fn=read_input,
+                hf_token=hf_token,
+                client=client,
+                resolver=resolver,
+                progress=progress,
+            )
+            return 0
+        if command == "tune":
+            if not rest:
+                out.write("Usage: butter model tune <name>\n")
+                out.flush()
+                return 2
+            entry = resolve_local_model(rest[0], registry)
+            return _tune_registered_model(
+                entry,
+                registry=registry,
+                config=config,
+                workspace_root=workspace_root,
+                output=out,
+            )
+        out.write(f"Unknown model command '{command_args[0]}'.\n{MODEL_USAGE}\n")
+        out.flush()
+        return 2
+    except LlamaServerMissing as exc:
+        out.write(f"Error: {exc}\n")
+        out.flush()
+        return 2
+    except LlamaServerError as exc:
+        out.write(f"Error: {exc}\n")
+        out.flush()
+        return 1
+    except (DiskSpaceError, ChecksumError, GGUFSanityError, DownloadError) as exc:
+        out.write(f"Error: {exc}\n")
+        out.flush()
+        return 2 if "offline" in str(exc).lower() else 1
+    except ModelError as exc:
+        out.write(f"Error: {exc}\n")
+        out.flush()
+        return 2 if "--offline" in str(exc) else 1
+
+
+def _start_llama_runtime(config: Any, workspace_root: Path) -> LlamaServerManager:
+    """Resolve the registered model and start (or attach) `llama-server`."""
+    registry = _model_registry(config.llama_models_dir)
+    entry = resolve_local_model(config.model, registry)
+    if entry.tool_call_ok == "no":
+        # A failed 7.14 self-test is remembered in the registry; keep the preset
+        # unreliable on later runs so the text-parser path stays active.
+        from butter.providers.presets import apply_tool_calling_override
+
+        apply_tool_calling_override(
+            lookup_preset(entry.name, "llama").name, "unreliable"
+        )
+    if config.offline and config.llama_attach:
+        from urllib.parse import urlsplit
+
+        host = (urlsplit(str(config.llama_attach)).hostname or "").lower()
+        if host and host not in ("127.0.0.1", "::1", "localhost"):
+            raise LlamaServerError(
+                f"Offline mode: attach URL host '{host}' is not local. "
+                "Use 127.0.0.1 or remove --offline."
+            )
+    settings = LlamaSettings(
+        binary=config.llama_binary,
+        attach=config.llama_attach,
+        ctx=entry.ctx or 8192,
+        ngl=entry.ngl,
+    )
+    manager = LlamaServerManager(workspace_root=workspace_root, settings=settings)
+    manager.start(
+        entry.path,
+        ctx=settings.ctx,
+        ngl=settings.ngl,
+        on_status=lambda message: print(f"[llama] {message}"),
+    )
+    for warning in manager.warnings:
+        print(f"[llama] WARNING: {warning}")
+    if manager.attach_mode:
+        print(f"[llama] Attached to existing llama-server at {manager.base_url}")
+    else:
+        print(
+            f"[llama] llama-server ready at {manager.base_url} "
+            f"(port {manager.port}, pid {manager.pid})"
+        )
+    registry.mark_used(entry.name)
+    return manager
+
+
+MEMORY_CLI_USAGE = (
+    "Usage: butter memory export --continue [--out PATH]\n"
+    "Writes stable facts (tag 'stable' or hits >= 3) to "
+    ".continue/rules/butter-memory.md. Private facts are never exported."
+)
+
+
+def handle_memory_cli(
+    command_args: list[str],
+    workspace_root: Path,
+    *,
+    output: TextIO | None = None,
+    out_path: str | None = None,
+    max_tokens: int = MAX_EXPORT_TOKENS,
+) -> int:
+    """Dispatch `butter memory <command>` and return the process exit code."""
+    out = output if output is not None else sys.stdout
+    if not command_args or command_args[0].lower() in ("help", "-h", "--help"):
+        out.write(MEMORY_CLI_USAGE + "\n")
+        out.flush()
+        return 0 if command_args else 2
+    command = command_args[0].lower()
+    rest = command_args[1:]
+    if command != "export":
+        out.write(MEMORY_CLI_USAGE + "\n")
+        out.flush()
+        return 2
+    if "--continue" not in rest:
+        out.write("Usage: butter memory export --continue\n")
+        out.flush()
+        return 2
+    target = out_path
+    if target is None and "--out" in rest:
+        index = rest.index("--out")
+        if index + 1 < len(rest):
+            target = rest[index + 1]
+    store = MarkdownMemoryStore(workspace_root)
+    result = export_continue_rules(
+        store,
+        workspace_root,
+        max_tokens=max_tokens,
+        output_path=target,
+    )
+    out.write(
+        f"[memory] Wrote {result.fact_count} stable fact(s) to "
+        f"{result.path.as_posix()} ({result.tokens} tok).\n"
+    )
+    if result.skipped_private:
+        out.write(f"[memory] Skipped {result.skipped_private} private fact(s).\n")
+    if result.skipped_cap:
+        out.write(
+            f"[memory] {result.skipped_cap} fact(s) left out: "
+            f"export cap {max_tokens} tok.\n"
+        )
+    out.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Main CLI entry point."""
     t_start = time.perf_counter()
     parser = create_parser()
     args = parser.parse_args(argv)
+    server: LlamaServerManager | None = None
 
     ws_path = Path(args.workspace).resolve() if args.workspace else None
     log_ws = ws_path or Path.cwd().resolve()
@@ -2209,6 +3014,8 @@ def main(argv: list[str] | None = None) -> int:
             f"Reindexed {stats.total} fact(s) "
             f"(indexed={stats.indexed}, removed={stats.removed}, unchanged={stats.unchanged})."
         )
+        usage_events = UsageLedger().rebuild()
+        print(f"Rebuilt usage index ({usage_events} event(s)).")
         return 0
     try:
         flags: dict[str, Any] = {}
@@ -2226,6 +3033,10 @@ def main(argv: list[str] | None = None) -> int:
             flags["ollama_url"] = args.ollama_url
         if args.memory_inject is not None:
             flags["memory_inject"] = args.memory_inject
+        if args.attach is not None:
+            flags["llama_attach"] = args.attach
+        if args.models_dir is not None:
+            flags["llama_models_dir"] = args.models_dir
         try:
             loaded_cfg = load_config(workspace_root=ws_path, flags=flags)
         except (
@@ -2244,8 +3055,73 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Log: {log_path}", file=sys.stderr)
             return 2
 
+        if args.task == "memory":
+            memory_args = list(args.extra)
+            if args.continue_export and "--continue" not in memory_args:
+                memory_args.append("--continue")
+            return handle_memory_cli(memory_args, log_ws, out_path=args.out)
+
+        if args.task == "usage":
+            ledger = UsageLedger(
+                pricing=loaded_cfg.config.pricing,
+                weekly_token_budget=loaded_cfg.config.usage_weekly_token_budget,
+                daily_usd_cap=loaded_cfg.config.usage_daily_usd_cap,
+            )
+            week = bool(args.week or "--week" in args.extra)
+            if args.csv or "--csv" in args.extra:
+                out_path = str(args.out or "")
+                if not out_path and "--out" in args.extra:
+                    index = args.extra.index("--out")
+                    if index + 1 < len(args.extra):
+                        out_path = str(args.extra[index + 1])
+                if out_path:
+                    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+                        rows = ledger.export_csv(fh, days=7 if week else None)
+                    print(f"Wrote {rows} usage event(s) to {out_path}")
+                else:
+                    ledger.export_csv(sys.stdout, days=7 if week else None)
+                return 0
+            if week:
+                print(
+                    format_usage_report(
+                        ledger.report(days=7), title="Usage — rolling 7 days"
+                    )
+                )
+            else:
+                print(
+                    format_usage_report(
+                        ledger.report(days=1), title="Usage — today"
+                    )
+                )
+                weekly = ledger.report(days=7)
+                print(
+                    "Last 7 days: "
+                    f"{weekly.calls} calls · {weekly.tokens:,} tok · "
+                    f"${weekly.cost_usd:.4f}"
+                )
+            print(format_budget_status(ledger.budget()))
+            return 0
+
+        if args.task == "model":
+            return handle_model_cli(
+                list(args.extra),
+                loaded_cfg.config,
+                log_ws,
+                hf_token=os.environ.get("HF_TOKEN", ""),
+            )
+
+        if args.task == "doctor":
+            report, text = run_doctor(
+                log_ws, loaded_cfg.config, quick=args.quick
+            )
+            print(text)
+            return doctor_exit_code(report)
+
         provider_name = loaded_cfg.config.provider
-        if loaded_cfg.config.offline and provider_name.strip().lower() != "ollama":
+        if loaded_cfg.config.offline and provider_name.strip().lower() not in (
+            "ollama",
+            "llama",
+        ):
             print(
                 f"Offline mode: provider '{provider_name}' is non-local and is refused. "
                 "Use the local 'ollama' provider or remove --offline.",
@@ -2270,6 +3146,24 @@ def main(argv: list[str] | None = None) -> int:
                     f"provider default ({provider_name.strip().lower()})"
                 )
         t_cfg_done = time.perf_counter()
+        llama_base_url: str | None = args.base_url
+        llama_api_key: str | None = None
+        if provider_name.strip().lower() == "llama" and args.base_url is None:
+            try:
+                server = _start_llama_runtime(loaded_cfg.config, log_ws)
+            except LlamaServerMissing as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+            except LlamaServerError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            llama_base_url = server.base_url
+            llama_api_key = server.api_key or None
+        usage_ledger = UsageLedger(
+            pricing=loaded_cfg.config.pricing,
+            weekly_token_budget=loaded_cfg.config.usage_weekly_token_budget,
+            daily_usd_cap=loaded_cfg.config.usage_daily_usd_cap,
+        )
         rules_loader = RulesLoader(workspace_root=ws_path)
         try:
             agent = build_agent(
@@ -2278,7 +3172,8 @@ def main(argv: list[str] | None = None) -> int:
                 mode=loaded_cfg.config.mode,  # type: ignore[arg-type]
                 rules_loader=rules_loader,
                 provider_name=provider_name,
-                base_url=args.base_url,
+                base_url=llama_base_url,
+                api_key=llama_api_key,
                 offline=loaded_cfg.config.offline,
                 no_web=loaded_cfg.config.no_web,
                 ollama_url=loaded_cfg.config.ollama_url,
@@ -2289,6 +3184,11 @@ def main(argv: list[str] | None = None) -> int:
                 memory_max_inject=loaded_cfg.config.memory_max_inject,
                 memory_floor=loaded_cfg.config.memory_floor,
                 memory_soft_cap=loaded_cfg.config.memory_soft_cap,
+                edit_fuzzy_threshold=loaded_cfg.config.edit_fuzzy_threshold,
+                health_ladder=loaded_cfg.config.health_ladder,
+                server=server,
+                config_snapshot=loaded_cfg.config,
+                usage_ledger=usage_ledger,
             )
         except ProviderError as exc:
             kind = classify(exc)
@@ -2300,6 +3200,12 @@ def main(argv: list[str] | None = None) -> int:
             if log_path is not None:
                 print(f"Log: {log_path}", file=sys.stderr)
             return get_exit_code(exc, kind=kind)
+
+        _editor_summary, _editor_warning = apply_editor_context(
+            rules_loader, agent.workspace_root
+        )
+        if _editor_warning:
+            print(f"[editor] {_editor_warning}", file=sys.stderr)
 
         t_agent_done = time.perf_counter()
         if args.resume is not None and args.new:
@@ -2350,6 +3256,7 @@ def main(argv: list[str] | None = None) -> int:
                 _emit_profile()
                 return 2
             agent.messages = list(resumed.messages)
+            agent._session_id = session_id
             live = LiveSession(
                 store,
                 session_id,
@@ -2392,6 +3299,9 @@ def main(argv: list[str] | None = None) -> int:
         if log_path is not None:
             print(f"Log: {log_path}", file=sys.stderr)
         return get_exit_code(exc, kind=kind)
+    finally:
+        if server is not None:
+            server.stop()
 
 
 if __name__ == "__main__":

@@ -59,7 +59,7 @@ Part 7 v1.0 (Dec 3) planned memory, multi-file reliability, and an optional plan
 
 | # | New requirement | Where it lands |
 | :--- | :--- | :--- |
-| 1 | Memory should not be an opaque `.db`. Files are the truth; SQLite is only a rebuildable search index. | Sessions 7.1–7.5, ADR-12 |
+| 1 | Memory should not be an opaque `.db`. Files are the truth; SQLite is only a rebuildable search index. | Sessions 7.1–7.5, ADR-16 |
 | 2 | Memory must not grow with every chat; it must stay small, prunable, and visible. | 7.5 (hygiene), Section 9 |
 | 3 | Butter should run local models through llama.cpp, and be able to download models itself. | 7.12–7.14, Section 10 |
 | 4 | Butter should notice its own problems (cannot read a file, edit does not match, server died) and handle them without a wasted model turn. | 7.15–7.17, Section 11 |
@@ -647,7 +647,7 @@ Goal: when something fails (a file is not found, an edit does not apply, a comma
   - Fix 2: the `'under 2,000 lines'` target in Parts 1 and 3 is revised to `'the core loop and tools aim at 2,000 lines; the full codebase is expected at 4,000–6,000 lines'`.
   - Fix 3: ADR-6 updated to the three-stage matcher (ADR-6r).
   - Fix 4: T5's optional `mtime` check is made mandatory.
-  - Fix 5: ADR-7 (JSONL sessions, `'SQLite rejected'`) is amended by new ADR-12: SQLite is permitted only as a rebuildable cache; JSONL/markdown/TOML remain truth.
+  - Fix 5: ADR-7 (JSONL sessions, `'SQLite rejected'`) is amended by new ADR-16 (`docs/adr/ADR-16-sqlite-rebuildable-cache.md`): SQLite is permitted only as a rebuildable cache; JSONL/markdown/TOML remain truth.
   - Fix 6: Part 3 §16 on-disk layout and Part 2's slash-command table (19 commands) updated with the new commands and files (Section 13).
   - Fix 7: Part 6 §10 roadmap: `'butter doctor'` moves from v1.1 candidates into Phase 7; planner/executor moves from v1.2 exploration to Part 8.
   - Fix 8: Part 2 F6 provider table gains the `'llama'` provider row; F7's `MEMORY.md` acceptance criteria are replaced by the memory-store criteria in 7.1–7.5.
@@ -989,13 +989,15 @@ Phase 7 runs Mon Mar 15, 2027 to Fri Apr 9, 2027 (23 sessions). Hardware session
 | ADR | Decision | Alternatives | Reason |
 | :--- | :--- | :--- | :--- |
 | ADR-6r | Three-stage edit matcher (exact, trimmed, 0.90 similarity) | Whole-file rewrite; unified diff | Keeps exact-match safety, removes whitespace retries |
-| ADR-12 | Files are truth; SQLite only as a rebuildable cache (amends ADR-7) | SQLite as the memory store; no index | Inspectable, git-friendly, corruption-proof; FTS5 gives speed |
+| ADR-16 | Files are truth; SQLite only as a rebuildable cache (amends ADR-7; full text in `docs/adr/ADR-16-sqlite-rebuildable-cache.md`) | SQLite as the memory store; no index | Inspectable, git-friendly, corruption-proof; FTS5 gives speed |
 | ADR-13 | Memory is one markdown file per fact | Single `MEMORY.md`; JSON; DB rows | Diffable, hand-editable, atomic per-fact writes |
 | ADR-14 | Auto-injection plus tool, with zone caps | Model-initiated recall only | Small models forget to call tools |
 | ADR-15 | `llama.cpp` via the OpenAI-compatible adapter with a managed server | Native bindings (`llama-cpp-python`); keep `'custom'` only | No heavy dependency, same adapter, easy attach |
-| ADR-16 | Download delegated first (server's own option), custom downloader second | Bundle `huggingface_hub` | R-C: no heavy dependency; Range-resume with `httpx` is small |
-| ADR-17 | Repair ladder is read-only and table-driven | LLM-driven self-repair | R-J safety; predictable cost |
-| ADR-18 | Usage ledger counts local tokens at cost 0 and never hard-codes prices | Cloud-only accounting | Local time cost visible; prices change |
+| ADR-31 | Download delegated first (server's own option), custom downloader second | Bundle `huggingface_hub` | R-C: no heavy dependency; Range-resume with `httpx` is small |
+| ADR-32 | Repair ladder is read-only and table-driven | LLM-driven self-repair | R-J safety; predictable cost |
+| ADR-33 | Usage ledger counts local tokens at cost 0 and never hard-codes prices | Cloud-only accounting | Local time cost visible; prices change |
+
+Numbering note: ADR-16 records the SQLite-cache amendment (7.20, Fix 5). The last three proposals are numbered after Part 8's ADR-19..30 range so no document reuses an ID.
 
 The eight document fixes are listed in session 7.20. Each is one commit and one devlog entry.
 

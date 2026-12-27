@@ -677,10 +677,11 @@ def test_results_table_excludes_skipped_from_total_score() -> None:
 
 def test_parse_task_ids_accepts_ints_and_web_names() -> None:
     assert parse_task_ids("1, 2,7,W1,w3") == [1, 2, 7, "W1", "W3"]
+    assert parse_task_ids("11,12,13") == [11, 12, 13]
     assert parse_task_ids("7") == [7]
     assert parse_task_ids("W1, W1") == ["W1"]
-    with pytest.raises(ValueError, match="Unknown task id '11'"):
-        parse_task_ids("1,11")
+    with pytest.raises(ValueError, match="Unknown task id '99'"):
+        parse_task_ids("1,99")
     with pytest.raises(ValueError, match="Unknown task id 'W9'"):
         parse_task_ids("W9")
     with pytest.raises(ValueError, match="No task ids"):

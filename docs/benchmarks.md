@@ -266,3 +266,75 @@ One run seen each (verbatim logs in `.butter\411-task7-7b.log` and `.butter\411-
 | # | Task | Status | Score | Turns | Calls | Finish | Denials | Failed | Fetches | Searches | Time (s) | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 7 | fastapi_stable_version | FAIL | 0.0 | 4 | 3 | done (stop) | 0 | 1 | 0 | 3 | 16.64s | Answered `0.165.2` (expected `0.168.3`), cited `https://github.com/fastapi/fastapi/releases` (a page it did not fetch); errors: version not found, got 3 `web_search` calls. Run 1 made 10 searches and never answered; both runs made 0 fetches. |
+
+### Block C runtime comparison — PENDING [HW] (Session 7.14)
+
+Fill this table from the 7.14 hardware run. Use the same model and quant on
+both runtimes, tasks 1, 2, and 5, three runs each. Cold load = from process
+start to a healthy `/health` reply. Peak VRAM from `nvidia-smi` sampling.
+
+| Runtime | Model | Quant | ngl | ctx | Task | Tokens/s | First token (s) | Cold load (s) | Peak VRAM (MB) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Ollama | qwen2.5-coder:7b | Q4_K_M | - | 8192 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+| llama.cpp | qwen2.5-coder-7b-q4 | Q4_K_M | tune | 8192 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+| Ollama | qwen2.5-coder:3b | Q4_K_M | - | 6144 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+| llama.cpp | qwen2.5-coder-3b-q4 | Q4_K_M | tune | 6144 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+
+No speed claim is made until this table has measured values.
+
+### Validation Tasks 11–13 and the capability matrix — PENDING [HW] (Session 7.21)
+
+The deterministic harness for these tasks runs in CI (`tests/test_validation_tasks_11_13.py`) with the fake provider and the `task11_repo` fixture, so the evaluators and the fixture are tested without hardware. The numbers below come only from live runs and stay empty until measured. Runs: R1 baseline (Phase 7 features off), R2 7B with features on, R3 3B with features on, R4 7B on llama.cpp, R5 7B on Ollama.
+
+Fixture: `tests/validation/fixtures/task11_repo/` (`file_a.py` defines `validate_employee(emp)`; `file_b.py` has one call; `file_c.py` has two calls, one with spread keyword arguments).
+
+| Run | Model | Runtime | Features | Task 11 | Task 12 | Task 13 | Turns | Tool calls | Compactions | Wall time (s) | Tokens/s | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| R1 | qwen2.5-coder:7b | Ollama | off | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Baseline; record every failure prompt |
+| R2 | qwen2.5-coder:7b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Required pass: Task 11, 12, 13 |
+| R3 | qwen2.5-coder:3b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Compact forms on |
+| R4 | qwen2.5-coder-7b-q4 | llama.cpp | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Same quant as R2 |
+| R5 | qwen2.5-coder:7b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Repeat for the runtime comparison |
+
+Retry by class (per run, fill from `.butter/index.db` / the failure ledger):
+
+| Run | FS_NOT_FOUND | EDIT_NO_MATCH | EDIT_STALE | SYNTAX_ERROR | TOOL_SCHEMA | PROVIDER | Recovered |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| R1 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| R2 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| R3 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| R4 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| R5 | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+
+Capability matrix (Part 7 Section 16). Empty cells are not guesses.
+
+| Capability | 3B (ctx 6,144) | 7B (ctx 8,192) | Baseline (features off) | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Task 11 multi-file signature change | PENDING | PENDING | PENDING | |
+| Task 12 self-heal (3 faults) | PENDING | PENDING | PENDING | |
+| Task 13 memory across sessions | PENDING | PENDING | PENDING | Synonym case: the server-address question needs tags `server, host, ip` |
+| Fuzzy edit auto-recovery rate (corpus of 20) | PENDING | PENDING | PENDING | Corpus taken from R1's worst edit failures |
+| Tool-call self-test (native/repairable/no) | PENDING | PENDING | PENDING | `butter model info <name>` |
+| Tokens/s: Ollama vs llama.cpp | PENDING | PENDING | PENDING | |
+| Cold load time | PENDING | PENDING | PENDING | |
+| Wasted turns per injected fault | PENDING | PENDING | PENDING | Task 12 budget: at most 1 per fault |
+| Failure classes ranked by wall time | PENDING | PENDING | PENDING | |
+
+### Soak and stress targets — PENDING [HW] (Session 7.22)
+
+The automated parts run in CI (`tests/test_soak_and_stress.py`) with the fake provider and the fake `llama-server`. Record measured values here only from the hardware run.
+
+| Scenario | Target | Measured | Notes |
+| :--- | :--- | :--- | :--- |
+| Recall with 50 facts | < 50 ms | PENDING | Mixed lengths, near-duplicates, synonyms |
+| Recall with 300 facts | < 50 ms | PENDING | |
+| Memory injection size | <= 400 tokens | PENDING | Trimming order verified |
+| 30-turn session with injection and compaction | no `ContextOverflow` | PENDING | |
+| `index.db` truncate / delete / corrupt fact / hand edit | 1 notice, no crash | PENDING | CI covers the fake path |
+| Kill `llama-server` 3 times in one task | task completes | PENDING | 7.17 recovery ladder |
+| Forced OOM (huge context) | OOM fallback, no crash | PENDING | |
+| Hung server (accepts, never answers) | provider timeout + doctor message | PENDING | |
+| Ladder loop breaker | stops at 3 identical failures | PENDING | CI covered |
+| 10,000 usage events, `/usage` | < 200 ms | PENDING | CI covered |
+| 10,000 usage events, `butter reindex` | < 5 s | PENDING | CI covered |
+| Adversarial tests 1-33 | all green | PENDING | 25 Phase 2 + 8 Phase 7 |

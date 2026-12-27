@@ -310,7 +310,8 @@ touching rules, tools, or workflow. Gemini's OpenAI-compatible endpoint, Groq,
 OpenRouter, and any OpenAI-compatible server are all first-class.
 
 **D5. Readable-by-design codebase.**  
-Target: entire core under \~2,000 lines of Python, documented module by module.  
+Target: the core loop and tools aim at \~2,000 lines of Python; the full codebase  
+is expected at 4,000–6,000 lines, documented module by module.  
 A user should be able to understand Butter completely in one afternoon. This is a  
 feature, enforced in code review (self-review at this stage).
 
@@ -452,7 +453,7 @@ in a single hour.
 | Butter completes a defined small-task suite (10 tasks) on qwen2.5-coder:7b | ≥ 8/10 without intervention |
 | Same suite with Gemini free tier | ≥ 10/10 |
 | Dangerous action without permission in entire testing period | 0 (absolute) |
-| Core codebase size | ≤ 2,000 lines, 100% module-documented |
+| Core loop and tools size | ~2,000 lines; full codebase 4,000–6,000 lines, 100% module-documented |
 | Cold start (install → first successful task) for a new user | ≤ 10 minutes |
 | Founder's daily usage | Butter replaces Cline for ≥ 50% of small tasks |
 
@@ -500,7 +501,7 @@ and an education — the plan treats both as first-class outcomes.
 | R3 | 1 hr/day pace → motivation decay over months | Medium | High | Phased roadmap with visible wins every week (Part 4); each session ends with something working |
 | R4 | Scope creep (TUI polish, MCP, extension all at once) | High | High | Ruthless phasing: MVP loop first; TUI/MCP/extension are later phases with entry criteria |
 | R5 | Web search tooling fragility (APIs change, scraping breaks) | Medium | Low | Abstract the search backend; start with DuckDuckGo HTML \+ fetch\_url; MCP search servers as alternative |
-| R6 | Security hole in permission system (e.g., shell tool bypass via model trickery) | Medium | High | Shell tool runs commands through explicit allowlist patterns by default; Part 5 has a dedicated safety chapter; permission prompts display FULL command text |
+| R6 | Security hole in permission system (e.g., shell tool bypass via model trickery) | Medium | High | The shell tool uses ask-with-denylist by default (T6, F10): each command needs approval, and a built-in denylist blocks destructive patterns. An explicit allowlist is opt-in config. Part 5 has a dedicated safety chapter, and permission prompts display the FULL command text |
 | R7 | PyPI name conflicts for "butter" | Medium | Low | Package name butter-agent; command stays butter |
 | R8 | Antigravity IDE workflow friction (new tool for founder) | Low | Low | Antigravity is used purely as the editor; Python/pytest workflow is standard |
 

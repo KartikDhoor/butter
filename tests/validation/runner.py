@@ -162,10 +162,11 @@ class ValidationRunner:
                 skipped=True,
                 skip_reason=SKIP_REASON_NO_SEARCH_BACKEND,
             )
+        baseline_dir = task.fixture_dir if task.fixture_dir is not None else self.fixture_dir
         with tempfile.TemporaryDirectory(prefix="butter-validation-") as tmp_dir:
             workspace = Path(tmp_dir) / "workspace"
             shutil.copytree(
-                self.fixture_dir,
+                baseline_dir,
                 workspace,
                 ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".butter"),
             )
@@ -239,7 +240,7 @@ class ValidationRunner:
                     agent_result,
                     executed_tool_calls,
                     Path(agent.workspace_root),
-                    self.fixture_dir,
+                    baseline_dir,
                 )
             elif task.evaluate is not None:
                 evaluation = task.evaluate(agent_result, executed_tool_calls)

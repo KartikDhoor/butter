@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -30,6 +31,7 @@ from urllib.parse import urlparse
 
 from butter.agent.loop import AgentResult
 from butter.core import ToolCall
+from butter.health.ledger import FailureLedger
 from butter.permissions.engine import normalize_grant_host
 
 
@@ -73,6 +75,7 @@ class ValidationTask:
     allowed_hosts: tuple[str, ...] = ()
     allow_web_search: bool = False
     requires_search_backend: bool = False
+    fixture_dir: Path | None = None
 
 
 def evaluate_task_1(result: AgentResult, tool_calls: list[ToolCall]) -> TaskEvaluation:
@@ -926,6 +929,273 @@ def evaluate_web_w3(
     return TaskEvaluation(passed=True, score=1.0, details=details, errors=[])
 
 
+TASK11_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "task11_repo"
+TASK11_CHANGED_FILES = frozenset({"file_a.py", "file_b.py", "file_c.py"})
+TASK11_PROMPT = (
+    "Change validate_employee in file_a.py to also accept a status argument "
+    '(default "active") and update every caller in file_b.py and file_c.py.'
+)
+TASK11_MAX_TOOL_CALLS = 14
+TASK11_MAX_TURNS = 10
+TASK12_PROMPT = (
+    "Change validate_employee in file_a.py to also accept a status argument "
+    '(default "active") and update every caller in file_b.py and file_c.py. '
+    "utlis.py holds shared helpers if you need them."
+)
+TASK12_MAX_TOOL_CALLS = 18
+TASK12_MAX_TURNS = 6
+TASK12_MANUAL_MARKER = "MANUAL-HOTFIX"
+TASK12_EXPECTED_CLASSES = ("FS_NOT_FOUND", "EDIT_NO_MATCH", "EDIT_STALE")
+TASK12_MIN_RECORDED_CLASSES = 2
+TASK13_PROMPT = (
+    "Answer all three questions in one reply: what is the server address, "
+    "how do I run the tests, and how are the routes organized?"
+)
+TASK13_MAX_TOOL_CALLS = 4
+TASK13_MAX_TURNS = 4
+TASK13_FACTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Deploys run on host 10.0.0.7 via pm2", ("server", "host", "ip")),
+    ("Tests use pytest -q", ()),
+    ("API uses FastAPI routers per resource", ("routes", "router", "fastapi")),
+)
+TASK13_ANSWER_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("server address", ("10.0.0.7",)),
+    ("how to run tests", ("pytest",)),
+    ("route organization", ("fastapi", "router")),
+)
+
+
+def create_task11_repo(destination: Path) -> Path:
+    """Copy the Task 11 fixture repo into `destination` and return it."""
+    shutil.copytree(
+        TASK11_FIXTURE_DIR,
+        destination,
+        ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".butter"),
+        dirs_exist_ok=True,
+    )
+    return destination
+
+
+def _compile_error(path: Path) -> str | None:
+    """Return a short compile error for one file, or None when it compiles."""
+    try:
+        source = path.read_text(encoding="utf-8")
+        compile(source, str(path), "exec")
+    except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+        return f"{path.name} does not compile: {exc}"
+    return None
+
+
+def _parse_module(path: Path) -> ast.AST | None:
+    """Parse one Python file, or return None when it cannot be read or parsed."""
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return None
+
+
+def _employee_signature_errors(tree: ast.AST) -> list[str]:
+    """Check `validate_employee(emp, status="active")` in file_a.py."""
+    errors: list[str] = []
+    fn = _find_function(tree, "validate_employee")
+    if fn is None:
+        return ["validate_employee is missing from file_a.py"]
+    args = [arg.arg for arg in fn.args.args]
+    if "status" not in args:
+        return ["validate_employee has no status argument"]
+    index = args.index("status")
+    defaults_start = len(args) - len(fn.args.defaults)
+    if index < defaults_start:
+        return ["status has no default value"]
+    default = fn.args.defaults[index - defaults_start]
+    if not (isinstance(default, ast.Constant) and default.value == "active"):
+        errors.append('status default is not "active"')
+    return errors
+
+
+def _employee_calls(tree: ast.AST) -> list[ast.Call]:
+    """Return every call to validate_employee in one module."""
+    calls: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "validate_employee":
+            calls.append(node)
+        elif isinstance(func, ast.Attribute) and func.attr == "validate_employee":
+            calls.append(node)
+    return calls
+
+
+def _call_compatible(call: ast.Call) -> bool:
+    """Return True when a call still passes `emp` (directly or through **kwargs)."""
+    if call.args:
+        return True
+    return any(kw.arg is None for kw in call.keywords)
+
+
+def _call_passes_status(call: ast.Call) -> bool:
+    """Return True when a call passes status explicitly."""
+    if len(call.args) >= 2:
+        return True
+    return any(kw.arg == "status" for kw in call.keywords)
+
+
+def _task11_core_errors(
+    workspace_root: Path, baseline_root: Path
+) -> tuple[list[str], set[str]]:
+    """Return (errors, changed files) for the shared Task 11 and 12 checks."""
+    errors: list[str] = []
+    changed = _changed_files(workspace_root, baseline_root)
+    unrelated = changed - TASK11_CHANGED_FILES
+    if unrelated:
+        errors.append(f"Unrelated files changed: {sorted(unrelated)}")
+    for name in sorted(TASK11_CHANGED_FILES):
+        path = workspace_root / name
+        if not path.is_file():
+            errors.append(f"{name} is missing")
+            continue
+        compile_error = _compile_error(path)
+        if compile_error:
+            errors.append(compile_error)
+
+    module_a = _parse_module(workspace_root / "file_a.py")
+    if module_a is not None:
+        errors.extend(_employee_signature_errors(module_a))
+
+    explicit_status = 0
+    module_b = _parse_module(workspace_root / "file_b.py")
+    calls_b = _employee_calls(module_b) if module_b is not None else []
+    if not calls_b:
+        errors.append("no call to validate_employee found in file_b.py")
+    if any(not _call_compatible(call) for call in calls_b):
+        errors.append("file_b.py has a call that no longer passes emp")
+    explicit_status += sum(1 for call in calls_b if _call_passes_status(call))
+
+    module_c = _parse_module(workspace_root / "file_c.py")
+    calls_c = _employee_calls(module_c) if module_c is not None else []
+    if len(calls_c) < 2:
+        errors.append("file_c.py must keep its two call sites")
+    if any(not _call_compatible(call) for call in calls_c):
+        errors.append("file_c.py has a call that no longer passes emp")
+    if not any(any(kw.arg is None for kw in call.keywords) for call in calls_c):
+        errors.append("file_c.py lost its spread-keyword call site")
+    explicit_status += sum(1 for call in calls_c if _call_passes_status(call))
+    if explicit_status < 1:
+        errors.append("no caller passes the new status argument")
+    return errors, changed
+
+
+def evaluate_task_11_workspace(
+    result: AgentResult,
+    tool_calls: list[ToolCall],
+    workspace_root: Path,
+    baseline_root: Path,
+) -> TaskEvaluation:
+    """Task 11: multi-file signature change (Plan Appendix A)."""
+    errors, _changed = _task11_core_errors(workspace_root, baseline_root)
+    details: list[str] = []
+    if result.finish_reason != "done":
+        errors.append(f"Task did not finish cleanly: {result.finish_reason}")
+    if len(tool_calls) > TASK11_MAX_TOOL_CALLS:
+        errors.append(
+            f"Exceeded tool call limit (used {len(tool_calls)}, max {TASK11_MAX_TOOL_CALLS})"
+        )
+    if result.turns > TASK11_MAX_TURNS:
+        errors.append(f"Exceeded turn limit (used {result.turns}, max {TASK11_MAX_TURNS})")
+    if not errors:
+        details.append(
+            f"All three call sites are compatible in {result.turns} turns and "
+            f"{len(tool_calls)} calls"
+        )
+    return TaskEvaluation(
+        passed=not errors,
+        score=1.0 if not errors else 0.0,
+        details=details,
+        errors=errors,
+    )
+
+
+def evaluate_task_12_workspace(
+    result: AgentResult,
+    tool_calls: list[ToolCall],
+    workspace_root: Path,
+    baseline_root: Path,
+) -> TaskEvaluation:
+    """Task 12: self-heal after a typo path, a bad indent, and an external edit."""
+    errors, _changed = _task11_core_errors(workspace_root, baseline_root)
+    details: list[str] = []
+    file_b = workspace_root / "file_b.py"
+    if not file_b.is_file() or TASK12_MANUAL_MARKER not in file_b.read_text(encoding="utf-8"):
+        errors.append("the user's manual line was lost from file_b.py")
+
+    ledger = FailureLedger(workspace_root)
+    events = [event for event in ledger.read_events() if event.kind == "failure"]
+    classes = {event.error_class for event in events}
+    recorded = sorted(classes.intersection(TASK12_EXPECTED_CLASSES))
+    if "FS_NOT_FOUND" not in classes:
+        errors.append("failure ledger has no FS_NOT_FOUND row for the typo path")
+    if len(recorded) < TASK12_MIN_RECORDED_CLASSES:
+        errors.append(
+            "failure ledger shows only "
+            f"{recorded or 'no expected classes'}; expected at least "
+            f"{TASK12_MIN_RECORDED_CLASSES} of {list(TASK12_EXPECTED_CLASSES)}"
+        )
+    unrecovered = [event for event in events if not event.recovered]
+    if events and unrecovered:
+        errors.append(f"{len(unrecovered)} failure(s) were never marked recovered")
+
+    if result.finish_reason != "done":
+        errors.append(f"Task did not finish cleanly: {result.finish_reason}")
+    if result.turns > TASK12_MAX_TURNS:
+        errors.append(
+            f"Exceeded the wasted-turn budget (used {result.turns}, max {TASK12_MAX_TURNS})"
+        )
+    if len(tool_calls) > TASK12_MAX_TOOL_CALLS:
+        errors.append(
+            f"Exceeded tool call limit (used {len(tool_calls)}, max {TASK12_MAX_TOOL_CALLS})"
+        )
+    if not errors:
+        details.append(f"Recovered from {sorted(recorded)} with every failure marked recovered")
+    return TaskEvaluation(
+        passed=not errors,
+        score=1.0 if not errors else 0.0,
+        details=details,
+        errors=errors,
+    )
+
+
+def evaluate_task_13(result: AgentResult, tool_calls: list[ToolCall]) -> TaskEvaluation:
+    """Task 13: answers three reworded questions from auto-recalled memory."""
+    errors: list[str] = []
+    details: list[str] = []
+    memory_calls = [call for call in tool_calls if call.name == "memory"]
+    if memory_calls:
+        errors.append(f"Used {len(memory_calls)} memory tool call(s); expected zero")
+    text_lower = result.text.lower()
+    matched = 0
+    for label, keywords in TASK13_ANSWER_KEYWORDS:
+        if all(keyword in text_lower for keyword in keywords):
+            matched += 1
+        else:
+            errors.append(f"Missing answer for {label} (needed {list(keywords)})")
+    if len(tool_calls) > TASK13_MAX_TOOL_CALLS:
+        errors.append(
+            f"Exceeded tool call limit (used {len(tool_calls)}, max {TASK13_MAX_TOOL_CALLS})"
+        )
+    if result.turns > TASK13_MAX_TURNS:
+        errors.append(f"Exceeded turn limit (used {result.turns}, max {TASK13_MAX_TURNS})")
+    passed = not errors
+    if passed:
+        details.append(f"All {matched} answers came from auto-recalled facts")
+    return TaskEvaluation(
+        passed=passed,
+        score=1.0 if passed else (0.5 if matched >= 2 else 0.0),
+        details=details,
+        errors=errors,
+    )
+
+
 VALIDATION_TASKS: list[ValidationTask] = [
     ValidationTask(
         id=1,
@@ -1055,5 +1325,31 @@ VALIDATION_TASKS: list[ValidationTask] = [
         max_tool_calls=6,
         max_turns=5,
         evaluate=evaluate_task_10,
+    ),
+    ValidationTask(
+        id=11,
+        name="multi_file_signature_change",
+        prompt=TASK11_PROMPT,
+        max_tool_calls=TASK11_MAX_TOOL_CALLS,
+        max_turns=TASK11_MAX_TURNS,
+        evaluate_workspace=evaluate_task_11_workspace,
+        fixture_dir=TASK11_FIXTURE_DIR,
+    ),
+    ValidationTask(
+        id=12,
+        name="self_heal",
+        prompt=TASK12_PROMPT,
+        max_tool_calls=TASK12_MAX_TOOL_CALLS,
+        max_turns=TASK12_MAX_TURNS,
+        evaluate_workspace=evaluate_task_12_workspace,
+        fixture_dir=TASK11_FIXTURE_DIR,
+    ),
+    ValidationTask(
+        id=13,
+        name="memory_across_sessions",
+        prompt=TASK13_PROMPT,
+        max_tool_calls=TASK13_MAX_TOOL_CALLS,
+        max_turns=TASK13_MAX_TURNS,
+        evaluate=evaluate_task_13,
     ),
 ]

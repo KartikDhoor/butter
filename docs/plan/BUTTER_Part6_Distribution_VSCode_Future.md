@@ -81,7 +81,7 @@ Butter launches as an open-source project with a strong README (Section 5), a 90
   keyring= \["keyring"\]        \# OS keychain storage  
   dev    \= \[pytest, pytest-cov, ruff, mypy, pytest-asyncio\]
 
-The core install stays small; MCP is an extra because not every user needs it. butter doctor (v1.1) will suggest installing extras when relevant features are configured.
+The core install stays small; MCP is an extra because not every user needs it. butter doctor (Phase 7; released as v1.1.0-alpha) suggests installing extras when relevant features are configured.
 
 **2.3 Build and release mechanics**
 
@@ -227,7 +227,7 @@ The docs maintain a short **"Works with Butter"** list: servers that have passed
 
 Servers that would uniquely extend Butter's small-model niche:
 
-* **project-memory server:** durable, searchable project notes beyond [MEMORY.md](http://MEMORY.md)
+* **project-memory server:** durable, searchable project notes beyond Butter's local memory store
 
 * **benchmark server:** exposes the validation suite so any MCP client can run Butter's test methodology
 
@@ -257,8 +257,9 @@ Butter's MCP client work (crash isolation, tool-budget selection, untrusted wrap
 | :---- | :---- | :---- |
 | **v1.0.0** | Everything in Parts 2-5 | The Phase 6 gate |
 | **v1.0.x** | Bug fixes, safety fixes (immediate), preset tuning from benchmark trends | as needed |
-| **v1.1.0** | butter doctor, Windows executable, VS Code extension stage 2, git checkpoints (the deferred Part 2 decision), butter serve (stage 3 start) | when the milestone set is stable |
-| **v1.2.0** | Docker image, package-manager distribution, multi-agent exploration (planner/executor) | later |
+| **v1.1.0-alpha** | Phase 7: file-based memory, fuzzy edits, llama.cpp runtime, self-healing repair ladder, butter doctor, usage ledger, VS Code editor-context bridge | the Phase 7 gate (Part 7, 7.23) |
+| **v1.1.0** | Windows executable, VS Code extension stage 2, git checkpoints (the deferred Part 2 decision), butter serve (stage 3 start) | when the milestone set is stable |
+| **v1.2.0** | Docker image, package-manager distribution, planner/executor split (Part 8, if the 7.23 checkpoint says go) | later |
 
 **Release rule:** a release never ships with a failing adversarial test or an open safety issue. Feature releases can slip; safety fixes ship immediately.
 
@@ -266,7 +267,7 @@ Butter's MCP client work (crash isolation, tool-budget selection, untrusted wrap
 
 **v1.1 — "Trust and convenience"**
 
-* butter doctor: checks Ollama, VRAM, model presence, config sanity, and prints the recommended Ollama environment (Part 5, Section 7\)
+* butter doctor: checks Ollama, VRAM, model presence, config sanity, and prints the recommended Ollama environment (Part 5, Section 7). Moved into Phase 7 (Part 7, 7.17); it ships with v1.1.0-alpha, not in this release.
 
 * Git checkpoints before multi-file edits (the deferred decision from Part 2, Section 19\)
 
@@ -288,7 +289,7 @@ Butter's MCP client work (crash isolation, tool-budget selection, untrusted wrap
 
 **v1.3+ — "Deeper agent" (exploratory, gated on real usage data)**
 
-* Multi-agent split: a small planner model \+ the executor model (only if benchmarks show it beats single-agent on the suite)
+* Multi-agent split: a small planner model \+ the executor model. Moved to Part 8 (Phase 8); the go / reshape / defer checkpoint is session 7.23 and the inputs are the capability matrix, failure ledger, and usage data
 
 * RAG-style project indexing for large repos (ADR-8's deferred alternative)
 

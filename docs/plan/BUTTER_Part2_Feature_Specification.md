@@ -340,9 +340,11 @@ All paths are relative to the workspace root unless stated. Absolute paths are a
 
 * **Why exact-match:** small models are far more reliable at copying a snippet than at generating a whole file or a patch format.
 
-* **Errors:** not found, ambiguous, outside workspace, file changed on disk since read (optional check via modification time).
+* **Behavior (Phase 7):** the edit matcher is three-stage (ADR-6r): exact match, then whitespace-trimmed match, then a 0.90 similarity match only when exactly one candidate exists. The stale-file check is mandatory: every write/edit records an mtime + SHA-256 read stamp and refuses to apply when the file changed on disk since the last read.
 
-* **AC:** an ambiguous old\_text is rejected without modifying the file; successful edits show a diff and create a backup.
+* **Errors:** not found, ambiguous, outside workspace, file changed on disk since the last read (mandatory stale check via mtime and SHA-256 read stamp; the model must re-read before retrying).
+
+* **AC:** an ambiguous old\_text is rejected without modifying the file; an edit to a file that changed on disk is refused with `EDIT_STALE` and the manual change is kept; successful edits show a diff and create a backup.
 
 **T6: run\_command**
 
@@ -597,6 +599,7 @@ Principle: same agent, any brain. The user switches between local and cloud mode
 | Provider id | Type | Base URL | Key needed |
 | :---- | :---- | :---- | :---- |
 | ollama (default) | native Ollama API | [http\://localhost:11434](http://localhost:11434) | no |
+| llama | OpenAI-compatible, managed `llama-server` | local, port chosen by Butter (default `http://127.0.0.1:8080/v1`) | no |
 | gemini | OpenAI-compatible | [https\://generativelanguage.googleapis.com/v1beta/openai/](https://generativelanguage.googleapis.com/v1beta/openai/) | yes |
 | openai | OpenAI-compatible | [https\://api.openai.com/v1](https://api.openai.com/v1) | yes |
 | groq | OpenAI-compatible | provider's OpenAI-compatible URL | yes |
@@ -657,7 +660,7 @@ Continuity without bloating context.
 
 2. **Context compaction:** when history exceeds 70% of the model's context window, Butter summarizes the oldest turns into a short "memory note" (using the active model) and keeps the most recent turns verbatim. The user sees a notice: "Compacted 14 turns into a summary."
 
-3. **Project memory file:** .butter/MEMORY.md is a user-editable file of durable facts (stack, conventions, commands). /remember \<text\> appends to it. It is loaded like a rule (within the rules budget).
+3. **Project memory store (Phase 7):** durable facts live as one markdown file per fact in .butter/memory/ (<id>-<slug>.md, YAML-style front matter plus body), with .butter/index.db as a derived FTS5 index. /remember \<text\> writes a fact; /memory shows, edits, tags, and prunes facts; auto-recall injects the best matches into the Memory zone (cap 400 tokens). The old single-file .butter/MEMORY.md is migrated once at startup and is no longer the store.
 
 4. /clear starts a fresh conversation, keeping rules and memory.
 
@@ -667,7 +670,9 @@ Continuity without bloating context.
 
 * AC-F7-2: A long session never crashes from context overflow; compaction triggers first.
 
-* AC-F7-3: /remember "tests run with pytest \-q" persists across sessions.
+* AC-F7-3: /remember "tests run with pytest \-q" persists across sessions as its own fact file and is recalled by a reworded question (auto-injection, zero memory tool calls).
+
+* AC-F7-4: Deleting .butter/index.db and running `butter reindex` restores the same recall results; hand-editing or deleting one fact file never corrupts the other facts.
 
 **11\. Feature F8: MCP Client**
 
@@ -883,7 +888,14 @@ allow\_private\_addresses \= false
 | /tools | list active tools with risk class |
 | /rules | list active rules, sources, sizes |
 | /rule \<text\> | add a session-only rule |
-| /remember \<text\> | append a durable fact to [MEMORY.md](http://MEMORY.md) |
+| /remember \<text\> | save a durable memory fact |
+| /memory show\\|edit\\|prune\\|tag | inspect and maintain memory facts |
+| /forget \<id\> | delete a memory fact by ID |
+| /editor | reload .butter/editor-context.json |
+| /models | list active model and presets |
+| /model list\\|pull\\|use\\|tune | manage and switch local models |
+| /doctor | quick health check inside a session |
+| /usage [--week] | tokens and cost by actor and model |
 | /mode ask\\\|plan\\\|trusted\\\|locked | change permission mode |
 | /provider \<name\> | switch provider |
 | /model \<name\> | switch model |
@@ -894,10 +906,12 @@ allow\_private\_addresses \= false
 | /compact | force context compaction now |
 | /clear | new conversation, keep rules/memory |
 | /resume, /sessions | session management |
-| /undo | restore the most recent backup made by write/edit tools |
+| /undo [--task [id]] | restore the most recent backup, or revert a whole task including created files |
 | /expand | show the full last tool result |
 | /log | show log location |
-| /exit | quit |
+| /exit, /quit | quit |
+
+Phase 7 grows the set from 19 to 26 commands (memory, forget, editor, doctor, usage, model management, and task-scoped undo). The same list is kept in Part 7 Section 13.2.
 
 /undo and /context are the two commands most likely to save you time on a small model: undo makes experimentation safe, and context shows WHY the model started forgetting things.
 

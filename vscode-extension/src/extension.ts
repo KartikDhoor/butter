@@ -1,12 +1,77 @@
 import * as vscode from "vscode";
 import {
+  buildEditorContext,
+  collectDiagnostics,
+  writeEditorContext,
+} from "./editorContext";
+import {
   loadLatestBackup,
   openButterTerminal,
   resolveBackupDiffPaths,
   sendAskSelection,
 } from "./butterTerminal";
 
+function workspaceFolderPath(): string | undefined {
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+function openTabPaths(): string[] {
+  const paths: string[] = [];
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      const input = tab.input;
+      if (input instanceof vscode.TabInputText) {
+        paths.push(input.uri.fsPath);
+      } else if (input instanceof vscode.TabInputTextDiff) {
+        if (input.original.scheme === "file") {
+          paths.push(input.original.fsPath);
+        }
+      }
+    }
+  }
+  return paths;
+}
+
+function fileDiagnostics(): Array<readonly [string, ReadonlyArray<vscode.Diagnostic>]> {
+  return vscode.languages
+    .getDiagnostics()
+    .filter(([uri]) => uri.scheme === "file")
+    .map(([uri, list]) => [uri.fsPath, list] as const);
+}
+
+export function publishEditorContext(): string | undefined {
+  const folder = workspaceFolderPath();
+  if (!folder) {
+    return undefined;
+  }
+  try {
+    const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const context = buildEditorContext(folder, {
+      activeFile: active,
+      openFiles: openTabPaths(),
+      diagnostics: collectDiagnostics(folder, fileDiagnostics()),
+    });
+    return writeEditorContext(folder, context);
+  } catch {
+    // Context publishing must never break the editor.
+    return undefined;
+  }
+}
+
 export function activate(context: vscode.ExtensionContext): void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedulePublish = (): void => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = undefined;
+      publishEditorContext();
+    }, 250);
+  };
+
+  schedulePublish();
+
   const openCmd = vscode.commands.registerCommand("butter.openTerminal", () => {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     openButterTerminal(vscode, folder);
@@ -62,7 +127,33 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
 
-  context.subscriptions.push(openCmd, askCmd, diffCmd);
+  const saveWatcher = vscode.workspace.onDidSaveTextDocument(() => schedulePublish());
+  const activeWatcher = vscode.window.onDidChangeActiveTextEditor(() => schedulePublish());
+  const focusWatcher = vscode.window.onDidChangeWindowState((state) => {
+    if (state.focused) {
+      schedulePublish();
+    }
+  });
+  const closeWatcher = vscode.window.tabGroups.onDidChangeTabs(() => schedulePublish());
+  const diagWatcher = vscode.languages.onDidChangeDiagnostics(() => schedulePublish());
+
+  context.subscriptions.push(
+    openCmd,
+    askCmd,
+    diffCmd,
+    saveWatcher,
+    activeWatcher,
+    focusWatcher,
+    closeWatcher,
+    diagWatcher,
+    {
+      dispose: () => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+      },
+    }
+  );
 }
 
 export function deactivate(): void {

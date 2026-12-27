@@ -35,7 +35,7 @@ def format_run_header(
     """Return the live-run banner with the effective endpoint for the provider."""
     endpoint = base_url or default_base_url(provider_name) or host
     return (
-        "=== Butter Validation Suite (Tasks 1-10, W1-W3) ===\n"
+        "=== Butter Validation Suite (Tasks 1-13, W1-W3) ===\n"
         f"Provider: {provider_name} | Model: {model} | Endpoint: {endpoint} | "
         f"Fixture: {fixture_dir.as_posix()}"
     )

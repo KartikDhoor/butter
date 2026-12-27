@@ -14,7 +14,8 @@
   "activationEvents": [
     "onCommand:butter.openTerminal",
     "onCommand:butter.askSelection",
-    "onCommand:butter.diffLatestBackup"
+    "onCommand:butter.diffLatestBackup",
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -45,7 +46,7 @@
   "scripts": {
     "compile": "tsc -p ./",
     "lint": "tsc --noEmit -p ./",
-    "test": "node --test out/test/extension.test.js",
+    "test": "node --test out/test/extension.test.js out/test/editorContext.test.js",
     "package": "vsce package --allow-missing-repository"
   },
   "devDependencies": {

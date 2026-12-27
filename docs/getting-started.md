@@ -185,3 +185,29 @@ get three tasks: **Butter: Explain current file**, **Butter: Ask about
 selection**, and **Butter: Chat in terminal**. The example assumes `butter` is
 on PATH (see the install steps above). Run the tasks from **Terminal > Run
 Task**.
+
+### Automatic editor context (Phase 7)
+
+The VS Code extension writes `.butter/editor-context.json` when you save or
+change focus: the active file, up to 20 open tabs, and up to 50 diagnostics.
+Butter reads it at session start and adds a short summary to the rules. Type
+`/editor` to reload it after you open a new file. A broken file prints one
+warning and the session continues; with no file, Butter behaves exactly as
+before.
+
+The extension never receives model output and never runs prompts.
+
+### Share stable facts with Continue
+
+`butter memory export --continue` writes `.continue/rules/butter-memory.md`
+with facts tagged `stable` (or used 3 or more times), capped at about 600
+tokens. Facts tagged `private` are never exported. The export is one way and
+static: run it again to refresh. Butter never reads Continue's files.
+
+To keep one GPU free, point both tools at one server. Start `llama-server` with
+Butter, then run Butter again with attach mode (`--attach` or
+`llama.attach = true`) so it never starts a second copy:
+
+```bash
+butter --provider llama --attach "Explain this file."
+```

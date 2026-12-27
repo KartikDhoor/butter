@@ -209,3 +209,19 @@ num_ctx         6144                    preset (qwen2.5-coder:3b)
   offload. Use 3B for quick work, or lower `num_ctx` via `/preset`.
 - **A cloud model complains about `num_ctx`** Cloud presets use 32000 tokens.
   On local Ollama that uses more memory; keep the local presets for Ollama.
+
+## The local `llama` provider (Phase 7)
+
+`--provider llama` starts a managed `llama-server` on `127.0.0.1` and talks to
+it through the OpenAI-compatible adapter. The model comes from
+`~/.butter/models.toml`; `butter model pull`, `list`, and `tune` manage it.
+
+- **Attach mode:** `--attach` or `llama.attach = true` uses a server that is
+  already running (default `http://127.0.0.1:8080/v1`). Butter never starts or
+  stops a server it did not start.
+- **One server, two tools:** you can run Continue and Butter against the same
+  `llama-server` so two models do not compete for 4 GB of VRAM. Butter does not
+  configure Continue; the export command only writes a rules file.
+- **Recovery:** a dead managed server restarts on the same port and key.
+  `butter doctor` reports an orphan and stops it when `runtime.json` proves
+  Butter started it.

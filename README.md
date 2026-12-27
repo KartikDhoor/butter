@@ -123,7 +123,9 @@ transcripts.
 | `read_file` | read | Read a file or a line range (sensitive files trigger a special warning) |
 | `search_files` | read | Search file contents; literal or regex, with file globs |
 | `write_file` | write | Create or overwrite a file, with a backup first |
-| `edit_file` | write | Replace an exact text block in a file, with a backup first |
+| `edit_file` | write | Replace a text block (exact, then whitespace-trimmed, then 0.90 similarity), with a backup first |
+| `get_file_outline` | read | List classes, functions, and methods with line numbers |
+| `memory` | write | Search and save durable project memory facts |
 | `run_command` | exec | Run a shell command after a denylist check and a full preview |
 | `web_search` | network | Search the web through a configured backend (Tavily or Exa) |
 | `fetch_url` | network | Fetch a public http(s) URL; private and local addresses are blocked |
@@ -135,8 +137,32 @@ Rules come from `.butter/rules/*.md`, `~/.butter/rules/*.md`, a compatible
 
 Slash commands include `/help`, `/mode`, `/tools`, `/models`, `/mcp`, `/rules`,
 `/context`, `/compact`, `/clear`, `/resume`, `/sessions`, `/undo`, `/expand`,
-`/log`, `/config`, `/provider`, `/model`, `/preset`, `/grants`, `/exit`. Type
-`/help` for the list in a session.
+`/log`, `/config`, `/provider`, `/model`, `/preset`, `/grants`, `/exit`, plus
+Phase 7: `/memory`, `/remember`, `/forget`, `/doctor`, `/usage`, `/editor`, and
+`/model list|pull|use|tune`. Type `/help` for the list in a session.
+
+Phase 7 additions (`v1.1.0-alpha`, tag pending the exit gate):
+
+- **File-based memory:** one markdown file per fact in `.butter/memory/`, with a
+  rebuildable SQLite FTS5 index. `/remember`, `/memory`, `/forget`, and
+  auto-recall into the Memory zone (400-token cap). `butter reindex` rebuilds
+  the index.
+- **Multi-file reliability:** three-stage fuzzy `edit_file`, a mandatory
+  stale-file guard (mtime + SHA-256), post-edit syntax check with rollback,
+  `get_file_outline`, and a pinned task checklist that survives compaction.
+- **Task-scoped undo:** `/undo --task [id]` reverts a whole task, including
+  files it created.
+- **llama.cpp runtime:** a managed `llama-server` provider (`--provider llama`),
+  `butter model list|pull|rm|info|scan|suggest|tune`, and OOM fallback.
+- **Self-healing:** a read-only repair ladder, a same-failure loop breaker, and
+  `butter doctor` / `/doctor` with exit codes 0/1/2 and server recovery.
+- **Usage visibility:** `/usage`, `/usage --week`, `butter usage --csv`, a footer
+  line with local and cloud tokens plus cost, and budget caps. Prices come from
+  `[pricing.<model>]` config, never from code.
+- **Editor context:** the VS Code extension writes `.butter/editor-context.json`
+  (active file, up to 20 tabs, up to 50 diagnostics); Butter injects a summary
+  capped at 200 tokens. `butter memory export --continue` writes stable facts to
+  `.continue/rules/butter-memory.md`, one way only.
 
 ## Permissions in 30 seconds
 
@@ -180,6 +206,17 @@ the plan:
    localhost and private/link-local addresses, but an approved `run_command`
    (such as `python -c "import urllib.request..."`) can still reach local or
    private-network services. Review shell commands before approving them.
+8. **Memory recall is lexical.** FTS5 matches words, not meanings. A fact is
+   found when its text or its tags share the question's words; add tags for
+   synonyms (for example `server, host, ip`). Memory at realistic size is the
+   Phase 7 soak target and its numbers are `PENDING [HW]`.
+9. **`/usage` covers Butter's own calls only.** It cannot read the quota of
+   another IDE agent or of the provider console, so it is not a total quota
+   view.
+10. **The Phase 7 numbers are not measured yet.** The multi-file, self-heal, and
+    memory tasks (11-13), the runtime comparison, and the soak targets stay
+    `PENDING [HW]` in `docs/benchmarks.md` until the hardware runs finish. No
+    speed or success-rate claim is made before then.
 
 ## Docs
 

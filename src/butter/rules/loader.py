@@ -183,6 +183,27 @@ class RulesLoader:
         self._session_rules.append(rule)
         return rule
 
+    def replace_session_rule(self, name: str, text: str | None) -> Rule | None:
+        """Replace the session rule called `name`, or remove it when text is None.
+
+        Used by `/editor` and by session start so a reload never stacks rules.
+        """
+        self._session_rules = [r for r in self._session_rules if r.name != name]
+        if text is None or not text.strip():
+            return None
+        clean = text.strip()
+        rule = Rule(
+            name=name,
+            source="session",
+            body=clean,
+            source_path=None,
+            priority=50,
+            enabled=True,
+            tokens=estimate_tokens(clean),
+        )
+        self._session_rules.append(rule)
+        return rule
+
     def _load_rule_file(self, path: Path, source: str) -> Rule:
         """Load a rule file using mtime-based caching."""
         mtime_ns = path.stat().st_mtime_ns

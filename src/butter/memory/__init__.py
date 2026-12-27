@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+from butter.memory.export import (
+    CONTINUE_RULES_RELATIVE,
+    MAX_EXPORT_TOKENS,
+    ContinueExport,
+    export_continue_rules,
+    format_continue_rules,
+    is_exportable,
+    is_private,
+    select_export_facts,
+)
 from butter.memory.hygiene import (
     MISSING_TEXT_ERROR,
     ONE_WORD_ERROR,
@@ -49,8 +59,10 @@ from butter.memory.store import Fact, MarkdownMemoryStore
 
 __all__ = [
     "CHARS_PER_TOKEN",
+    "CONTINUE_RULES_RELATIVE",
     "FILE_HEADER",
     "Fact",
+    "MAX_EXPORT_TOKENS",
     "HitTracker",
     "LABEL",
     "MAX_FACT_CHARS",
@@ -58,6 +70,7 @@ __all__ = [
     "MEMORY_RELATIVE",
     "MISSING_TEXT_ERROR",
     "ONE_WORD_ERROR",
+    "ContinueExport",
     "MarkdownMemoryStore",
     "MemoryError",
     "MemoryFact",
@@ -73,12 +86,16 @@ __all__ = [
     "SOFT_FACT_CAP",
     "SaveLimiter",
     "estimate_tokens",
+    "export_continue_rules",
     "find_prune_items",
     "footer_warning",
+    "format_continue_rules",
     "format_memory_list",
     "inject_memories",
+    "is_exportable",
     "is_fact_line",
     "is_memory_path",
+    "is_private",
     "memory_zone_cap",
     "normalize_fact",
     "rank_score",
@@ -86,6 +103,7 @@ __all__ = [
     "relevance_from_bm25",
     "remember_text_error",
     "rerank_results",
+    "select_export_facts",
     "resolve_remember_text",
     "soft_cap_warning",
     "union_tags",
