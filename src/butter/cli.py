@@ -320,6 +320,12 @@ def create_parser() -> argparse.ArgumentParser:
         help="Write the CSV export to PATH (with 'butter usage --csv').",
     )
     parser.add_argument(
+        "--write-config",
+        default=None,
+        metavar="DIR",
+        help="Write SearXNG settings.yml to DIR (with 'butter search setup').",
+    )
+    parser.add_argument(
         "--continue",
         dest="continue_export",
         action="store_true",
@@ -1125,7 +1131,13 @@ def handle_usage_command(
     week = "--week" in tokens
     by_stage = "--by-stage" in tokens
     variance = "--variance" in tokens
-    if by_stage:
+    web_only = "--web" in tokens
+    if web_only:
+        from butter.usage.stages import format_web_usage_report
+
+        week_events = ledger.query_events(days=7)
+        out.write(format_web_usage_report(week_events) + "\n")
+    elif by_stage:
         from butter.usage.stages import (
             aggregate_by_stage,
             aggregate_by_template_version,
@@ -3407,6 +3419,34 @@ def main(argv: list[str] | None = None) -> int:
                     f"${weekly.cost_usd:.4f}"
                 )
             print(format_budget_status(ledger.budget()))
+            return 0
+
+        if args.task == "search":
+            from butter.web.setup import (
+                searxng_setup_instructions,
+                test_searxng_instance,
+                write_searxng_config,
+            )
+
+            extra = [str(x) for x in args.extra]
+            sub = extra[0].lower() if extra else "setup"
+            if sub == "test":
+                url = (
+                    getattr(loaded_cfg.config, "searxng_url", "")
+                    or "http://127.0.0.1:8888"
+                )
+                ok, msg, _ = test_searxng_instance(url)
+                print(msg)
+                return 0 if ok else 1
+            write_dir = args.write_config
+            if not write_dir and "--write-config" in extra:
+                idx = extra.index("--write-config")
+                write_dir = extra[idx + 1] if idx + 1 < len(extra) else "./searxng-config"
+            if write_dir:
+                written = write_searxng_config(Path(write_dir))
+                print(f"Wrote SearXNG settings.yml to {written}")
+                return 0
+            print(searxng_setup_instructions())
             return 0
 
         if args.task == "planner":

@@ -4387,7 +4387,34 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
   - `health/`: **98.86%** (`951/962`, gate `>= 95.0%`)
   - `usage/`: **96.58%** (`875/906`, gate `>= 95.0%`)
-  - `planner/`: **95.09%** (`2691/2830`, gate `>= 95.0%`)
+  - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
+  - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
+
+## Phase 8 / Block F (Sessions 8.20–8.24) — 2026-12-27
+
+**Roadmap:** Part 8, Block F (Sessions 8.20–8.24): "Web search and MCP" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.20 — SearXNG search backend:** Created `src/butter/web/searxng.py` (`SearxngBackend`, `SearxngError`, `validate_searxng_url()`, `validate_search_query()`, `1 MB` hard response cap, `5s`/`20s` timeouts, redirect refusal, HTML stripping, `240`-char snippet cap, URL dedupe, `blocked_domains`, query hygiene blocking secrets/newlines/`>200` chars). `fetch_url` to loopback stays blocked.
+- **8.21 — SearXNG setup assistant & doctor (`[HW]` pending):** Created `src/butter/web/setup.py` (`searxng_setup_instructions()`, `generate_searxng_settings()`, `write_searxng_config()`, `test_searxng_instance()`, `web-capabilities.toml`), wired `butter search setup [--write-config]` and `butter search test` in `src/butter/cli.py`, and added `check_web_and_mcp_health()` in `src/butter/health/doctor.py`.
+- **8.22 — MCP search servers policy:** Created `src/butter/mcp/policy.py` (`check_npx_pinned()`, `validate_mcp_url_args()`, `verify_local_entry_sha256()`, `dedup_search_tools()`, `normalize_mcp_tool_name()`, `grant_hosted_mcp_consent()`, `has_hosted_mcp_consent()`).
+- **8.23 — Web context discipline & failure ladder (`[HW]` pending):** Created `src/butter/web/budget.py` (`WebTaskBudget` 3-search/4-fetch `WEB_BUDGET`, `demote_old_web_results()` 2-turn stubbing), added `offset` continuation to `src/butter/tools/fetch_url.py`, added rule 11 to `01_small_model_rules.md`, and added the 9 Section 11A.7 web failure classes & read-only ladder steps in `health/taxonomy.py` and `health/ladder.py`.
+- **8.24 — Web/MCP adversarial tests, canary, `/usage --web`:** Added `"web": 95.0` gate to `scripts/check_coverage.py` and `.github/workflows/ci.yml`, added untrusted web/MCP stripping to `planner/outbound.py` (`include_web=False`), added `/usage --web` (`format_web_usage_report()` in `usage/stages.py`), and added 31 tests across `tests/test_web_searxng.py` and `tests/test_web_mcp_adversarial.py` (including all 12 Section 11A.9 adversarial cases `#35–#46`).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 102 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1786 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3496/3615`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **97.64%** (`993/1017`, gate `>= 95.0%`)
+  - `usage/`: **96.45%** (`897/930`, gate `>= 95.0%`)
+  - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
+  - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
+
 
 
 

@@ -56,7 +56,7 @@ from butter.session.audit import AuditLogger
 
 def test_all_classes_have_next_actions() -> None:
     """Every taxonomy class has a static recovery hint."""
-    assert len(ERROR_CLASSES) == 23
+    assert len(ERROR_CLASSES) == 32
     assert set(ERROR_CLASSES) == set(NEXT_ACTIONS)
     assert DECISION_CLASSES == frozenset({PERM_DENIED, CMD_DENYLIST})
 

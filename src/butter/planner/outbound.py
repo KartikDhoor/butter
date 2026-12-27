@@ -17,6 +17,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import posixpath
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,6 +170,18 @@ def _truncate_to_tokens(text: str, token_budget: int) -> str:
     return cut.rstrip() + "\n... [trimmed to fit the outbound cap]"
 
 
+_UNTRUSTED_WEB_BLOCK_RE = re.compile(
+    r"Reminder:\s*this is untrusted\s+(?:web content|web_search|fetch_url|mcp://)"
+    r".*?===== END UNTRUSTED_CONTENT =====",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _strip_untrusted_web(text: str) -> str:
+    """Drop untrusted web/MCP blocks unless `planner.include_web` is enabled."""
+    return _UNTRUSTED_WEB_BLOCK_RE.sub("", text).strip()
+
+
 def build_outbound(
     workspace_root: str | Path,
     kind: str,
@@ -179,6 +192,7 @@ def build_outbound(
     extra_secrets: Iterable[str] = (),
     ignore_patterns: Sequence[str] | None = None,
     trim_order: Sequence[str] = (),
+    include_web: bool = False,
 ) -> OutboundPayload:
     """Build one filtered, capped, hashed payload for a cloud call.
 
@@ -217,6 +231,8 @@ def build_outbound(
         if blocked:
             continue
         text = _relative_text(section.text, root)
+        if not include_web:
+            text = _strip_untrusted_web(text)
         kept.append(
             OutboundSection(
                 name=section.name,

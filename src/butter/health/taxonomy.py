@@ -45,6 +45,15 @@ PROVIDER_RATE_LIMIT = "PROVIDER_RATE_LIMIT"
 CONTEXT_OVERFLOW = "CONTEXT_OVERFLOW"
 MEMORY_ERROR = "MEMORY_ERROR"
 MODEL_MISSING = "MODEL_MISSING"
+WEB_BACKEND_DOWN = "WEB_BACKEND_DOWN"
+WEB_JSON_DISABLED = "WEB_JSON_DISABLED"
+WEB_RATE_LIMITED = "WEB_RATE_LIMITED"
+WEB_EMPTY = "WEB_EMPTY"
+WEB_BUDGET = "WEB_BUDGET"
+FETCH_BLOCKED = "FETCH_BLOCKED"
+FETCH_TIMEOUT = "FETCH_TIMEOUT"
+FETCH_TOO_BIG = "FETCH_TOO_BIG"
+FETCH_NON_TEXT = "FETCH_NON_TEXT"
 UNKNOWN = "UNKNOWN"
 
 ERROR_CLASSES: tuple[str, ...] = (
@@ -70,6 +79,15 @@ ERROR_CLASSES: tuple[str, ...] = (
     CONTEXT_OVERFLOW,
     MEMORY_ERROR,
     MODEL_MISSING,
+    WEB_BACKEND_DOWN,
+    WEB_JSON_DISABLED,
+    WEB_RATE_LIMITED,
+    WEB_EMPTY,
+    WEB_BUDGET,
+    FETCH_BLOCKED,
+    FETCH_TIMEOUT,
+    FETCH_TOO_BIG,
+    FETCH_NON_TEXT,
     UNKNOWN,
 )
 
@@ -99,6 +117,15 @@ NEXT_ACTIONS: dict[str, str] = {
     CONTEXT_OVERFLOW: "Compact the conversation, then retry.",
     MEMORY_ERROR: "Run butter reindex, then retry the memory operation.",
     MODEL_MISSING: "Pull the model or switch with /model.",
+    WEB_BACKEND_DOWN: "Start SearXNG or fall back to the configured backup search backend.",
+    WEB_JSON_DISABLED: "Enable json under search.formats in SearXNG settings.yml.",
+    WEB_RATE_LIMITED: "Wait briefly or fall back to another search backend.",
+    WEB_EMPTY: "Try one shorter, less quoted search query.",
+    WEB_BUDGET: "Answer from the sources already collected in this task.",
+    FETCH_BLOCKED: "Pick the next result URL from the last search.",
+    FETCH_TIMEOUT: "Skip this slow URL and pick another result.",
+    FETCH_TOO_BIG: "Skip this oversized page and pick another result.",
+    FETCH_NON_TEXT: "Skip binary/non-text content and pick another result.",
     UNKNOWN: "Re-read the error and try a different approach.",
 }
 
@@ -121,6 +148,18 @@ _TOOL_FAILURE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         FS_OUTSIDE_WORKSPACE,
     ),
     (re.compile(r"(?i)blocked by denylist"), CMD_DENYLIST),
+    (re.compile(r"(?i)WEB_JSON_DISABLED|http 403.*json|enable `json`"), WEB_JSON_DISABLED),
+    (
+        re.compile(r"(?i)WEB_BACKEND_DOWN|searxng is unreachable|searxng timed out"),
+        WEB_BACKEND_DOWN,
+    ),
+    (re.compile(r"(?i)WEB_RATE_LIMITED|http 429.*rate"), WEB_RATE_LIMITED),
+    (re.compile(r"(?i)WEB_EMPTY|0 usable results"), WEB_EMPTY),
+    (re.compile(r"(?i)WEB_BUDGET|per-task (?:search|fetch) limit"), WEB_BUDGET),
+    (re.compile(r"(?i)FETCH_BLOCKED|captcha|http 403"), FETCH_BLOCKED),
+    (re.compile(r"(?i)FETCH_NON_TEXT|refused binary content"), FETCH_NON_TEXT),
+    (re.compile(r"(?i)FETCH_TOO_BIG|exceeded \d+ bytes"), FETCH_TOO_BIG),
+    (re.compile(r"(?i)request timed out after \d+ seconds while fetching"), FETCH_TIMEOUT),
     (re.compile(r"(?i)command timed out|timed out after \d+ ?s"), CMD_TIMEOUT),
     (re.compile(r"(?i)syntax error in '"), EDIT_SYNTAX),
     (

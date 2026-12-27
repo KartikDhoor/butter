@@ -219,11 +219,11 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [ ] **Session 8.19 [HW]:** A/B cost and quality benchmark (solo vs planned); decision on defaults — pre-registered criteria & table ready; `[HW]` pending
 
 ### Block F: Web search and MCP
-- [ ] **Session 8.20:** SearXNG search backend (scoped loopback client; `fetch_url` to loopback stays blocked)
-- [ ] **Session 8.21 [HW]:** SearXNG setup assistant (`butter search setup/test`), doctor checks, port plan
-- [ ] **Session 8.22:** MCP search servers: network flag, tool allowlist, pinning, dedup, consent
-- [ ] **Session 8.23 [HW]:** Web context discipline (result caps, per-task budgets, demotion to stubs) and the web failure ladder
-- [ ] **Session 8.24:** Web/MCP adversarial tests and Tasks 17-20
+- [x] **Session 8.20 (2026-12-27):** SearXNG search backend (`src/butter/web/searxng.py`, scoped loopback client, 1 MB cap, query hygiene; `fetch_url` to loopback stays blocked)
+- [ ] **Session 8.21 [HW]:** SearXNG setup assistant (`butter search setup --write-config`, `butter search test`, `web-capabilities.toml`), `check_web_and_mcp_health()` doctor checks, port 8888 plan — code + unit tests done; `[HW]` pending
+- [x] **Session 8.22 (2026-12-27):** MCP search servers policy (`src/butter/mcp/policy.py`: pinning, `url_args` private-IP block, SHA-256 entry verification, dedup, `.butter/mcp-consent.json`, hyphen mapping)
+- [ ] **Session 8.23 [HW]:** Web context discipline (`src/butter/web/budget.py`, `fetch_url` `offset`, 3-search/4-fetch `WEB_BUDGET`, 2-turn stub demotion, rule 11, web failure taxonomy & ladder) — code + unit tests done; `[HW]` pending
+- [x] **Session 8.24 (2026-12-27):** Web/MCP adversarial tests (`#35–#46`, all 12 in `tests/test_web_mcp_adversarial.py`), planner web-canary exclusion, `/usage --web` (Tasks 17–20 `[HW]` table in `docs/benchmarks.md`)
 
 ### Block G: Docs and release
 - [ ] **Session 8.25:** Docs, matrices, v1.1.0 release

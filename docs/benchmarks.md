@@ -375,3 +375,12 @@ Pre-registered decision criteria before running hardware trials:
 | B: Planned + unit review | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |
 | C: Planned + final review | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |
 | D: Planned + review off | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |
+
+### Web Search & MCP Validation — PENDING [HW] (Sessions 8.21, 8.23, 8.24)
+
+| Task / Path | Worker | Success | Latency | Web Tokens / Task | Turns | Cited URLs |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Tasks 17–20 (Native SearXNG) | `7b` / `3b` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` (`<= 3,000` target) | PENDING `[HW]` | PENDING `[HW]` |
+| Tasks 17–20 (Default backend) | `7b` / `3b` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` |
+| Tasks 17–20 (MCP SearXNG) | `7b` / `3b` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` |
+| Tasks 17–20 (`--offline` refusal) | `7b` / `3b` | PENDING `[HW]` | n/a | 0 | n/a | n/a |

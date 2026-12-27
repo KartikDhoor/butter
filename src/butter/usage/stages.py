@@ -503,3 +503,31 @@ def stage_csv_text(events: Sequence[UsageEvent]) -> str:
     buf = io.StringIO()
     export_stage_csv(events, buf)
     return buf.getvalue()
+
+
+def format_web_usage_report(events: Sequence[UsageEvent]) -> str:
+    """Format `/usage --web` summarizing web events by backend/provider (8.24)."""
+    web_events = [
+        ev
+        for ev in events
+        if ev.stage.strip() == "web" or ev.actor.strip() == "web"
+    ]
+    if not web_events:
+        return "Web usage: no web search events recorded."
+    buckets: dict[str, list[Any]] = {}
+    for ev in web_events:
+        key = ev.provider.strip() or ev.model.strip() or "web"
+        b = buckets.setdefault(key, [0, 0, 0, 0.0, 0])
+        b[0] += 1
+        b[1] += int(ev.input_tokens)
+        b[2] += int(ev.output_tokens)
+        b[3] += float(ev.cost_usd)
+        b[4] += int(ev.wall_ms)
+    lines = ["Web usage by backend:"]
+    for backend in sorted(buckets):
+        calls, inp, out_t, fee, wall = buckets[backend]
+        lines.append(
+            f"  {backend:<14} queries={calls} in={inp:,} out={out_t:,} "
+            f"fee=${fee:.4f} wall={wall / 1000.0:.1f}s"
+        )
+    return "\n".join(lines)

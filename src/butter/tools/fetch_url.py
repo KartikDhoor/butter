@@ -147,13 +147,15 @@ def _html_to_text(html_text: str) -> str:
     return " ".join(soup.get_text(" ").split())
 
 
-def _cap_text(text: str) -> str:
-    """Cap text at MAX_TEXT_CHARS and report the omitted character count."""
-    if len(text) <= MAX_TEXT_CHARS:
-        return text
-    omitted = len(text) - MAX_TEXT_CHARS
+def _cap_text(text: str, *, offset: int = 0) -> str:
+    """Cap text at MAX_TEXT_CHARS starting at `offset` and report omitted chars."""
+    start = max(0, int(offset))
+    sliced = text[start:] if start else text
+    if len(sliced) <= MAX_TEXT_CHARS:
+        return sliced
+    omitted = len(sliced) - MAX_TEXT_CHARS
     return (
-        text[:MAX_TEXT_CHARS]
+        sliced[:MAX_TEXT_CHARS]
         + f"\n\n[Content truncated: {MAX_TEXT_CHARS} characters shown, "
         f"{omitted} characters omitted.]"
     )
@@ -214,6 +216,11 @@ class FetchUrlTool(Tool):
                 "type": "string",
                 "description": "Exact http(s) URL to fetch.",
             },
+            "offset": {
+                "type": "integer",
+                "description": "Optional character offset for continuing truncated pages.",
+                "minimum": 0,
+            },
         },
         "required": ["url"],
     }
@@ -237,6 +244,7 @@ class FetchUrlTool(Tool):
         raw_url = args.get("url")
         if not isinstance(raw_url, str) or not raw_url.strip():
             return ToolResult(ok=False, output="fetch_url requires a non-empty URL.")
+        offset = max(0, int(args.get("offset") or 0))
 
         try:
             current_url = check_url(raw_url, self._resolver)
@@ -252,13 +260,17 @@ class FetchUrlTool(Tool):
                     follow_redirects=False,
                     trust_env=False,
                 ) as client:
-                    return self._fetch_with_redirects(client, current_url)
-            return self._fetch_with_redirects(self._client, current_url)
+                    return self._fetch_with_redirects(
+                        client, current_url, offset=offset
+                    )
+            return self._fetch_with_redirects(
+                self._client, current_url, offset=offset
+            )
         except FetchUrlError as exc:
             return ToolResult(ok=False, output=str(exc))
 
     def _fetch_with_redirects(
-        self, client: httpx.Client, start_url: str
+        self, client: httpx.Client, start_url: str, *, offset: int = 0
     ) -> ToolResult:
         """Follow redirects up to the limit and return the final page text."""
         current_url = start_url
@@ -336,7 +348,7 @@ class FetchUrlTool(Tool):
                 text = _html_to_text(body_text)
             else:
                 text = body_text.strip()
-            text = _cap_text(text)
+            text = _cap_text(text, offset=offset)
 
             return ToolResult(
                 ok=True,

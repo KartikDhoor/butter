@@ -1,4 +1,4 @@
-﻿"""Doctor report for Butter self-healing (Session 7.17).
+"""Doctor report for Butter self-healing (Session 7.17).
 
 `collect_report()` gathers mostly read-only facts and `format_report()` renders
 the actionable text used by `butter doctor` and `/doctor`. The only mutations
@@ -541,3 +541,91 @@ def run_doctor(
         workspace_root, config, quick=quick, ollama_probe=ollama_probe, **collect_kwargs
     )
     return report, format_report(report)
+
+
+def check_web_and_mcp_health(
+    *,
+    searxng_url: str = "",
+    searxng_allow_private: bool = False,
+    searxng_settings_path: Path | None = None,
+    llama_ports: tuple[int, ...] = (8080, 8081),
+    mcp_servers: tuple[Any, ...] = (),
+) -> list[DoctorCheck]:
+    """Check SearXNG loopback/secret/port rules and MCP pinning/SHA-256 (8.21-8.22)."""
+    from urllib.parse import urlsplit
+
+    from butter.mcp.policy import check_npx_pinned, verify_local_entry_sha256
+
+    checks: list[DoctorCheck] = []
+    if searxng_url:
+        parsed = urlsplit(searxng_url.strip())
+        host = (parsed.hostname or "").lower()
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            checks.append(
+                DoctorCheck(
+                    label="SearXNG binding",
+                    status="warn",
+                    detail=(
+                        f"Non-loopback SearXNG URL '{searxng_url}' "
+                        f"(allow_private={searxng_allow_private})."
+                    ),
+                    fix="Bind SearXNG to 127.0.0.1 or use https.",
+                )
+            )
+        else:
+            checks.append(
+                DoctorCheck(
+                    label="SearXNG binding",
+                    status="ok",
+                    detail=f"Loopback SearXNG URL {searxng_url}",
+                )
+            )
+        if port in llama_ports:
+            checks.append(
+                DoctorCheck(
+                    label="SearXNG port",
+                    status="warn",
+                    detail=f"SearXNG port {port} overlaps llama-server port range.",
+                    fix="Use port 8888 for SearXNG.",
+                )
+            )
+    if searxng_settings_path is not None and searxng_settings_path.is_file():
+        text = searxng_settings_path.read_text(encoding="utf-8", errors="replace")
+        if "ultrasecretkey" in text or "changeme" in text:
+            checks.append(
+                DoctorCheck(
+                    label="SearXNG secret_key",
+                    status="warn",
+                    detail="Default SearXNG secret_key detected in settings.yml.",
+                    fix="Run `butter search setup --write-config` to generate a random key.",
+                )
+            )
+
+    for srv in mcp_servers:
+        ok_pin, pin_msg = check_npx_pinned(
+            getattr(srv, "command", ""), getattr(srv, "args", ())
+        )
+        if not ok_pin:
+            checks.append(
+                DoctorCheck(
+                    label=f"MCP pinning ({getattr(srv, 'name', 'server')})",
+                    status="warn",
+                    detail=pin_msg,
+                    fix="Pin package@x.y.z in mcp.toml.",
+                )
+            )
+        entry_path = getattr(srv, "entry_path", "")
+        entry_sha = getattr(srv, "entry_sha256", "")
+        if entry_path and entry_sha:
+            ok_sha, sha_msg = verify_local_entry_sha256(entry_path, entry_sha)
+            if not ok_sha:
+                checks.append(
+                    DoctorCheck(
+                        label=f"MCP integrity ({getattr(srv, 'name', 'server')})",
+                        status="warn",
+                        detail=sha_msg,
+                        fix="Verify the local MCP build and update entry_sha256.",
+                    )
+                )
+    return checks

@@ -32,6 +32,10 @@ from butter.health.taxonomy import (
     EDIT_NO_MATCH,
     EDIT_STALE,
     EDIT_SYNTAX,
+    FETCH_BLOCKED,
+    FETCH_NON_TEXT,
+    FETCH_TIMEOUT,
+    FETCH_TOO_BIG,
     FS_BINARY,
     FS_NOT_FOUND,
     FS_OUTSIDE_WORKSPACE,
@@ -46,6 +50,11 @@ from butter.health.taxonomy import (
     PROVIDER_RATE_LIMIT,
     PROVIDER_TIMEOUT,
     UNKNOWN,
+    WEB_BACKEND_DOWN,
+    WEB_BUDGET,
+    WEB_EMPTY,
+    WEB_JSON_DISABLED,
+    WEB_RATE_LIMITED,
 )
 from butter.permissions.guard import PathEscape, WorkspaceGuard
 
@@ -123,6 +132,15 @@ LADDER_TABLE: dict[str, tuple[LadderStep, ...]] = {
     CONTEXT_OVERFLOW: (LadderStep("SUGGEST", "compact"),),
     MEMORY_ERROR: (LadderStep("SUGGEST", "reindex"),),
     MODEL_MISSING: (LadderStep("SUGGEST", "pull_or_switch"),),
+    WEB_BACKEND_DOWN: (LadderStep("SUGGEST", "web_backend_down"),),
+    WEB_JSON_DISABLED: (LadderStep("SUGGEST", "web_json_disabled"),),
+    WEB_RATE_LIMITED: (LadderStep("SUGGEST", "web_rate_limited"),),
+    WEB_EMPTY: (LadderStep("SUGGEST", "web_rewrite_once"),),
+    WEB_BUDGET: (LadderStep("STOP", "web_budget"),),
+    FETCH_BLOCKED: (LadderStep("SUGGEST", "web_next_url"),),
+    FETCH_TIMEOUT: (LadderStep("SUGGEST", "web_next_url"),),
+    FETCH_TOO_BIG: (LadderStep("SUGGEST", "web_next_url"),),
+    FETCH_NON_TEXT: (LadderStep("SUGGEST", "web_next_url"),),
     UNKNOWN: (LadderStep("SUGGEST", "verify"),),
 }
 
@@ -161,6 +179,12 @@ _STATIC_TEXT: dict[str, str] = {
     "compact": "The prompt is too large. Run /compact, then continue.",
     "reindex": "Run 'butter reindex' to rebuild the memory index, then retry.",
     "pull_or_switch": "Pull the model or switch with /model.",
+    "web_backend_down": "SearXNG is down; run `butter search setup` or switch backend.",
+    "web_json_disabled": "Enable `json` in SearXNG settings.yml under `search.formats`.",
+    "web_rate_limited": "Wait briefly or fall back to another search backend.",
+    "web_rewrite_once": "Try ONE shorter, less quoted query; stop if it still returns empty.",
+    "web_budget": "Per-task web budget reached; answer from the sources already collected.",
+    "web_next_url": "Skip this URL and fetch the next result URL from the last search.",
     "verify": "Re-read the error and try a different approach.",
 }
 

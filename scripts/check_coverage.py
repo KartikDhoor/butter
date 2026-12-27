@@ -28,6 +28,7 @@ GATES: dict[str, float] = {
     "health": 95.0,
     "usage": 95.0,
     "planner": 95.0,
+    "web": 95.0,
 }
 
 
