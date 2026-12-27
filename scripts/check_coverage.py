@@ -10,6 +10,7 @@ Gates (combined statement + branch coverage, percent):
     memory      >= 95.0
     health      >= 95.0
     usage       >= 95.0
+    planner     >= 95.0
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ GATES: dict[str, float] = {
     "memory": 95.0,
     "health": 95.0,
     "usage": 95.0,
+    "planner": 95.0,
 }
 
 

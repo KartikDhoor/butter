@@ -4278,3 +4278,31 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 
 ### [HW] PENDING [HW]
 - Run the full suite and all batched `[HW]` checks; sign the gate in this devlog; then tag `v1.1.0-alpha` (user action) and record the Part 8 go / reshape / defer decision.
+
+
+## Phase 8 / Block A (Sessions 8.1–8.5) — 2026-12-27
+
+**Roadmap:** Part 8, Block A (Sessions 8.1–8.5): "Foundations and safety" | **Branch:** `phase8-planner` (from `396b5f4`).
+
+### What happened
+- **8.1 — Planner provider role, consent, `/mode planner`:** Created `src/butter/planner/` (`config.py`, `consent.py`, `provider.py`, `runtime.py`, `templates/*.md`), `[planner]` layered config in `src/butter/config.py`, per-project `.butter/planner-consent.json` (created only by explicit `/planner consent`, fail-closed on malformed/incomplete files), `PlannerGateway.complete()` accepting `OutboundPayload` only, `validate_planner_base_url()` + `_guarded_http_client()` blocking private/redirected endpoints, `/mode planner`, `/planner`, `/plan`, and `--offline` startup exit `2`.
+- **8.2 — Outbound data guard:** Implemented `src/butter/planner/outbound.py` (`build_outbound()` single choke point with sensitive-file filtering, `private`-fact exclusion, key masking, relative-path normalization, size caps, `trim_order=("outlines", "facts")`, payload preview, and SHA-256 size/hash audit logging).
+- **8.3 — Plan schema & repair:** Implemented `src/butter/planner/schema.py` (`parse_plan()`, `validate_plan()`, truncation detection, checklist rendering) and one-shot repair retry in `PlannerRuntime`.
+- **8.4 — Prompt builder:** Implemented `src/butter/planner/prompts.py` with cache-friendly prefix ordering and shared `render_outline_for_file()` in `src/butter/tools/outline.py` (without calling `FileOutlineTool.execute()` directly).
+- **8.5 — Approval & plan edits:** Implemented `src/butter/planner/approval.py` (`ask`/`auto`/`never`, unit edit/drop/revalidation, `max_files` auto-stop, `600s` timeout) and extended `src/butter/tools/plan_state.py` (`TaskChecklist` unit lines, `begin_plan`, `add_unit`, `complete_unit`).
+- Added `"planner": 95.0` coverage gate in `scripts/check_coverage.py` and `.github/workflows/ci.yml`.
+- Added 8 test files: `tests/test_planner_config_consent.py`, `test_planner_outbound.py`, `test_planner_schema.py`, `test_planner_prompts.py`, `test_planner_approval.py`, `test_planner_runtime.py`, `test_planner_adversarial.py` (Section 14.3 cases `#56–#67`), and `test_planner_edges.py` (**120** planner tests).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!` (fixed 2 import-sort and 2 line-length lints in the new test files).
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 89 source files`.
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1643 passed, 4 skipped** (`0` warnings).
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.59%** (`3489/3612`, gate `>= 96.5%`)
+  - `session/`: **95.27%** (`846/888`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **98.86%** (`951/962`, gate `>= 95.0%`)
+  - `usage/`: **97.35%** (`552/567`, gate `>= 95.0%`)
+  - `planner/`: **99.05%** (`1674/1690`, gate `>= 95.0%`)
+

@@ -51,6 +51,16 @@ class ButterConfig:
     usage_weekly_token_budget: int = 0
     usage_daily_usd_cap: float = 0.0
     pricing: dict[str, Any] = field(default_factory=dict)
+    # Planner (Phase 8): the planner stays off by default.
+    planner_provider: str = "deepseek"
+    planner_model: str = ""
+    planner_base_url: str = ""
+    planner_max_plan_tokens: int = 4000
+    planner_max_task_tokens: int = 0
+    planner_review: str = "unit"
+    planner_mode: str = "off"
+    planner_approve: str = "ask"
+    planner_confirm_send: bool = True
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,15 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "usage_weekly_token_budget": int,
     "usage_daily_usd_cap": float,
     "pricing": dict,
+    "planner_provider": str,
+    "planner_model": str,
+    "planner_base_url": str,
+    "planner_max_plan_tokens": int,
+    "planner_max_task_tokens": int,
+    "planner_review": str,
+    "planner_mode": str,
+    "planner_approve": str,
+    "planner_confirm_send": bool,
 }
 
 _MEMORY_FIELDS: dict[str, str] = {
@@ -122,6 +141,22 @@ _WEB_FIELDS: tuple[str, ...] = (
     "tavily_api_key",
     "exa_api_key",
 )
+
+_PLANNER_FIELDS: dict[str, str] = {
+    "provider": "planner_provider",
+    "model": "planner_model",
+    "base_url": "planner_base_url",
+    "max_plan_tokens": "planner_max_plan_tokens",
+    "max_task_tokens": "planner_max_task_tokens",
+    "review": "planner_review",
+    "mode": "planner_mode",
+    "approve": "planner_approve",
+    "confirm_send": "planner_confirm_send",
+}
+
+PLANNER_MODES: tuple[str, ...] = ("off", "auto", "always")
+PLANNER_APPROVE_MODES: tuple[str, ...] = ("ask", "auto", "never")
+PLANNER_REVIEW_MODES: tuple[str, ...] = ("unit", "final", "off")
 
 
 def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
@@ -167,6 +202,12 @@ def _layer_values(data: dict[str, Any]) -> dict[str, Any]:
             raw = usage.get(sub_key)
             if raw is not None:
                 values[field_key] = raw
+    planner = data.get("planner")
+    if isinstance(planner, dict):
+        for sub_key, field_key in _PLANNER_FIELDS.items():
+            raw = planner.get(sub_key)
+            if raw is not None:
+                values[field_key] = raw
     pricing = data.get("pricing")
     if isinstance(pricing, dict):
         values["pricing"] = {
@@ -195,6 +236,28 @@ def _coerce_value(key: str, raw: Any) -> Any:
     if key == "edit_fuzzy_threshold" and not (0.0 < value <= 1.0):
         raise ValueError(
             f"Invalid value for 'edit.fuzzy_threshold': {value!r} (must be > 0 and <= 1)"
+        )
+    if key == "planner_mode" and value not in PLANNER_MODES:
+        raise ValueError(
+            f"Invalid value for 'planner.mode': {value!r} (use one of {', '.join(PLANNER_MODES)})"
+        )
+    if key == "planner_approve" and value not in PLANNER_APPROVE_MODES:
+        raise ValueError(
+            f"Invalid value for 'planner.approve': {value!r} "
+            f"(use one of {', '.join(PLANNER_APPROVE_MODES)})"
+        )
+    if key == "planner_review" and value not in PLANNER_REVIEW_MODES:
+        raise ValueError(
+            f"Invalid value for 'planner.review': {value!r} "
+            f"(use one of {', '.join(PLANNER_REVIEW_MODES)})"
+        )
+    if key == "planner_max_plan_tokens" and value < 1:
+        raise ValueError(
+            f"Invalid value for 'planner.max_plan_tokens': {value!r} (must be >= 1)"
+        )
+    if key == "planner_max_task_tokens" and value < 0:
+        raise ValueError(
+            f"Invalid value for 'planner.max_task_tokens': {value!r} (must be >= 0)"
         )
     return value
 

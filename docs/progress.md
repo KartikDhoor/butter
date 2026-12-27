@@ -186,15 +186,15 @@ Goal: make multi-file tasks reliable on a 7B, give Butter real file-based memory
 - [ ] Turn-1 prompt stays under 2,500 tokens with 10 built-in tools.
 
 ## Phase 8: Optional Planner/Executor, Data-Flow Safety, Web Search (25 sessions, Part 8)
-Status: deferred; not started
+Status: in progress on `phase8-planner` (Block A complete)
 Goal: let users who opt in use a cloud model only for planning and review while the local worker does all editing, with every outbound byte previewable, every dollar capped, and measured proof it helps. Also adds self-hosted SearXNG web search and MCP search servers. Planner stays off by default until the Session 8.19 benchmark says otherwise.
 
 ### Block A: Foundations and safety
-- [ ] **Session 8.1:** Planner provider role, per-project consent file, `/mode planner` command
-- [ ] **Session 8.2:** Outbound data guard (single choke point, sensitive-file and private-fact filters, payload preview, size/hash audit)
-- [ ] **Session 8.3:** Plan schema, mechanical validator, one repair retry
-- [ ] **Session 8.4:** Planner prompt builder with cache-friendly ordering (under 3,000 tokens for a 5-file task)
-- [ ] **Session 8.5:** Plan preview, edit, and approval (default: ask)
+- [x] **Session 8.1 (2026-12-27):** Planner provider role, per-project consent file, `/mode planner` command
+- [x] **Session 8.2 (2026-12-27):** Outbound data guard (single choke point, sensitive-file and private-fact filters, payload preview, size/hash audit)
+- [x] **Session 8.3 (2026-12-27):** Plan schema, mechanical validator, one repair retry
+- [x] **Session 8.4 (2026-12-27):** Planner prompt builder with cache-friendly ordering (under 3,000 tokens for a 5-file task)
+- [x] **Session 8.5 (2026-12-27):** Plan preview, edit, and approval (default: ask)
 
 ### Block B: Execution
 - [ ] **Session 8.6:** Per-tier instruction styles in presets (7B: one file per unit)

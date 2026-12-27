@@ -11,6 +11,8 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_LOCAL_OPENAI_BASE_URL = "http://localhost:11434/v1"
 LLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:8080/v1"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-chat"
 
 
 def llama_default_base_url() -> str:
@@ -19,18 +21,20 @@ def llama_default_base_url() -> str:
 
 PROVIDER_BASE_URLS: dict[str, str] = {
     "gemini": GEMINI_BASE_URL,
+    "deepseek": DEEPSEEK_BASE_URL,
     "llama": LLAMA_DEFAULT_BASE_URL,
 }
 
 PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "gemini": GEMINI_DEFAULT_MODEL,
+    "deepseek": DEEPSEEK_DEFAULT_MODEL,
 }
 
 OPENAI_COMPAT_PROVIDERS: frozenset[str] = frozenset(
-    {"openai", "custom", "lmstudio", "vllm", "gemini", "llama"}
+    {"openai", "custom", "lmstudio", "vllm", "gemini", "deepseek", "llama"}
 )
 
-KEY_REQUIRED_PROVIDERS: frozenset[str] = frozenset({"gemini"})
+KEY_REQUIRED_PROVIDERS: frozenset[str] = frozenset({"gemini", "deepseek"})
 
 
 def is_openai_compat_provider(provider_name: str) -> bool:

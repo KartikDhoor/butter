@@ -25,15 +25,27 @@ PINNED_HEADER = "Pinned task checklist (maintained automatically; do not redo do
 
 @dataclass
 class PlanItem:
-    """One file line in the pinned checklist."""
+    """One file line, or one planned unit line, in the pinned checklist."""
 
     relpath: str
     status: str = "pending"
+    unit_id: str = ""
+    description: str = ""
 
     @property
     def done(self) -> bool:
-        """Return True when the file is already changed."""
+        """Return True when the file (or unit) is already finished."""
+        if self.unit_id:
+            return self.status == "done"
         return self.status in DONE_STATUSES
+
+    @property
+    def label(self) -> str:
+        """Return the text shown for this line without the checkbox."""
+        if self.unit_id:
+            title = self.description or self.relpath
+            return f"{self.unit_id} {title}".rstrip()
+        return f"{self.relpath} {self.status}"
 
 
 class TaskChecklist:
@@ -51,6 +63,7 @@ class TaskChecklist:
         self.backup_store = backup_store
         self.max_tokens = max_tokens
         self.task_id: str | None = None
+        self.goal: str = ""
         self._items: list[PlanItem] = []
         self._active = False
         self.revision = 0
@@ -60,6 +73,7 @@ class TaskChecklist:
     def begin_task(self, task_id: str) -> None:
         """Start a task with an empty checklist and remove a stale file."""
         self.task_id = task_id
+        self.goal = ""
         self._items = []
         self._active = True
         self.revision += 1
@@ -72,6 +86,7 @@ class TaskChecklist:
         """Clear the task and delete the file; return True when a file was removed."""
         self._active = False
         self.task_id = None
+        self.goal = ""
         self._items = []
         self.revision += 1
         removed = False
@@ -138,6 +153,49 @@ class TaskChecklist:
         self.revision += 1
         return True
 
+    # -- planned units (Phase 8, Session 8.3) ------------------------------
+
+    def begin_plan(self, task_id: str, goal: str = "") -> None:
+        """Start a planned task: empty checklist, saved goal statement, no file yet."""
+        self.begin_task(task_id)
+        self.goal = " ".join(goal.split())
+
+    def add_unit(
+        self, unit_id: str, files: tuple[str, ...] | list[str], description: str = ""
+    ) -> bool:
+        """Add one planned unit as a pending checklist line; write when two exist."""
+        if not self._active or not unit_id:
+            return False
+        for item in self._items:
+            if item.unit_id == unit_id:
+                item.relpath = ", ".join(files)
+                item.description = " ".join(description.split())
+                return True
+        label = ", ".join(files) or unit_id
+        self._items.append(
+            PlanItem(
+                relpath=label,
+                status="pending",
+                unit_id=unit_id,
+                description=" ".join(description.split()),
+            )
+        )
+        self._write()
+        self.revision += 1
+        return True
+
+    def complete_unit(self, unit_id: str, status: str = "done") -> bool:
+        """Set a planned unit's status and write the plan file."""
+        if not self._active or not unit_id:
+            return False
+        for item in self._items:
+            if item.unit_id == unit_id:
+                item.status = status
+                self._write()
+                self.revision += 1
+                return True
+        return False
+
     def _rebuild_from_backups(self) -> None:
         """Recover item lines from the backup index after an external delete."""
         if self.backup_store is None or self.task_id is None:
@@ -155,9 +213,14 @@ class TaskChecklist:
         """Write `current_plan.md` atomically."""
         self.butter_dir.mkdir(parents=True, exist_ok=True)
         lines = [f"task: {self.task_id or 'unknown'}"]
+        if self.goal:
+            lines.append(f"goal: {self.goal}")
         for item in self._items:
             mark = "[x]" if item.done else "[ ]"
-            lines.append(f"{mark} {item.relpath:<28} {item.status}")
+            if item.unit_id:
+                lines.append(f"{mark} {item.label} {item.status}")
+            else:
+                lines.append(f"{mark} {item.relpath:<28} {item.status}")
         content = "\n".join(lines) + "\n"
         tmp_path = self.butter_dir / f".current_plan.{id(self)}.tmp"
         tmp_path.write_text(content, encoding="utf-8")
@@ -175,12 +238,16 @@ class TaskChecklist:
 
         def line_for(item: PlanItem) -> str:
             mark = "[x]" if item.done else "[ ]"
+            if item.unit_id:
+                return f"{mark} {item.unit_id} {item.relpath} {item.status}"
             return f"{mark} {item.relpath} {item.status}"
 
         kept_done = list(done)
         collapsed = 0
         while True:
             body = [PINNED_HEADER + ":"]
+            if self.goal:
+                body.append(f"goal: {self.goal}")
             if collapsed:
                 body.append(f"({collapsed} more files done)")
             body.extend(line_for(item) for item in kept_done)

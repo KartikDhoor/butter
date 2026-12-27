@@ -186,6 +186,8 @@ class OpenAICompatProvider:
         short_descriptions: bool | None = None,
         timeout: float = 120.0,
         client: Any = None,
+        stream: bool = True,
+        http_client: Any = None,
     ) -> None:
         preset = lookup_preset(model, name)
         self.name = name
@@ -200,6 +202,7 @@ class OpenAICompatProvider:
         )
         self._tool_calling = preset.tool_calling
         self.timeout = timeout
+        self.stream = stream
         if client is not None:
             self._client = client
         else:
@@ -208,11 +211,14 @@ class OpenAICompatProvider:
                 from openai import OpenAI as _OpenAI
 
                 client_cls = _OpenAI
-            self._client = client_cls(
-                base_url=self.base_url,
-                api_key=self.api_key,
-                timeout=self.timeout,
-            )
+            kwargs: dict[str, Any] = {
+                "base_url": self.base_url,
+                "api_key": self.api_key,
+                "timeout": self.timeout,
+            }
+            if http_client is not None:
+                kwargs["http_client"] = http_client
+            self._client = client_cls(**kwargs)
 
     def _format_messages(self, messages: list[Message]) -> list[dict[str, Any]]:
         """Convert Butter Message history into OpenAI chat completions message dicts."""
@@ -275,6 +281,63 @@ class OpenAICompatProvider:
                     )
         return formatted
 
+    def _chat_once(self, kwargs: dict[str, Any]) -> ChatResponse:
+        """Issue one non-streaming completion (used for short planner calls)."""
+        try:
+            response = self._client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            raise _map_openai_error(exc, self.base_url, self.model, self.api_key) from exc
+
+        raw_usage = getattr(response, "usage", None)
+        usage: Usage | None = None
+        if raw_usage is not None:
+            details = getattr(raw_usage, "prompt_tokens_details", None)
+            cached = int(getattr(details, "cached_tokens", 0) or 0)
+            usage = Usage(
+                prompt_tokens=int(getattr(raw_usage, "prompt_tokens", 0) or 0),
+                completion_tokens=int(getattr(raw_usage, "completion_tokens", 0) or 0),
+                total_tokens=int(getattr(raw_usage, "total_tokens", 0) or 0),
+                cached_tokens=max(0, cached),
+            )
+        choices = getattr(response, "choices", None) or []
+        choice = choices[0] if choices else None
+        message = getattr(choice, "message", None)
+        content = getattr(message, "content", None)
+        assembled_calls: list[ToolCall] = []
+        for index, raw_call in enumerate(getattr(message, "tool_calls", None) or []):
+            fn = getattr(raw_call, "function", None)
+            raw_args = str(getattr(fn, "arguments", None) or "").strip()
+            parsed_args: dict[str, Any] = {}
+            if raw_args:
+                try:
+                    loaded = _parse_json_lenient(raw_args)
+                    if isinstance(loaded, dict):
+                        parsed_args = loaded
+                except json.JSONDecodeError:
+                    parsed_args = {}
+            extra = getattr(raw_call, "extra_content", None)
+            if extra is None:
+                model_extra = getattr(raw_call, "model_extra", None)
+                if isinstance(model_extra, dict):
+                    extra = model_extra.get("extra_content")
+            assembled_calls.append(
+                ToolCall(
+                    id=str(getattr(raw_call, "id", None) or f"openai_call_{index}"),
+                    name=str(getattr(fn, "name", None) or ""),
+                    arguments=parsed_args,
+                    extra_content=copy.deepcopy(extra) if isinstance(extra, dict) else None,
+                )
+            )
+        return ChatResponse(
+            message=Message(
+                role="assistant",
+                content=content if isinstance(content, str) else "",
+                tool_calls=assembled_calls,
+            ),
+            usage=usage,
+            finish_reason=str(getattr(choice, "finish_reason", None) or "stop"),
+        )
+
     def chat(
         self,
         messages: list[Message],
@@ -294,11 +357,15 @@ class OpenAICompatProvider:
             "messages": self._format_messages(messages),
             "temperature": self.temperature,
             "max_tokens": self.max_output,
-            "stream": True,
-            "stream_options": {"include_usage": True},
+            "stream": self.stream,
         }
+        if self.stream:
+            kwargs["stream_options"] = {"include_usage": True}
         if tools:
             kwargs["tools"] = self._format_tools(tools)
+
+        if not self.stream:
+            return self._chat_once(kwargs)
 
         content_parts: list[str] = []
         # Map streaming tool call index -> {"id": str, "name": str, "args": list[str]}
@@ -419,7 +486,7 @@ class OpenAICompatProvider:
         """Return provider capabilities based on the resolved preset."""
         return Capabilities(
             tool_calling=self._tool_calling,
-            streaming=True,
+            streaming=self.stream,
             max_context=self.num_ctx,
             supports_system_role=True,
         )

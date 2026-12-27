@@ -270,6 +270,21 @@ def _render_outline(
     return "\n".join(lines)
 
 
+def render_outline_for_file(target: Path, relpath: str, symbol: str = "") -> str:
+    """Render a capped outline for one supported text file (shared read-only helper)."""
+    content = target.read_text(encoding="utf-8", errors="replace")
+    suffix = target.suffix.lower()
+    if suffix in PY_SUFFIXES:
+        try:
+            entries = _python_outline(content)
+        except SyntaxError:
+            entries = _fallback_python_outline(content)
+    else:
+        entries = _regex_outline(content, suffix)
+    filtered = _filter_symbol(entries, symbol)
+    return _render_outline(relpath, filtered, len(content.splitlines()), symbol)
+
+
 class FileOutlineTool(Tool):
     """Return classes, functions, and type declarations with line numbers."""
 
@@ -340,22 +355,7 @@ class FileOutlineTool(Tool):
                 ),
             )
 
-        try:
-            content = target.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return ToolResult(ok=False, output=f"Error reading file '{raw_path}': {exc}")
-
-        if suffix in PY_SUFFIXES:
-            try:
-                entries = _python_outline(content)
-            except SyntaxError:
-                entries = _fallback_python_outline(content)
-        else:
-            entries = _regex_outline(content, suffix)
-
         symbol = str(args.get("symbol", "") or "")
-        filtered = _filter_symbol(entries, symbol)
-        total_lines = len(content.splitlines())
         relpath = target.as_posix()
         try:
             if self.guard is not None:
@@ -365,5 +365,8 @@ class FileOutlineTool(Tool):
         except ValueError:
             relpath = target.as_posix()
 
-        output = _render_outline(relpath, filtered, total_lines, symbol)
+        try:
+            output = render_outline_for_file(target, relpath, symbol)
+        except OSError as exc:
+            return ToolResult(ok=False, output=f"Error reading file '{raw_path}': {exc}")
         return ToolResult(ok=True, output=output[: self.max_output_chars])

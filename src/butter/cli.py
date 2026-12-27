@@ -57,6 +57,15 @@ from butter.permissions import (
     WorkspaceGuard,
     prompt_user_permission,
 )
+from butter.planner import (
+    PlannerRuntime,
+    format_plan_panel,
+    list_plans,
+    load_plan,
+    planner_runtime_from_config,
+    revalidate,
+    save_plan,
+)
 from butter.providers import (
     DEFAULT_LOCAL_OPENAI_BASE_URL,
     PRESET_ALIASES,
@@ -791,9 +800,21 @@ def handle_mode_command(
     agent: Agent,
     arg_str: str,
     output: TextIO | None = None,
+    planner: PlannerRuntime | None = None,
 ) -> bool:
-    """Display or switch the active session permission mode."""
+    """Display or switch the active session permission or planner mode."""
     out = output if output is not None else sys.stdout
+    stripped = arg_str.strip()
+    if stripped.lower() == "planner" or stripped.lower().startswith("planner "):
+        if planner is None:
+            out.write("[planner] The planner is not available in this session.\n")
+            out.flush()
+            return False
+        value = stripped[len("planner") :].strip()
+        ok, message = planner.set_mode(value)
+        out.write(message + "\n")
+        out.flush()
+        return ok
     policy = agent.executor.policy
     if not isinstance(policy, PermissionEngine):
         out.write("[mode] Current policy does not support mode switching.\n")
@@ -818,6 +839,141 @@ def handle_mode_command(
 
     note = " (read-only tools only)" if policy.mode == "plan" else ""
     out.write(f"[mode] Switched to '{policy.mode}' mode{note}.\n")
+    out.flush()
+    return True
+
+
+def handle_planner_command(
+    planner: PlannerRuntime | None,
+    arg_str: str,
+    output: TextIO | None = None,
+) -> bool:
+    """Run `/planner status|consent|revoke|preview|test`."""
+    out = output if output is not None else sys.stdout
+    if planner is None:
+        out.write("[planner] The planner is not available in this session.\n")
+        out.flush()
+        return False
+    subcmd, _, rest = arg_str.strip().partition(" ")
+    sub = subcmd.strip().lower() or "status"
+    if sub == "status":
+        out.write(planner.status_text() + "\n")
+        out.flush()
+        return True
+    if sub == "consent":
+        out.write(planner.grant_consent() + "\n")
+        out.flush()
+        return True
+    if sub == "revoke":
+        out.write(planner.revoke() + "\n")
+        out.flush()
+        return True
+    if sub == "preview":
+        out.write(planner.preview_text(rest) + "\n")
+        out.flush()
+        return True
+    if sub == "test":
+        ok, message = planner.test_call()
+        out.write(message + "\n")
+        out.flush()
+        return ok
+    out.write(
+        "[planner] Usage: /planner [status|consent|revoke|preview [task]|test]\n"
+    )
+    out.flush()
+    return False
+
+
+def handle_plan_command(
+    planner: PlannerRuntime | None,
+    arg_str: str,
+    output: TextIO | None = None,
+) -> bool:
+    """Run `/plan`, `/plan history`, and `/plan edit <unit> [description]`."""
+    out = output if output is not None else sys.stdout
+    if planner is None:
+        out.write("[plan] The planner is not available in this session.\n")
+        out.flush()
+        return False
+    sub, _, rest = arg_str.strip().partition(" ")
+    cmd = sub.strip().lower()
+    if cmd == "history":
+        entries = list_plans(planner.workspace_root)
+        if not entries:
+            out.write("[plan] No saved plans.\n")
+        else:
+            out.write("[plan] Saved plans:\n")
+            for entry in entries:
+                out.write(f"  - {entry}\n")
+        out.flush()
+        return True
+    if cmd == "edit":
+        parts = rest.strip().split(None, 1)
+        if not parts:
+            out.write("[plan] Usage: /plan edit <unit> [description]\n")
+            out.flush()
+            return False
+        unit_id = parts[0]
+        inline = parts[1] if len(parts) > 1 else ""
+        active = planner.active_plan
+        if active is None and planner.current_task_id:
+            try:
+                active = load_plan(
+                    planner.workspace_root, planner.current_task_id, planner.guard
+                )
+            except (OSError, ValueError):
+                active = None
+        if active is None:
+            out.write("[plan] No active plan to edit.\n")
+            out.flush()
+            return False
+        if active.find(unit_id) is None:
+            out.write(f"[plan] No unit with id '{unit_id}'.\n")
+            out.flush()
+            return False
+        try:
+            from butter.planner.approval import edit_unit_interactive
+
+            candidate = edit_unit_interactive(
+                active, unit_id, inline, input_fn=planner.input_fn
+            )
+        except (KeyError, ValueError) as exc:
+            out.write(f"[plan] {exc}\n")
+            out.flush()
+            return False
+        checked, errors = revalidate(
+            candidate,
+            planner.guard,
+            max_files_per_unit=planner.max_files_per_unit,
+        )
+        if errors:
+            out.write("[plan] Edit rejected: " + "; ".join(errors) + "\n")
+            out.flush()
+            return False
+        save_plan(planner.workspace_root, checked, planner.current_task_id)
+        planner.active_plan = checked
+        out.write(f"[plan] Unit '{unit_id}' updated and re-validated.\n")
+        out.flush()
+        return True
+    active = planner.active_plan
+    if active is None and planner.current_task_id:
+        try:
+            active = load_plan(
+                planner.workspace_root, planner.current_task_id, planner.guard
+            )
+        except (OSError, ValueError):
+            active = None
+    if active is None:
+        out.write("[plan] No active plan.\n")
+    else:
+        out.write(
+            format_plan_panel(
+                active,
+                provider=planner.config.provider,
+                model=planner.config.model,
+            )
+            + "\n"
+        )
     out.flush()
     return True
 
@@ -1565,6 +1721,7 @@ def run_interactive_chat(
     resume: str | None = None,
     plain: bool = False,
     editor_context: str = "",
+    planner: PlannerRuntime | None = None,
 ) -> int:
     """Run interactive chat session reading from stdin with session persistence."""
     prev_butter_plain = os.environ.get("BUTTER_PLAIN")
@@ -1584,6 +1741,7 @@ def run_interactive_chat(
             resume=resume,
             plain=plain,
             editor_context=editor_context,
+            planner=planner,
         )
     finally:
         mgr = getattr(agent, "mcp_manager", None)
@@ -1609,6 +1767,7 @@ def _run_interactive_chat_impl(
     resume: str | None = None,
     plain: bool = False,
     editor_context: str = "",
+    planner: PlannerRuntime | None = None,
 ) -> int:
     """Inner implementation of run_interactive_chat."""
     store = session_store or SessionStore(workspace=agent.workspace_root)
@@ -1702,11 +1861,29 @@ def _run_interactive_chat_impl(
         rules_loader or agent.rules_loader or RulesLoader(workspace_root=agent.workspace_root)
     )
     _, startup_rules_report = active_rules.render()
+    if planner is None and loaded_config is not None:
+        planner = planner_runtime_from_config(
+            agent.workspace_root,
+            loaded_config.config,
+            audit_logger=agent.audit_logger,
+            usage_ledger=agent.usage_ledger,
+            rules_loader=active_rules,
+            memory_index=agent.memory_index,
+            session_id=session_id,
+            input_fn=read_input,
+            output=sys.stdout,
+            offline=loaded_config.config.offline,
+        )
     print(
         f"Butter v{__version__} | model: {model_name} | "
         f"rules: {len(startup_rules_report.included)} | "
         f"workspace: {agent.workspace_root.as_posix()}"
     )
+    if planner is not None:
+        print(planner.banner_text())
+        startup_planner_notice = planner.take_notice()
+        if startup_planner_notice:
+            print(f"[planner] {startup_planner_notice}", file=sys.stderr)
     if startup_rules_report.compat_sources:
         compat_list = ", ".join(startup_rules_report.compat_sources)
         print(
@@ -2104,7 +2281,13 @@ def _run_interactive_chat_impl(
             print(f"[memory] Fact #{fact_id} not found.")
 
     def _cmd_mode(arg: str) -> None:
-        handle_mode_command(agent, arg)
+        handle_mode_command(agent, arg, planner=planner)
+
+    def _cmd_planner(arg: str) -> None:
+        handle_planner_command(planner, arg)
+
+    def _cmd_plan(arg: str) -> None:
+        handle_plan_command(planner, arg)
 
     def _cmd_grants(arg: str) -> None:
         handle_grants_command(agent, arg)
@@ -2339,7 +2522,24 @@ def _run_interactive_chat_impl(
     slash_registry.register(
         "/forget", "/forget <id>", "Delete a project memory fact by ID", _cmd_forget
     )
-    slash_registry.register("/mode", "/mode [name]", "Show or switch permission mode", _cmd_mode)
+    slash_registry.register(
+        "/mode",
+        "/mode [name] | /mode planner [off|auto|always]",
+        "Show or switch permission or planner mode",
+        _cmd_mode,
+    )
+    slash_registry.register(
+        "/planner",
+        "/planner [status|consent|revoke|preview [task]|test]",
+        "Show planner status, consent, preview, or test",
+        _cmd_planner,
+    )
+    slash_registry.register(
+        "/plan",
+        "/plan [history|edit <unit> [description]]",
+        "Show the active plan, plan history, or edit a plan unit",
+        _cmd_plan,
+    )
     slash_registry.register(
         "/provider", "/provider [name]", "Show or switch provider", _cmd_provider
     )
@@ -2412,6 +2612,17 @@ def _run_interactive_chat_impl(
                 )
             )
             continue
+
+        if planner is not None and planner.mode == "always":
+            plan_outcome = planner.plan_task(user_input)
+            if plan_outcome.message:
+                print(plan_outcome.message)
+            if plan_outcome.status not in ("failed", "not-planned"):
+                continue
+            print(
+                "[planner] Planning failed once; this task continues solo.",
+                file=sys.stderr,
+            )
 
         unsub: Callable[[], None] | None = None
         unsub_capture: Callable[[], None] | None = None
@@ -3117,6 +3328,15 @@ def main(argv: list[str] | None = None) -> int:
             print(text)
             return doctor_exit_code(report)
 
+        if loaded_cfg.config.offline and loaded_cfg.config.planner_mode != "off":
+            print(
+                "Offline mode: planner mode "
+                f"'{loaded_cfg.config.planner_mode}' is refused. "
+                "Set [planner] mode = 'off' or remove --offline.",
+                file=sys.stderr,
+            )
+            return 2
+
         provider_name = loaded_cfg.config.provider
         if loaded_cfg.config.offline and provider_name.strip().lower() not in (
             "ollama",
@@ -3240,6 +3460,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
 
         if args.task and args.task.strip().lower() != "chat":
+            if loaded_cfg.config.planner_mode != "off":
+                print(
+                    "[planner] Planned execution lands in Session 8.7; "
+                    "this task runs solo.",
+                    file=sys.stderr,
+                )
             task_text = (
                 f"{editor_context}\n\n{args.task}" if editor_context else args.task
             )
