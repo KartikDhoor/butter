@@ -4367,5 +4367,29 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `planner/`: **95.30%** (`2638/2768`, gate `>= 95.0%`)
 
 
+## Phase 8 / Block E (Sessions 8.16–8.19) — 2026-12-27
+
+**Roadmap:** Part 8, Block E (Sessions 8.16–8.19): "Testing and proof" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.16 — Recorded fixtures, fake planner, failure-mode suite:** Created `tests/fake_planner.py` (`PlannerRecorder`, `PlannerReplayProvider`, `ReplayMismatchError`, `ScriptedFakePlannerProvider`) and 5 recorded deterministic plan fixtures in `tests/fixtures/planner/`. Added `tests/test_planner_fixtures_and_failures.py` covering deterministic replay, prompt-change `"regenerate fixtures"` failure, plan quality metrics (file coverage, dependency validity, `<60%` window, no-op detector), failure-mode suite (timeout, 401, 429, unknown model, 502 HTML twice, workspace path escape), and meta-test for Section 14.3 cases `#56–#67`. Also caught `TimeoutError` cleanly in `PlannerRuntime.plan_task()`.
+- **8.17 — Adversarial, crash, cancel, resume, undo, concurrency lock:** Created `src/butter/planner/lock.py` (`acquire_plan_lock()`, `read_plan_lock()`, `release_plan_lock()`) and `tests/test_planner_crash_cancel_resume.py` covering interruption/resume, cancellation, 5-unit `/undo --task` tree-hash restore (including created files), and active-plan workspace lock warnings.
+- **8.18 & 8.19 — Validation & A/B Benchmark (`[HW]` pending):** Recorded Task 14–15 validation table, A/B benchmark table (Arms A–D), and pre-registered X/Y/Z decision rules (`>= 20pp` success gain or `>= 30%` wall-time reduction at `<= $0.02`/success; default stays `off`) in `docs/benchmarks.md`.
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 97 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1756 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3493/3612`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **98.86%** (`951/962`, gate `>= 95.0%`)
+  - `usage/`: **96.58%** (`875/906`, gate `>= 95.0%`)
+  - `planner/`: **95.09%** (`2691/2830`, gate `>= 95.0%`)
+
+
+
 
 

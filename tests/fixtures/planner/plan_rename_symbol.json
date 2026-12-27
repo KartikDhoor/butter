@@ -1,0 +1,13 @@
+{
+  "name": "plan_rename_symbol",
+  "finish_reason": "stop",
+  "usage": {"prompt_tokens": 920, "completion_tokens": 150, "cached_tokens": 500},
+  "plan": {
+    "task": "Rename calc_total to compute_total in billing.py and cli.py",
+    "context_notes": "Preserve function signature.",
+    "units": [
+      {"id": "u1", "type": "code", "files": ["billing.py"], "description": "Rename calc_total to compute_total", "depends_on": []},
+      {"id": "u2", "type": "code", "files": ["cli.py"], "description": "Update caller in cli.py to compute_total", "depends_on": ["u1"]}
+    ]
+  }
+}

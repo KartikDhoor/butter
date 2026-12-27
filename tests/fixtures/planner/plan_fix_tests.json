@@ -1,0 +1,13 @@
+{
+  "name": "plan_fix_tests",
+  "finish_reason": "stop",
+  "usage": {"prompt_tokens": 860, "completion_tokens": 140, "cached_tokens": 400},
+  "plan": {
+    "task": "Fix rounding in math_ops.py and update test_math.py",
+    "context_notes": "Round to 2 decimals.",
+    "units": [
+      {"id": "u1", "type": "code", "files": ["math_ops.py"], "description": "Round result to 2 decimals", "depends_on": []},
+      {"id": "u2", "type": "test", "files": ["test_math.py"], "description": "Assert 2-decimal rounding", "depends_on": ["u1"]}
+    ]
+  }
+}

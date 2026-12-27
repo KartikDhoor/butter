@@ -353,3 +353,25 @@ Live 5-file hardware runs remain `PENDING [HW]`.
 | `qwen2.5-coder:7b` | `llama.cpp` | `exact_diff` (1 file) | Byte-identical | PASS (`test_planner_matrix.py`) | PENDING `[HW]` |
 | `qwen2.5-coder:32b` (30B) | `ollama` | `goal_constraints` (3 files) | Byte-identical | PASS (`test_planner_matrix.py`) | Optional / PENDING `[HW]` |
 | `default-cloud` | `openai_compat` | `full_context` (12 files) | Byte-identical | PASS (`test_planner_matrix.py`) | n/a (planner role) |
+
+### End-to-End Five-File Validation — PENDING [HW] (Session 8.18)
+
+| Task / Arm | Worker / Runtime | Units Completed | First-Pass / Review Fixes | Turns / Wall Time | Cloud Tokens & Cost | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Task 14 (planned, `auto`) | `qwen2.5-coder:7b` (`ollama`) | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | Employee `status` 5-file propagation |
+| Task 14 (solo `off`) | `qwen2.5-coder:7b` (`ollama`) | n/a | n/a | PENDING `[HW]` | $0.00 | Phase 7 baseline comparison |
+| Task 15 (kill unit 3 + resume) | `qwen2.5-coder:7b` (`ollama`) | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | Crash + `/plan resume` check |
+| Task 14 (3B / `llama.cpp`) | `3b` / `llama.cpp` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | Matrix confirmation cells |
+
+### A/B Cost & Quality Benchmark — PENDING [HW] (Session 8.19)
+
+Pre-registered decision criteria before running hardware trials:
+- Planner ships **opt-in (`planner.mode = "off"`) by default**.
+- Recommend `auto` mode only if planned arm improves multi-file success rate by **>= 20 percentage points** OR cuts worker wall time by **>= 30%** at a cloud cost **<= $0.02 per successful task**.
+
+| Arm | Success Rate (10 tasks x 3 runs) | Median Wasted Turns | Median Worker Wall Time | Cloud Cost / Success | Minutes Saved / $ | Decision Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| A: Solo 7B (`off`) | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | $0.00 | — | Baseline |
+| B: Planned + unit review | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |
+| C: Planned + final review | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |
+| D: Planned + review off | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | PENDING `[HW]` | |

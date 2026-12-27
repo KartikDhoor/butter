@@ -1,0 +1,14 @@
+{
+  "name": "plan_refactor_config",
+  "finish_reason": "stop",
+  "usage": {"prompt_tokens": 1050, "completion_tokens": 195, "cached_tokens": 550},
+  "plan": {
+    "task": "Add timeout setting to config.py, client.py, and test_config.py",
+    "context_notes": "Default timeout 30s.",
+    "units": [
+      {"id": "u1", "type": "code", "files": ["config.py"], "description": "Add timeout field with default 30", "depends_on": []},
+      {"id": "u2", "type": "code", "files": ["client.py"], "description": "Forward config.timeout to HTTP client", "depends_on": ["u1"]},
+      {"id": "u3", "type": "test", "files": ["test_config.py"], "description": "Verify default and custom timeout", "depends_on": ["u2"]}
+    ]
+  }
+}

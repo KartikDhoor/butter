@@ -1,0 +1,16 @@
+{
+  "name": "plan_employee_status",
+  "finish_reason": "stop",
+  "usage": {"prompt_tokens": 1100, "completion_tokens": 220, "cached_tokens": 600},
+  "plan": {
+    "task": "Add status field to Employee in models.py, schema.py, routes.py, service.py, and test_employee.py",
+    "context_notes": "Keep existing status defaults backwards compatible.",
+    "units": [
+      {"id": "u1", "type": "code", "files": ["models.py"], "description": "Add status column to Employee", "depends_on": []},
+      {"id": "u2", "type": "code", "files": ["schema.py"], "description": "Expose status on EmployeeSchema", "depends_on": ["u1"]},
+      {"id": "u3", "type": "code", "files": ["service.py"], "description": "Accept status in create_employee", "depends_on": ["u2"]},
+      {"id": "u4", "type": "code", "files": ["routes.py"], "description": "Pass status from request payload", "depends_on": ["u3"]},
+      {"id": "u5", "type": "test", "files": ["test_employee.py"], "description": "Test Employee status propagation", "depends_on": ["u4"]}
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "plan_add_endpoint",
+  "finish_reason": "stop",
+  "usage": {"prompt_tokens": 980, "completion_tokens": 180, "cached_tokens": 450},
+  "plan": {
+    "task": "Add /healthz endpoint in routes.py and test_routes.py",
+    "context_notes": "Return 200 ok JSON.",
+    "units": [
+      {"id": "u1", "type": "code", "files": ["routes.py"], "description": "Add /healthz route handler", "depends_on": []},
+      {"id": "u2", "type": "test", "files": ["test_routes.py"], "description": "Add unit test for /healthz", "depends_on": ["u1"]}
+    ]
+  }
+}

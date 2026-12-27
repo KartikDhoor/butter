@@ -213,10 +213,10 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [ ] **Session 8.15 [HW]:** Worker, runtime, and platform matrix; planner-off snapshot still byte-identical — automated CI matrix (`tests/test_planner_matrix.py`) & `docs/benchmarks.md` table done; `[HW]` pending
 
 ### Block E: Testing and proof
-- [ ] **Session 8.16:** Recorded fixtures, fake planner, failure-mode suite
-- [ ] **Session 8.17:** Planner adversarial tests, crash, cancel, resume
-- [ ] **Session 8.18 [HW]:** End-to-end five-file validation (Tasks 14-15)
-- [ ] **Session 8.19 [HW]:** A/B cost and quality benchmark (solo vs planned); decision on defaults
+- [x] **Session 8.16 (2026-12-27):** Recorded fixtures (`tests/fixtures/planner/`), fake planner (`tests/fake_planner.py`), failure-mode suite & quality metrics (`tests/test_planner_fixtures_and_failures.py`)
+- [x] **Session 8.17 (2026-12-27):** Planner adversarial tests (`#56–#67`), crash/cancel/resume, 5-unit `/undo --task`, workspace plan lock (`planner/lock.py`, `tests/test_planner_crash_cancel_resume.py`)
+- [ ] **Session 8.18 [HW]:** End-to-end five-file validation (Tasks 14-15) — benchmark table ready; `[HW]` pending
+- [ ] **Session 8.19 [HW]:** A/B cost and quality benchmark (solo vs planned); decision on defaults — pre-registered criteria & table ready; `[HW]` pending
 
 ### Block F: Web search and MCP
 - [ ] **Session 8.20:** SearXNG search backend (scoped loopback client; `fetch_url` to loopback stays blocked)

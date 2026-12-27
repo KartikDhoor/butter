@@ -595,7 +595,7 @@ class PlannerRuntime:
             response = gateway.complete(payload)
             self.last_response = response
             plan = self._validate(response)
-        except (PlannerCallError, ProviderError) as exc:
+        except (PlannerCallError, ProviderError, TimeoutError) as exc:
             return self._failed(f"Planner call failed: {exc}")
         except (PlanParseError, PlanValidationError) as first_error:
             plan = self._repair(task, named, first_error)
