@@ -196,6 +196,27 @@ class AuditLogger:
         )
         self._write_record(record, human_line)
 
+    def log_failure(self, event: dict[str, Any]) -> None:
+        """Append one masked failure or decision ledger event (Session 7.15)."""
+        timestamp = str(event.get("ts") or datetime.now(timezone.utc).isoformat())
+        payload = dict(event)
+        payload["ts"] = timestamp
+        record: dict[str, Any] = {
+            "t": timestamp,
+            "type": "failure",
+            **payload,
+        }
+        error_class = str(payload.get("error_class", "UNKNOWN"))
+        tool = str(payload.get("tool", "")) or "provider"
+        kind = str(payload.get("kind", "failure"))
+        human_line = (
+            f"[{timestamp}] {kind.upper()} {error_class} tool={tool} "
+            f"path={payload.get('path', '')} attempt={payload.get('attempt', 1)} "
+            f"step={payload.get('ladder_step', '')} "
+            f"recovered={payload.get('recovered', 0)}"
+        )
+        self._write_record(record, human_line)
+
     def prune_old_logs(self, keep_last: int = 30) -> int:
         """Delete oldest session log pairs beyond `keep_last`. Returns removed file count."""
         if keep_last < 1 or not self.log_dir.exists():

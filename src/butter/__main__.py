@@ -1,7 +1,7 @@
-﻿"""Module entry point for executing Butter via `python -m butter`."""
+"""Module entry point for executing Butter via `python -m butter`."""
 
 from butter.cli import main
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
 

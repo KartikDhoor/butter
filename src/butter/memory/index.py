@@ -12,6 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from butter.health.ledger import FailureLedger
 from butter.memory.store import (
     _FACT_FILE_RE,
     Fact,
@@ -308,6 +309,9 @@ class MemoryIndex:
         try:
             with closing(self._connect()) as conn:
                 stats = self._sync(conn)
+                FailureLedger(self.store.workspace_root, db_path=self.db_path).rebuild(
+                    conn=conn
+                )
             return ReindexStats(
                 total=stats.total,
                 indexed=stats.indexed,
@@ -319,6 +323,9 @@ class MemoryIndex:
             self._recover_corrupt_db(exc)
             with closing(self._connect()) as conn:
                 stats = self._sync(conn)
+                FailureLedger(self.store.workspace_root, db_path=self.db_path).rebuild(
+                    conn=conn
+                )
             return ReindexStats(
                 total=stats.total,
                 indexed=stats.indexed,

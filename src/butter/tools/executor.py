@@ -8,6 +8,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from butter.core import Decision, ToolCall, ToolResult, wrap_untrusted
+from butter.health.ladder import RepairLadder
+from butter.health.ledger import FailureLedger
+from butter.health.taxonomy import (
+    DECISION_CLASSES,
+    classify_tool_failure,
+    event_for,
+    path_from_args,
+)
 from butter.permissions.engine import (
     NeedsAsk,
     PermissionContext,
@@ -86,18 +94,128 @@ class ToolExecutor:
         guard: WorkspaceGuard,
         prompt_fn: Callable[[NeedsAsk], PromptChoice] | None = None,
         audit_logger: AuditLogger | None = None,
+        ladder: RepairLadder | None = None,
+        ledger: FailureLedger | None = None,
     ) -> None:
         self.registry = registry
         self.policy = policy
         self.guard = guard
         self.prompt_fn = prompt_fn
         self.audit_logger = audit_logger
+        self.ladder = ladder
+        self.ledger = ledger
         self.audit_log: list[AuditEntry] = []
         self.has_untrusted_content: bool = False
+        self.failure_context: dict[str, Any] = {
+            "session": "",
+            "task_id": "",
+            "turn": 0,
+            "model": "",
+            "provider": "",
+        }
+        self._attempts: dict[tuple[str, str, str], int] = {}
+        self._pending_rows: dict[tuple[str, str], int] = {}
+        if ladder is not None and getattr(ladder, "schema_for", None) is None:
+            ladder.schema_for = self._schema_for
 
     def reset_task_state(self) -> None:
         """Reset per-task state (such as untrusted-read tracking)."""
         self.has_untrusted_content = False
+        self._attempts.clear()
+        self._pending_rows.clear()
+
+    def set_failure_context(
+        self,
+        *,
+        session: str | None = None,
+        task_id: str | None = None,
+        turn: int | None = None,
+        model: str | None = None,
+        provider: str | None = None,
+    ) -> None:
+        """Set the ledger context for the next tool calls in this task."""
+        if session is not None:
+            self.failure_context["session"] = session
+        if task_id is not None:
+            self.failure_context["task_id"] = task_id
+        if turn is not None:
+            self.failure_context["turn"] = turn
+        if model is not None:
+            self.failure_context["model"] = model
+        if provider is not None:
+            self.failure_context["provider"] = provider
+
+    def _schema_for(self, tool_name: str) -> dict[str, Any] | None:
+        """Return one tool's parameter schema for the ladder (no execution)."""
+        tool = self.registry.get(tool_name)
+        return tool.parameters if tool is not None else None
+
+    def _fail(
+        self,
+        tool: Tool | str,
+        args: dict[str, Any],
+        decision: Decision | None,
+        result: ToolResult,
+        step: str,
+        *,
+        repaired: bool = False,
+        exc: BaseException | None = None,
+    ) -> ToolResult:
+        """Classify one failure, apply the ladder, and record one ledger event."""
+        tool_name = tool if isinstance(tool, str) else tool.name
+        error_class = classify_tool_failure(
+            tool_name, result.output, step=step, exc=exc, repaired=repaired
+        )
+        result.error_class = error_class
+        path = path_from_args(args)
+        attempt = 1
+        is_decision = error_class in DECISION_CLASSES
+        if not is_decision and self.ladder is not None:
+            key = (tool_name, error_class, path)
+            attempt = self._attempts.get(key, 0) + 1
+            self._attempts[key] = attempt
+            result = self.ladder.apply(
+                error_class,
+                result,
+                tool_name=tool_name,
+                args=args,
+                attempt=attempt,
+            )
+        event = event_for(
+            tool=tool_name,
+            error_class=error_class,
+            path=path,
+            attempt=attempt,
+            ladder_step=result.ladder_step or "",
+            session=str(self.failure_context.get("session", "")),
+            task_id=str(self.failure_context.get("task_id", "")),
+            turn=int(self.failure_context.get("turn", 0) or 0),
+            model=str(self.failure_context.get("model", "")),
+            provider=str(self.failure_context.get("provider", "")),
+        )
+        if self.ledger is not None:
+            row_id = self.ledger.record(event)
+            if row_id and not is_decision:
+                self._pending_rows[(tool_name, path)] = row_id
+        if self.audit_logger is not None:
+            self.audit_logger.log_failure(event.to_record())
+        self.log_step(
+            tool_name=tool_name,
+            args=args,
+            decision=decision,
+            result=result,
+            step=step,
+        )
+        return result
+
+    def _mark_success(self, tool_name: str, args: dict[str, Any]) -> None:
+        """Mark a previous failure recovered when the same call now succeeds."""
+        path = path_from_args(args)
+        row_id = self._pending_rows.pop((tool_name, path), None)
+        if row_id is not None and self.ledger is not None:
+            self.ledger.mark_recovered(row_id)
+        for key in [key for key in self._attempts if key[0] == tool_name and key[2] == path]:
+            self._attempts.pop(key, None)
 
     def validate_step(self, tool: Tool, args: dict[str, Any]) -> None:
         """Step 1: Validate arguments against tool's parameter schema.
@@ -281,14 +399,9 @@ class ToolExecutor:
                 ),
             )
             result = inject_error_hint(result, tool_name=tool_name)
-            self.log_step(
-                tool_name=tool_name,
-                args=call_args,
-                decision=None,
-                result=result,
-                step="lookup_failed",
+            return self._fail(
+                tool_name, call_args, None, result, "lookup_failed"
             )
-            return result
 
         if getattr(tool, "is_mcp", False):
             policy_mode = getattr(self.policy, "mode", "ask")
@@ -305,18 +418,14 @@ class ToolExecutor:
                         "selection or 16-tool budget). Use /tools select to enable it."
                     ),
                 )
-                self.log_step(
-                    tool_name=tool.name,
-                    args=call_args,
-                    decision=None,
-                    result=inactive_res,
-                    step="inactive_mcp_tool",
+                return self._fail(
+                    tool, call_args, None, inactive_res, "inactive_mcp_tool"
                 )
-                return inactive_res
 
         # Step 1: REPAIR & VALIDATE
-        repaired_args, _ = repair_tool_arguments(tool, raw_arguments)
+        repaired_args, repair_note = repair_tool_arguments(tool, raw_arguments)
         call_args = repaired_args
+        repaired = bool(repair_note)
         try:
             self.validate_step(tool, call_args)
         except SchemaValidationError as exc:
@@ -325,14 +434,14 @@ class ToolExecutor:
                 output=f"Schema validation error for tool '{tool.name}': {exc.message}",
             )
             result = inject_error_hint(result, tool_name=tool.name)
-            self.log_step(
-                tool_name=tool.name,
-                args=call_args,
-                decision=None,
-                result=result,
-                step="validate_failed",
+            return self._fail(
+                tool,
+                call_args,
+                None,
+                result,
+                "validate_failed",
+                repaired=repaired,
             )
-            return result
 
         # Step 2: CONFINE
         try:
@@ -343,14 +452,9 @@ class ToolExecutor:
                 output=f"Path confinement escape blocked: {exc}",
             )
             result = inject_error_hint(result, tool_name=tool.name)
-            self.log_step(
-                tool_name=tool.name,
-                args=call_args,
-                decision=None,
-                result=result,
-                step="confine_failed",
+            return self._fail(
+                tool, call_args, None, result, "confine_failed"
             )
-            return result
 
         # Step 3: PERMISSION
         decision = self.permission_step(tool, call_args)
@@ -360,14 +464,9 @@ class ToolExecutor:
                 output=f"Permission denied for tool '{tool.name}': {decision.reason}",
             )
             result = inject_error_hint(result, tool_name=tool.name)
-            self.log_step(
-                tool_name=tool.name,
-                args=call_args,
-                decision=decision,
-                result=result,
-                step="permission_denied",
+            return self._fail(
+                tool, call_args, decision, result, "permission_denied"
             )
-            return result
 
         # Step 4: EXECUTE
         raw_result = self.execute_step(tool, call_args)
@@ -395,17 +494,21 @@ class ToolExecutor:
                 changed_files=final_result.changed_files,
             )
 
-        # Step 5.5: INJECT ERROR HINT IF FAILED
-        if not final_result.ok:
+        # Step 5.5/6: LOG (once) and record failure context
+        if final_result.ok:
+            self.log_step(
+                tool_name=tool.name,
+                args=call_args,
+                decision=decision,
+                result=final_result,
+                step="executed",
+            )
+            self._mark_success(tool.name, call_args)
+        else:
             final_result = inject_error_hint(final_result, tool_name=tool.name)
-
-        # Step 6: LOG
-        self.log_step(
-            tool_name=tool.name,
-            args=call_args,
-            decision=decision,
-            result=final_result,
-            step="executed",
-        )
+            final_result = self._fail(
+                tool, call_args, decision, final_result, "executed"
+            )
+            final_result = inject_error_hint(final_result, tool_name=tool.name)
 
         return final_result

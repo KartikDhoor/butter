@@ -106,6 +106,8 @@ class ToolResult:
     output: str
     truncated_from: int | None = None
     changed_files: list[str] = field(default_factory=list)
+    error_class: str | None = None
+    ladder_step: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert ToolResult to a serializable dictionary."""
@@ -114,6 +116,8 @@ class ToolResult:
             "output": self.output,
             "truncated_from": self.truncated_from,
             "changed_files": list(self.changed_files),
+            "error_class": self.error_class,
+            "ladder_step": self.ladder_step,
         }
 
     @classmethod
@@ -124,6 +128,8 @@ class ToolResult:
             output=data.get("output", ""),
             truncated_from=data.get("truncated_from"),
             changed_files=list(data.get("changed_files", [])),
+            error_class=data.get("error_class"),
+            ladder_step=data.get("ladder_step"),
         )
 
 
