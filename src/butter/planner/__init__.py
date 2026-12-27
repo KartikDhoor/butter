@@ -26,6 +26,19 @@ from butter.planner.consent import (
     revoke_consent,
     save_consent,
 )
+from butter.planner.escalate import (
+    EscalationResult,
+    build_escalation_payload,
+    escalate_stuck_unit,
+    parse_corrected_unit,
+)
+from butter.planner.executor import (
+    PlannedTaskExecutor,
+    PlannedTaskResult,
+    UnitExecutionResult,
+    build_unit_worker_prompt,
+    order_units_by_dependency,
+)
 from butter.planner.outbound import (
     OutboundPayload,
     OutboundPayloadError,
@@ -34,12 +47,25 @@ from butter.planner.outbound import (
     format_payload_preview,
     load_ignore_patterns,
 )
-from butter.planner.prompts import PROMPT_VERSION, build_plan_prompt
+from butter.planner.prompts import PROMPT_VERSION, build_plan_prompt, style_guidance
 from butter.planner.provider import (
     PlannerCallError,
     PlannerGateway,
     PlannerResponse,
     build_planner_provider,
+)
+from butter.planner.report import (
+    format_log_summary,
+    format_planned_task_report,
+    read_audit_records,
+)
+from butter.planner.review import (
+    ReviewDecision,
+    ReviewOutcome,
+    build_review_payload,
+    collect_unit_diff,
+    parse_review_decision,
+    run_review_pass,
 )
 from butter.planner.runtime import (
     PlannerRuntime,
@@ -61,6 +87,7 @@ __all__ = [
     "ApprovalResult",
     "ConsentError",
     "ConsentRecord",
+    "EscalationResult",
     "OutboundPayload",
     "OutboundPayloadError",
     "OutboundSection",
@@ -69,34 +96,52 @@ __all__ = [
     "PlanParseError",
     "PlanUnit",
     "PlanValidationError",
+    "PlannedTaskExecutor",
+    "PlannedTaskResult",
     "PlannerCallError",
     "PlannerConfig",
     "PlannerConfigError",
     "PlannerGateway",
     "PlannerResponse",
     "PlannerRuntime",
+    "ReviewDecision",
+    "ReviewOutcome",
+    "UnitExecutionResult",
+    "build_escalation_payload",
     "build_outbound",
     "build_plan_prompt",
     "build_planner_provider",
+    "build_review_payload",
+    "build_unit_worker_prompt",
+    "collect_unit_diff",
     "consent_explanation",
     "drop_unit",
     "edit_unit",
     "edit_unit_interactive",
+    "escalate_stuck_unit",
     "extract_task_files",
+    "format_log_summary",
     "format_payload_preview",
     "format_plan_panel",
+    "format_planned_task_report",
     "has_consent",
     "list_plans",
     "load_consent",
     "load_ignore_patterns",
     "load_plan",
+    "order_units_by_dependency",
+    "parse_corrected_unit",
     "parse_plan",
+    "parse_review_decision",
     "planner_config_from",
     "planner_runtime_from_config",
+    "read_audit_records",
     "request_approval",
     "revalidate",
     "revoke_consent",
+    "run_review_pass",
     "save_consent",
     "save_plan",
+    "style_guidance",
     "validate_plan",
 ]

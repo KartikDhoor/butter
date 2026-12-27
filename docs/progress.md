@@ -197,11 +197,11 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [x] **Session 8.5 (2026-12-27):** Plan preview, edit, and approval (default: ask)
 
 ### Block B: Execution
-- [ ] **Session 8.6:** Per-tier instruction styles in presets (7B: one file per unit)
-- [ ] **Session 8.7 [HW]:** Executor loop for planned tasks (worker runs one unit at a time, under 60% of the window)
-- [ ] **Session 8.8 [HW]:** Review pass (per unit or final; reviewer never bypasses a permission prompt)
-- [ ] **Session 8.9:** Escalation using the failure ledger (once per stuck unit)
-- [ ] **Session 8.10:** Actor-tagged audit logging and final report
+- [x] **Session 8.6 (2026-12-27):** Per-tier instruction styles in presets (`exact_diff` 1 file for 7B/3B, `goal_constraints` 3 files for 30B, `full_context` 12 files for cloud, self-test `unreliable` lowering)
+- [ ] **Session 8.7 [HW]:** Executor loop for planned tasks (`PlannedTaskExecutor`, dependency order, `<60%` window cap, shared `task_id` for `/undo --task`, cancel/resume) — code + unit tests done; `[HW]` pending
+- [ ] **Session 8.8 [HW]:** Review pass (`parse_review_decision`, outbound diff/outline payload, max 2 fix rounds, user escalation, skip on planner failure) — code + unit tests done; `[HW]` pending
+- [x] **Session 8.9 (2026-12-27):** Escalation using the failure ledger (`build_escalation_payload`, `escalate_stuck_unit`, `<= 2000` tok cap, once per stuck unit)
+- [x] **Session 8.10 (2026-12-27):** Actor-tagged audit logging (`AuditLogger.set_context`, `UsageEvent.stage` + DB migration, `/log --actor/--task/--unit/--last`, `format_planned_task_report`)
 
 ### Block C: Cost control and routing
 - [ ] **Session 8.11:** Planner budget guard (per-call, per-task, daily, weekly caps; finish the unit, then continue solo)

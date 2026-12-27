@@ -34,7 +34,7 @@ USAGE_SCHEMA: tuple[str, ...] = (
     "id INTEGER PRIMARY KEY, ts TEXT, session TEXT, task_id TEXT, unit_id TEXT, "
     "actor TEXT, provider TEXT, model TEXT, input_tokens INTEGER, "
     "output_tokens INTEGER, cached_tokens INTEGER, wall_ms INTEGER, local INTEGER, "
-    "cost_usd REAL, estimated INTEGER)",
+    "cost_usd REAL, estimated INTEGER, stage TEXT DEFAULT '')",
     "CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts)",
     "CREATE INDEX IF NOT EXISTS usage_session ON usage(session, ts)",
     "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
@@ -55,6 +55,7 @@ _INSERT_COLUMNS = (
     "local",
     "cost_usd",
     "estimated",
+    "stage",
 )
 
 CSV_HEADER: tuple[str, ...] = (
@@ -72,6 +73,7 @@ CSV_HEADER: tuple[str, ...] = (
     "local",
     "cost_usd",
     "estimated",
+    "stage",
 )
 
 
@@ -235,6 +237,7 @@ class UsageEvent:
     local: bool
     cost_usd: float
     estimated: bool
+    stage: str = ""
 
     def __post_init__(self) -> None:
         moment = _parse_timestamp(self.ts)
@@ -264,6 +267,7 @@ class UsageEvent:
             "local": bool(self.local),
             "cost_usd": float(self.cost_usd),
             "estimated": bool(self.estimated),
+            "stage": self.stage,
         }
 
     @classmethod
@@ -290,6 +294,7 @@ class UsageEvent:
             local=bool(record.get("local", False)),
             cost_usd=max(0.0, float(record.get("cost_usd", 0.0) or 0.0)),
             estimated=bool(record.get("estimated", False)),
+            stage=str(record.get("stage") or ""),
         )
 
 
@@ -500,6 +505,12 @@ class UsageLedger:
         try:
             for statement in USAGE_SCHEMA:
                 conn.execute(statement)
+            cols = {
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(usage)").fetchall()
+            }
+            if "stage" not in cols:
+                conn.execute("ALTER TABLE usage ADD COLUMN stage TEXT DEFAULT ''")
         except BaseException:
             conn.close()
             raise
@@ -602,6 +613,7 @@ class UsageLedger:
             1 if event.local else 0,
             float(event.cost_usd),
             1 if event.estimated else 0,
+            event.stage,
         )
 
     def _add_session_total(self, event: UsageEvent) -> None:

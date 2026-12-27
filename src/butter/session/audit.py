@@ -125,6 +125,28 @@ class AuditLogger:
         self.log_path = self.log_dir / f"{self.session_id}.log"
         self.result_preview_chars = result_preview_chars
         self._secrets: list[str] = [s for s in extra_secrets if s]
+        self._actor: str = ""
+        self._task_id: str = ""
+        self._unit_id: str | None = None
+        self._stage: str = ""
+
+    def set_context(
+        self,
+        *,
+        actor: str | None = None,
+        task_id: str | None = None,
+        unit_id: str | None = None,
+        stage: str | None = None,
+    ) -> None:
+        """Set default actor/task/unit/stage tags attached to subsequent events."""
+        if actor is not None:
+            self._actor = actor
+        if task_id is not None:
+            self._task_id = task_id
+        if unit_id is not None:
+            self._unit_id = unit_id or None
+        if stage is not None:
+            self._stage = stage
 
     def _ensure_gitignore(self) -> None:
         """Create `<workspace>/.butter/.gitignore` containing `*` if missing."""
@@ -147,10 +169,31 @@ class AuditLogger:
         with self.log_path.open("a", encoding="utf-8") as lf:
             lf.write(masked_human + "\n")
 
-    def log_event(self, event_type: str, data: dict[str, Any] | None = None) -> None:
+    def log_event(
+        self,
+        event_type: str,
+        data: dict[str, Any] | None = None,
+        *,
+        actor: str | None = None,
+        task_id: str | None = None,
+        unit_id: str | None = None,
+        stage: str | None = None,
+    ) -> None:
         """Log a general session event (user input, assistant reply, error, etc.)."""
         timestamp = datetime.now(timezone.utc).isoformat()
         payload = dict(data) if data else {}
+        resolved_actor = actor if actor is not None else self._actor
+        resolved_task = task_id if task_id is not None else self._task_id
+        resolved_unit = unit_id if unit_id is not None else self._unit_id
+        resolved_stage = stage if stage is not None else self._stage
+        if resolved_actor and "actor" not in payload:
+            payload["actor"] = resolved_actor
+        if resolved_task and "task_id" not in payload:
+            payload["task_id"] = resolved_task
+        if resolved_unit and "unit_id" not in payload:
+            payload["unit_id"] = resolved_unit
+        if resolved_stage and "stage" not in payload:
+            payload["stage"] = resolved_stage
         record = {"t": timestamp, "type": event_type, **payload}
         summary = mask_secrets(json.dumps(payload, ensure_ascii=False), self._secrets)
         if len(summary) > 200:
@@ -165,6 +208,11 @@ class AuditLogger:
         decision: Decision | None,
         result: ToolResult,
         step: str,
+        *,
+        actor: str | None = None,
+        task_id: str | None = None,
+        unit_id: str | None = None,
+        stage: str | None = None,
     ) -> None:
         """Log a tool call, its permission decision, and a truncated result summary."""
         timestamp = datetime.now(timezone.utc).isoformat()
@@ -172,6 +220,10 @@ class AuditLogger:
         if len(preview) > self.result_preview_chars:
             preview = preview[: self.result_preview_chars] + "... [truncated]"
 
+        resolved_actor = actor if actor is not None else self._actor
+        resolved_task = task_id if task_id is not None else self._task_id
+        resolved_unit = unit_id if unit_id is not None else self._unit_id
+        resolved_stage = stage if stage is not None else self._stage
         record: dict[str, Any] = {
             "t": timestamp,
             "type": "tool_call",
@@ -183,6 +235,14 @@ class AuditLogger:
             "output_preview": preview,
             "truncated_from": result.truncated_from,
         }
+        if resolved_actor:
+            record["actor"] = resolved_actor
+        if resolved_task:
+            record["task_id"] = resolved_task
+        if resolved_unit:
+            record["unit_id"] = resolved_unit
+        if resolved_stage:
+            record["stage"] = resolved_stage
 
         decision_str = (
             f"allowed={decision.allowed} ({decision.reason})"

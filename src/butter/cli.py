@@ -1862,6 +1862,10 @@ def _run_interactive_chat_impl(
     )
     _, startup_rules_report = active_rules.render()
     if planner is None and loaded_config is not None:
+        from butter.providers.presets import worker_tier_for_preset
+
+        worker_preset = lookup_preset(str(model_name), str(provider_name))
+        worker_style, worker_max_files = worker_tier_for_preset(worker_preset)
         planner = planner_runtime_from_config(
             agent.workspace_root,
             loaded_config.config,
@@ -1873,6 +1877,8 @@ def _run_interactive_chat_impl(
             input_fn=read_input,
             output=sys.stdout,
             offline=loaded_config.config.offline,
+            max_files_per_unit=worker_max_files,
+            instruction_style=worker_style,
         )
     print(
         f"Butter v{__version__} | model: {model_name} | "
@@ -2476,7 +2482,36 @@ def _run_interactive_chat_impl(
             print(f"--- {last_tool_title or 'Tool'} [expanded] ---")
             print(last_tool_output)
 
-    def _cmd_log(_arg: str) -> None:
+    def _cmd_log(arg: str) -> None:
+        tokens = arg.strip().split()
+        if tokens:
+            from butter.planner.report import format_log_summary, read_audit_records
+
+            actor_f = ""
+            task_f = ""
+            unit_f = ""
+            last_only = False
+            idx = 0
+            while idx < len(tokens):
+                tok = tokens[idx]
+                if tok == "--last":
+                    last_only = True
+                elif tok == "--actor" and idx + 1 < len(tokens):
+                    idx += 1
+                    actor_f = tokens[idx]
+                elif tok == "--task" and idx + 1 < len(tokens):
+                    idx += 1
+                    task_f = tokens[idx]
+                elif tok == "--unit" and idx + 1 < len(tokens):
+                    idx += 1
+                    unit_f = tokens[idx]
+                idx += 1
+            log_dir = agent.workspace_root / ".butter" / "log"
+            records = read_audit_records(
+                log_dir, actor=actor_f, task_id=task_f, unit_id=unit_f
+            )
+            print(format_log_summary(records, last_only=last_only))
+            return
         logger = agent.executor.audit_logger
         log_file = logger.log_path if logger is not None else None
         if log_file is None or not log_file.exists():

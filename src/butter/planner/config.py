@@ -38,6 +38,7 @@ class PlannerConfig:
     mode: str = "off"
     approve: str = "ask"
     confirm_send: bool = True
+    review_before_apply: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -89,6 +90,7 @@ def planner_config_from(config: ButterConfig) -> PlannerConfig:
         mode=mode,
         approve=approve,
         confirm_send=bool(config.planner_confirm_send),
+        review_before_apply=bool(getattr(config, "planner_review_before_apply", False)),
     )
 
 

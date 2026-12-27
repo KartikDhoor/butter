@@ -4306,3 +4306,17 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `usage/`: **97.35%** (`552/567`, gate `>= 95.0%`)
   - `planner/`: **99.05%** (`1674/1690`, gate `>= 95.0%`)
 
+
+## Phase 8 / Block B (Sessions 8.6–8.10) — 2026-12-27
+
+**Roadmap:** Part 8, Block B (Sessions 8.6–8.10): "Execution" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.6 — Per-tier instruction styles:** Added `instruction_style` (`exact_diff | goal_constraints | full_context`) and `max_files_per_task` to `ModelPreset` (`src/butter/providers/presets.py`), added `qwen2.5-coder:32b` (`30b`/`32b` aliases, 3 files), lowered unreliable/none self-test overrides to `exact_diff` + 1 file via `worker_tier_for_preset()`, and wired tier guidance into `planner/prompts.py`, `plan_limits.md`, `PlannerRuntime.set_worker_tier()`, and `cli.py`.
+- **8.7 — Planned-task executor (`[HW]` pending):** Implemented `src/butter/planner/executor.py` (`PlannedTaskExecutor`, dependency ordering, `build_unit_worker_prompt()` capped `<= 60%` of window and wrapped as untrusted planner data, shared `task_id` across units for `/undo --task`, `reset=True` between units, blocked-dependency tracking, cancel/resume), plus `task_id`/`unit_id`/`manage_plan_lifecycle` args on `Agent.run()`.
+- **8.8 — Review pass (`[HW]` pending):** Implemented `src/butter/planner/review.py` (`parse_review_decision()` strict JSON `approve|fix` `<= 150` tok, `build_review_payload()` via `build_outbound()`, max 2 fix rounds, user choice escalation, graceful skip on planner failure) and `planner.review_before_apply` config.
+- **8.9 — Stuck-unit escalation:** Implemented `src/butter/planner/escalate.py` (`build_escalation_payload()` capped `<= 2000` tok via `build_outbound()`, `escalate_stuck_unit()` once per stuck unit) and wired into `PlannedTaskExecutor`.
+- **8.10 — Actor-tagged audit & report:** Added `AuditLogger.set_context(actor, task_id, unit_id, stage)` in `src/butter/session/audit.py`, `UsageEvent.stage` + `ALTER TABLE` migration in `src/butter/usage/ledger.py`, `src/butter/planner/report.py` (`read_audit_records()`, `format_log_summary()`, `format_planned_task_report()`), and `/log [--actor|--task|--unit|--last]` in `src/butter/cli.py`.
+- Added 7 integration/unit tests in `tests/test_planner_execution.py` (all 7 pass).
+
+

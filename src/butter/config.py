@@ -61,6 +61,7 @@ class ButterConfig:
     planner_mode: str = "off"
     planner_approve: str = "ask"
     planner_confirm_send: bool = True
+    planner_review_before_apply: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "planner_mode": str,
     "planner_approve": str,
     "planner_confirm_send": bool,
+    "planner_review_before_apply": bool,
 }
 
 _MEMORY_FIELDS: dict[str, str] = {
@@ -152,6 +154,7 @@ _PLANNER_FIELDS: dict[str, str] = {
     "mode": "planner_mode",
     "approve": "planner_approve",
     "confirm_send": "planner_confirm_send",
+    "review_before_apply": "planner_review_before_apply",
 }
 
 PLANNER_MODES: tuple[str, ...] = ("off", "auto", "always")

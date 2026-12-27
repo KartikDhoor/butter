@@ -680,14 +680,26 @@ class Agent:
         on_tool_activity: Callable[[ToolCall, ToolResult], None] | None = None,
         on_delta: Callable[[str], None] | None = None,
         on_notice: Callable[[str], None] | None = None,
+        task_id: str | None = None,
+        unit_id: str | None = None,
+        manage_plan_lifecycle: bool = True,
     ) -> AgentResult:
         """Execute one user task and flush memory hygiene state in a finally block."""
         self.save_limiter.begin_task()
         self.hit_tracker.begin_task()
-        self._task_id = self.new_task_id()
+        self._task_id = task_id or self.new_task_id()
+        self._unit_id = unit_id
+        if self.audit_logger is not None and hasattr(self.audit_logger, "set_context"):
+            self.audit_logger.set_context(
+                actor="worker-model" if unit_id else "worker",
+                task_id=self._task_id,
+                unit_id=unit_id or "",
+                stage="execute" if unit_id else "",
+            )
         if self.backup_store is not None:
             self.backup_store.begin_task(self._task_id)
-        self.checklist.begin_task(self._task_id)
+        if manage_plan_lifecycle:
+            self.checklist.begin_task(self._task_id)
         mem_tool = self.executor.registry.get("memory")
         set_tracker = getattr(mem_tool, "set_hit_tracker", None)
         if callable(set_tracker):
@@ -706,7 +718,14 @@ class Agent:
             if self.backup_store is not None:
                 self.backup_store.end_task()
             self._task_id = None
-            if self.checklist.end_task():
+            self._unit_id = None
+            if self.audit_logger is not None and hasattr(
+                self.audit_logger, "set_context"
+            ):
+                self.audit_logger.set_context(
+                    actor="", task_id="", unit_id="", stage=""
+                )
+            if manage_plan_lifecycle and self.checklist.end_task():
                 self._emit_notice("[plan] current_plan.md cleared (task finished).")
 
     def _run_task(

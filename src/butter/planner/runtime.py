@@ -709,6 +709,13 @@ class PlannerRuntime:
             md_path,
         )
 
+    def set_worker_tier(
+        self, instruction_style: str, max_files_per_unit: int
+    ) -> None:
+        """Update the worker tier limits used for prompt building and validation."""
+        self.instruction_style = instruction_style.strip() or "exact_diff"
+        self.max_files_per_unit = max(1, int(max_files_per_unit))
+
     def _failed(self, message: str) -> PlanOutcome:
         """Return a failed outcome and log it once."""
         if self.audit_logger is not None:

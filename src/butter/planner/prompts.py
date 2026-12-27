@@ -60,6 +60,30 @@ def load_template(name: str) -> str:
         raise PromptTemplateError(f"Cannot read planner template {path.name}: {exc}") from exc
 
 
+_STYLE_GUIDANCE: dict[str, str] = {
+    "exact_diff": (
+        "Unit template (exact_diff): name the single target file, the symbol and line range "
+        "from the outline, and state the exact change in imperative form."
+    ),
+    "goal_constraints": (
+        "Unit template (goal_constraints): state the goal, target files (up to the limit), "
+        "and constraints the worker must preserve."
+    ),
+    "full_context": (
+        "Unit template (full_context): state the goal and let the worker plan its own edits "
+        "across the allowed files."
+    ),
+}
+
+
+def style_guidance(instruction_style: str) -> str:
+    """Return the unit-shaping instruction line for `instruction_style`."""
+    return _STYLE_GUIDANCE.get(
+        instruction_style.strip(),
+        _STYLE_GUIDANCE["exact_diff"],
+    )
+
+
 def stable_prefix(
     *,
     max_files_per_unit: int = 1,
@@ -73,6 +97,7 @@ def stable_prefix(
         load_template("plan_limits.md")
         .replace("{{max_files_per_unit}}", str(max_files_per_unit))
         .replace("{{instruction_style}}", instruction_style)
+        .replace("{{style_instructions}}", style_guidance(instruction_style))
         .replace("{{max_units}}", str(MAX_UNITS))
         .replace("{{max_total_files}}", str(MAX_TOTAL_FILES))
         .replace("{{max_description}}", str(MAX_DESCRIPTION_CHARS))
