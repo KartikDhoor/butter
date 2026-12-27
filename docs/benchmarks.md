@@ -276,9 +276,9 @@ start to a healthy `/health` reply. Peak VRAM from `nvidia-smi` sampling.
 | Runtime | Model | Quant | ngl | ctx | Task | Tokens/s | First token (s) | Cold load (s) | Peak VRAM (MB) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Ollama | qwen2.5-coder:7b | Q4_K_M | - | 8192 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
-| llama.cpp | qwen2.5-coder-7b-q4 | Q4_K_M | tune | 8192 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+| llama.cpp | qwen2.5-coder-7b-q4 | Q4_K_M | 21 | 8192 | 1 / 2 / 5 | PENDING | PENDING | ~10s (health) | PENDING |
 | Ollama | qwen2.5-coder:3b | Q4_K_M | - | 6144 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
-| llama.cpp | qwen2.5-coder-3b-q4 | Q4_K_M | tune | 6144 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
+| llama.cpp | qwen2.5-coder-3b-q4 | Q4_K_M | 36 | 8192 | 1 / 2 / 5 | PENDING | PENDING | PENDING | PENDING |
 
 No speed claim is made until this table has measured values.
 
@@ -314,7 +314,7 @@ Capability matrix (Part 7 Section 16). Empty cells are not guesses.
 | Task 12 self-heal (3 faults) | PENDING | PENDING | PENDING | |
 | Task 13 memory across sessions | PENDING | PENDING | PENDING | Synonym case: the server-address question needs tags `server, host, ip` |
 | Fuzzy edit auto-recovery rate (corpus of 20) | PENDING | PENDING | PENDING | Corpus taken from R1's worst edit failures |
-| Tool-call self-test (native/repairable/no) | PENDING | PENDING | PENDING | `butter model info <name>` |
+| Tool-call self-test (native/repairable/no) | `repairable` (`qwen2.5-coder-3b-q4`) | `repairable` (`qwen2.5-coder-7b-q4`) | PENDING | `butter model tune` on 4 GB VRAM (39s for 3B, 48s for 7B: `ngl=21` pass, `ngl=25` OOM) |
 | Tokens/s: Ollama vs llama.cpp | PENDING | PENDING | PENDING | |
 | Cold load time | PENDING | PENDING | PENDING | |
 | Wasted turns per injected fault | PENDING | PENDING | PENDING | Task 12 budget: at most 1 per fault |
