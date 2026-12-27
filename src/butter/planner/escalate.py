@@ -15,7 +15,11 @@ from typing import Any
 from butter.permissions.guard import WorkspaceGuard
 from butter.planner.outbound import OutboundPayload, OutboundSection, build_outbound
 from butter.planner.prompts import outlines_block
-from butter.planner.provider import PlannerCallError, PlannerGateway
+from butter.planner.provider import (
+    BudgetExceededError,
+    PlannerCallError,
+    PlannerGateway,
+)
 from butter.planner.schema import PlanUnit, _strip_fences, validate_plan
 from butter.providers.base import ProviderError
 
@@ -159,7 +163,9 @@ def escalate_stuck_unit(
             nearest_region=nearest_region,
             extra_secrets=extra_secrets,
         )
-        response = gateway.complete(payload)
+        response = gateway.complete(payload, stage="escalate")
+    except BudgetExceededError:
+        raise
     except (PlannerCallError, ProviderError, ValueError) as exc:
         return EscalationResult(
             status="skipped",

@@ -4320,3 +4320,28 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 - Added 7 integration/unit tests in `tests/test_planner_execution.py` (all 7 pass).
 
 
+## Phase 8 / Block C (Sessions 8.11–8.13) — 2026-12-27
+
+**Roadmap:** Part 8, Block C (Sessions 8.11–8.13): "Cost control and routing" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.11 — Planner budget guard:** Created `src/butter/usage/stages.py` (`BudgetGuard`, `BudgetDecision`, `format_cost_display`), added `BudgetExceededError` + pre-call cap enforcement (`max_plan_tokens`, `max_task_tokens`, `daily_usd_cap`, `weekly_token_budget`, `80%` warnings, local-call bypass, `'unpriced'` display) in `src/butter/planner/provider.py`, tagged `stage="review"` / `"escalate"` in `review.py` and `escalate.py`, and wired mid-task solo fallback in `PlannedTaskExecutor` (finishes current unit, prints one notice, continues remaining units solo).
+- **8.12 — Mechanical routing & peak awareness (`[HW]` pending):** Created `src/butter/planner/router.py` (`route_task()`, `extract_named_files()`, `record_routing_outcome()`, `is_peak_now()`, `next_off_peak_local()`, `confirm_peak_pricing()`), added `planner.peak_hours` (`"00:30-16:30"` UTC, checked 2026-04-24) and `planner.warn_peak` to `config.py` / `planner/config.py`, and updated `PlannerRuntime.status_text()` with local off-peak start time.
+- **8.13 — Stage-level cost instrumentation:** Added `peak` and `template_version` to `UsageEvent` / `USAGE_SCHEMA` / `CSV_HEADER` + `ALTER TABLE` migration and `query_events()` in `src/butter/usage/ledger.py`, added `aggregate_by_stage()`, `aggregate_by_template_version()`, `compute_task_variance()`, `median_variance_error_pct()`, `format_break_even_line()`, and `export_stage_csv()` in `src/butter/usage/stages.py`, and wired `/usage --by-stage` / `--variance` and `butter usage --by-stage --csv` in `src/butter/cli.py`.
+- Added 44 tests in `tests/test_planner_budget_and_routing.py` (30 routing corpus phrasings, IST/EST/EDT timezone conversions, budget caps, mid-task 5-unit solo fallback, stage aggregation & CSV export).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 95 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1687 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3493/3612`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **98.86%** (`951/962`, gate `>= 95.0%`)
+  - `usage/`: **96.58%** (`875/906`, gate `>= 95.0%`)
+  - `planner/`: **95.68%** (`2439/2549`, gate `>= 95.0%`)
+
+
+

@@ -62,6 +62,9 @@ class ButterConfig:
     planner_approve: str = "ask"
     planner_confirm_send: bool = True
     planner_review_before_apply: bool = False
+    # DeepSeek UTC peak window (off-peak 16:30-00:30 UTC; DeepSeek docs, checked 2026-04-24).
+    planner_peak_hours: str = "00:30-16:30"
+    planner_warn_peak: bool = True
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,8 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "planner_approve": str,
     "planner_confirm_send": bool,
     "planner_review_before_apply": bool,
+    "planner_peak_hours": str,
+    "planner_warn_peak": bool,
 }
 
 _MEMORY_FIELDS: dict[str, str] = {
@@ -155,6 +160,8 @@ _PLANNER_FIELDS: dict[str, str] = {
     "approve": "planner_approve",
     "confirm_send": "planner_confirm_send",
     "review_before_apply": "planner_review_before_apply",
+    "peak_hours": "planner_peak_hours",
+    "warn_peak": "planner_warn_peak",
 }
 
 PLANNER_MODES: tuple[str, ...] = ("off", "auto", "always")

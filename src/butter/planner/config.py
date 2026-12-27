@@ -39,6 +39,8 @@ class PlannerConfig:
     approve: str = "ask"
     confirm_send: bool = True
     review_before_apply: bool = False
+    peak_hours: str = "00:30-16:30"
+    warn_peak: bool = True
 
     @property
     def enabled(self) -> bool:
@@ -91,6 +93,8 @@ def planner_config_from(config: ButterConfig) -> PlannerConfig:
         approve=approve,
         confirm_send=bool(config.planner_confirm_send),
         review_before_apply=bool(getattr(config, "planner_review_before_apply", False)),
+        peak_hours=str(getattr(config, "planner_peak_hours", "00:30-16:30") or "").strip(),
+        warn_peak=bool(getattr(config, "planner_warn_peak", True)),
     )
 
 

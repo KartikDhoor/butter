@@ -281,6 +281,16 @@ class PlannerRuntime:
             f"task {self.config.max_task_tokens} tok",
             f"[planner] prompt version: {PROMPT_VERSION}",
         ]
+        if self.config.peak_hours:
+            from butter.planner.router import is_peak_now, next_off_peak_local
+
+            if is_peak_now(self.config.peak_hours):
+                off_peak = next_off_peak_local(self.config.peak_hours)
+                if off_peak is not None:
+                    lines.append(
+                        "[planner] peak pricing active; next off-peak (local): "
+                        f"{off_peak.strftime('%Y-%m-%d %H:%M %Z')}"
+                    )
         if self._notice:
             lines.append(f"[planner] note: {self._notice}")
         return "\n".join(lines)
@@ -409,6 +419,8 @@ class PlannerRuntime:
             extra_secrets=self.extra_secrets,
             verbose_payloads=self.verbose_payloads,
             clock=self.clock,
+            peak_hours=self.config.peak_hours,
+            max_output_tokens=self.config.max_plan_tokens,
         )
 
     def _recalled_facts(self, task: str) -> tuple[Any, ...]:

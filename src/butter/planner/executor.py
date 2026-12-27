@@ -19,7 +19,7 @@ from butter.agent.prompts import estimate_tokens
 from butter.core import wrap_untrusted
 from butter.planner.escalate import EscalationResult, escalate_stuck_unit
 from butter.planner.prompts import outlines_block
-from butter.planner.provider import PlannerGateway
+from butter.planner.provider import BudgetExceededError, PlannerGateway
 from butter.planner.review import ReviewOutcome, collect_unit_diff, run_review_pass
 from butter.planner.schema import Plan, PlanUnit
 
@@ -58,6 +58,7 @@ class PlannedTaskResult:
     wall_ms: int = 0
     first_pass_units: int = 0
     fixed_units: int = 0
+    budget_fallback_reason: str = ""
 
 
 def order_units_by_dependency(units: tuple[PlanUnit, ...]) -> tuple[PlanUnit, ...]:
@@ -166,6 +167,19 @@ class PlannedTaskExecutor:
         first_pass = 0
         fixed_units = 0
         overall_status = "done"
+        solo_fallback = False
+        budget_reason = ""
+
+        def _trip_budget(exc: BudgetExceededError) -> None:
+            nonlocal solo_fallback, budget_reason
+            if not solo_fallback:
+                solo_fallback = True
+                budget_reason = str(exc)
+                self.output.write(
+                    f"[planner] Budget limit reached ({budget_reason}); "
+                    "skipping remaining reviews and continuing solo.\n"
+                )
+                self.output.flush()
 
         checklist = getattr(self.agent, "checklist", None)
         if checklist is not None:
@@ -252,21 +266,33 @@ class PlannedTaskExecutor:
                     )
                     break
 
-                if res.finish_reason != "done" and self.gateway is not None:
+                if (
+                    res.finish_reason != "done"
+                    and self.gateway is not None
+                    and not solo_fallback
+                ):
                     escalated = True
                     err_class = "UNKNOWN"
                     last_err = str(getattr(res, "text", ""))
-                    esc_res: EscalationResult = escalate_stuck_unit(
-                        ws,
-                        self.gateway,
-                        active_unit,
-                        error_class=err_class,
-                        last_error=last_err,
-                        max_files_per_unit=self.max_files_per_unit,
-                        extra_secrets=self.extra_secrets,
-                        audit_logger=getattr(self.agent, "audit_logger", None),
-                        task_id=task_id,
-                    )
+                    try:
+                        esc_res: EscalationResult = escalate_stuck_unit(
+                            ws,
+                            self.gateway,
+                            active_unit,
+                            error_class=err_class,
+                            last_error=last_err,
+                            max_files_per_unit=self.max_files_per_unit,
+                            extra_secrets=self.extra_secrets,
+                            audit_logger=getattr(self.agent, "audit_logger", None),
+                            task_id=task_id,
+                        )
+                    except BudgetExceededError as exc:
+                        _trip_budget(exc)
+                        esc_res = EscalationResult(
+                            status="skipped",
+                            error_class=err_class,
+                            message=str(exc),
+                        )
                     esc_calls += esc_res.calls
                     esc_tokens += esc_res.tokens
                     esc_cost += esc_res.cost_usd
@@ -312,7 +338,11 @@ class PlannedTaskExecutor:
                     continue
 
                 unit_review = ReviewOutcome(status="off")
-                if self.review_mode == "unit" and self.gateway is not None:
+                if (
+                    self.review_mode == "unit"
+                    and self.gateway is not None
+                    and not solo_fallback
+                ):
                     backup_store = getattr(self.agent, "backup_store", None)
 
                     def _diff_for_unit(
@@ -347,20 +377,24 @@ class PlannedTaskExecutor:
                         )
                         return bool(fix_res.finish_reason == "done")
 
-                    unit_review = run_review_pass(
-                        ws,
-                        self.gateway,
-                        active_unit,
-                        _diff_for_unit,
-                        _fix_unit,
-                        extra_secrets=self.extra_secrets,
-                        input_fn=self.input_fn,
-                        output=self.output,
-                        unit_id=active_unit.id,
-                    )
-                    review_calls += unit_review.calls
-                    review_tokens += unit_review.tokens
-                    review_cost += unit_review.cost_usd
+                    try:
+                        unit_review = run_review_pass(
+                            ws,
+                            self.gateway,
+                            active_unit,
+                            _diff_for_unit,
+                            _fix_unit,
+                            extra_secrets=self.extra_secrets,
+                            input_fn=self.input_fn,
+                            output=self.output,
+                            unit_id=active_unit.id,
+                        )
+                        review_calls += unit_review.calls
+                        review_tokens += unit_review.tokens
+                        review_cost += unit_review.cost_usd
+                    except BudgetExceededError as exc:
+                        _trip_budget(exc)
+                        unit_review = ReviewOutcome(status="skipped", message=str(exc))
 
                 done_ids.add(unit.id)
                 if checklist is not None:
@@ -386,21 +420,25 @@ class PlannedTaskExecutor:
                 overall_status == "done"
                 and self.review_mode == "final"
                 and self.gateway is not None
+                and not solo_fallback
             ):
                 backup_store = getattr(self.agent, "backup_store", None)
-                final_review = run_review_pass(
-                    ws,
-                    self.gateway,
-                    None,
-                    lambda: collect_unit_diff(ws, backup_store, task_id),
-                    None,
-                    extra_secrets=self.extra_secrets,
-                    input_fn=self.input_fn,
-                    output=self.output,
-                )
-                review_calls += final_review.calls
-                review_tokens += final_review.tokens
-                review_cost += final_review.cost_usd
+                try:
+                    final_review = run_review_pass(
+                        ws,
+                        self.gateway,
+                        None,
+                        lambda: collect_unit_diff(ws, backup_store, task_id),
+                        None,
+                        extra_secrets=self.extra_secrets,
+                        input_fn=self.input_fn,
+                        output=self.output,
+                    )
+                    review_calls += final_review.calls
+                    review_tokens += final_review.tokens
+                    review_cost += final_review.cost_usd
+                except BudgetExceededError as exc:
+                    _trip_budget(exc)
         finally:
             if overall_status in ("done", "stuck", "blocked") and checklist is not None:
                 checklist.end_task()
@@ -420,4 +458,5 @@ class PlannedTaskExecutor:
             wall_ms=wall_ms,
             first_pass_units=first_pass,
             fixed_units=fixed_units,
+            budget_fallback_reason=budget_reason,
         )

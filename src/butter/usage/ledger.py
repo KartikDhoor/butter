@@ -34,7 +34,8 @@ USAGE_SCHEMA: tuple[str, ...] = (
     "id INTEGER PRIMARY KEY, ts TEXT, session TEXT, task_id TEXT, unit_id TEXT, "
     "actor TEXT, provider TEXT, model TEXT, input_tokens INTEGER, "
     "output_tokens INTEGER, cached_tokens INTEGER, wall_ms INTEGER, local INTEGER, "
-    "cost_usd REAL, estimated INTEGER, stage TEXT DEFAULT '')",
+    "cost_usd REAL, estimated INTEGER, stage TEXT DEFAULT '', "
+    "peak INTEGER DEFAULT 0, template_version TEXT DEFAULT '')",
     "CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts)",
     "CREATE INDEX IF NOT EXISTS usage_session ON usage(session, ts)",
     "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
@@ -56,6 +57,8 @@ _INSERT_COLUMNS = (
     "cost_usd",
     "estimated",
     "stage",
+    "peak",
+    "template_version",
 )
 
 CSV_HEADER: tuple[str, ...] = (
@@ -74,6 +77,8 @@ CSV_HEADER: tuple[str, ...] = (
     "cost_usd",
     "estimated",
     "stage",
+    "peak",
+    "template_version",
 )
 
 
@@ -238,6 +243,8 @@ class UsageEvent:
     cost_usd: float
     estimated: bool
     stage: str = ""
+    peak: bool = False
+    template_version: str = ""
 
     def __post_init__(self) -> None:
         moment = _parse_timestamp(self.ts)
@@ -268,6 +275,8 @@ class UsageEvent:
             "cost_usd": float(self.cost_usd),
             "estimated": bool(self.estimated),
             "stage": self.stage,
+            "peak": bool(self.peak),
+            "template_version": self.template_version,
         }
 
     @classmethod
@@ -295,6 +304,8 @@ class UsageEvent:
             cost_usd=max(0.0, float(record.get("cost_usd", 0.0) or 0.0)),
             estimated=bool(record.get("estimated", False)),
             stage=str(record.get("stage") or ""),
+            peak=bool(record.get("peak", False)),
+            template_version=str(record.get("template_version") or ""),
         )
 
 
@@ -511,6 +522,12 @@ class UsageLedger:
             }
             if "stage" not in cols:
                 conn.execute("ALTER TABLE usage ADD COLUMN stage TEXT DEFAULT ''")
+            if "peak" not in cols:
+                conn.execute("ALTER TABLE usage ADD COLUMN peak INTEGER DEFAULT 0")
+            if "template_version" not in cols:
+                conn.execute(
+                    "ALTER TABLE usage ADD COLUMN template_version TEXT DEFAULT ''"
+                )
         except BaseException:
             conn.close()
             raise
@@ -614,6 +631,8 @@ class UsageLedger:
             float(event.cost_usd),
             1 if event.estimated else 0,
             event.stage,
+            1 if event.peak else 0,
+            event.template_version,
         )
 
     def _add_session_total(self, event: UsageEvent) -> None:
@@ -712,6 +731,54 @@ class UsageLedger:
             )
             return start_local.astimezone(timezone.utc)
         return moment - timedelta(days=days)
+
+    def query_events(
+        self, days: int | None = None, now: datetime | None = None
+    ) -> list[UsageEvent]:
+        """Return stored usage events from the index, optionally bounded by days."""
+        self._ensure_current()
+        if not self.db_path.is_file():
+            return []
+        cols = ", ".join(_INSERT_COLUMNS)
+        try:
+            with closing(self._connect()) as conn:
+                if days is None:
+                    rows = conn.execute(
+                        f"SELECT {cols} FROM usage ORDER BY ts ASC, id ASC"
+                    ).fetchall()
+                else:
+                    start = self._window_start(max(1, int(days)), now)
+                    rows = conn.execute(
+                        f"SELECT {cols} FROM usage WHERE ts >= ? ORDER BY ts ASC, id ASC",
+                        (start.isoformat(),),
+                    ).fetchall()
+        except (sqlite3.Error, OSError) as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return []
+        events: list[UsageEvent] = []
+        for row in rows:
+            events.append(
+                UsageEvent(
+                    ts=str(row[0]),
+                    session=str(row[1]),
+                    task_id=str(row[2]),
+                    unit_id=None if row[3] is None else str(row[3]),
+                    actor=str(row[4]),
+                    provider=str(row[5]),
+                    model=str(row[6]),
+                    input_tokens=int(row[7]),
+                    output_tokens=int(row[8]),
+                    cached_tokens=int(row[9]),
+                    wall_ms=int(row[10]),
+                    local=bool(row[11]),
+                    cost_usd=float(row[12]),
+                    estimated=bool(row[13]),
+                    stage=str(row[14] or ""),
+                    peak=bool(row[15]),
+                    template_version=str(row[16] or ""),
+                )
+            )
+        return events
 
     def report(self, days: int = 1, now: datetime | None = None) -> UsageReport:
         """Aggregate today (`days=1`) or a rolling window by actor and model."""

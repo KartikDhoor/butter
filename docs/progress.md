@@ -204,9 +204,9 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [x] **Session 8.10 (2026-12-27):** Actor-tagged audit logging (`AuditLogger.set_context`, `UsageEvent.stage` + DB migration, `/log --actor/--task/--unit/--last`, `format_planned_task_report`)
 
 ### Block C: Cost control and routing
-- [ ] **Session 8.11:** Planner budget guard (per-call, per-task, daily, weekly caps; finish the unit, then continue solo)
-- [ ] **Session 8.12 [HW]:** Mechanical routing for `auto` mode, accuracy logging, peak-hour warning
-- [ ] **Session 8.13:** Stage-level cost instrumentation (`usage --by-stage`, estimate vs actual)
+- [x] **Session 8.11 (2026-12-27):** Planner budget guard (`BudgetGuard` in `usage/stages.py`, `BudgetExceededError` in `planner/provider.py`, mid-task unit finish + solo fallback in `PlannedTaskExecutor`)
+- [ ] **Session 8.12 [HW]:** Mechanical routing for `auto` mode, accuracy logging, peak-hour warning — code + unit tests done; `[HW]` pending
+- [x] **Session 8.13 (2026-12-27):** Stage-level cost instrumentation (`usage/stages.py`, `UsageEvent.peak` / `template_version`, `/usage --by-stage` & `--variance`, `butter usage --by-stage --csv`)
 
 ### Block D: Compatibility
 - [ ] **Session 8.14:** Provider compatibility layer and capability probe (JSON mode, thinking, truncation)

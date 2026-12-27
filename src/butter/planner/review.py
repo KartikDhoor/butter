@@ -18,7 +18,11 @@ from typing import Any, TextIO
 from butter.agent.prompts import estimate_tokens
 from butter.planner.outbound import OutboundPayload, OutboundSection, build_outbound
 from butter.planner.prompts import outlines_block
-from butter.planner.provider import PlannerCallError, PlannerGateway
+from butter.planner.provider import (
+    BudgetExceededError,
+    PlannerCallError,
+    PlannerGateway,
+)
 from butter.planner.schema import PlanUnit
 from butter.providers.base import ProviderError
 
@@ -257,7 +261,9 @@ def run_review_pass(
                 diff_text,
                 extra_secrets=extra_secrets,
             )
-            response = gateway.complete(payload)
+            response = gateway.complete(payload, stage="review")
+        except BudgetExceededError:
+            raise
         except (PlannerCallError, ProviderError, ValueError) as exc:
             out.write(f"[review] Skipped ({exc}); permission prompts remain active.\n")
             out.flush()

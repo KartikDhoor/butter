@@ -308,6 +308,12 @@ def create_parser() -> argparse.ArgumentParser:
         help="Show the rolling 7-day usage window (with 'butter usage').",
     )
     parser.add_argument(
+        "--by-stage",
+        action="store_true",
+        default=False,
+        help="Group usage by stage and actor (with 'butter usage').",
+    )
+    parser.add_argument(
         "--out",
         default=None,
         metavar="PATH",
@@ -1112,11 +1118,39 @@ def handle_usage_command(
     arg: str = "",
     output: TextIO | None = None,
 ) -> bool:
-    """Show today's token and cost totals, or the rolling 7-day view with --week."""
+    """Show today's token and cost totals, or the rolling 7-day / by-stage view."""
     out = output if output is not None else sys.stdout
     ledger: UsageLedger = getattr(agent, "usage_ledger", None) or UsageLedger()
-    week = "--week" in arg.split()
-    if week:
+    tokens = arg.split()
+    week = "--week" in tokens
+    by_stage = "--by-stage" in tokens
+    variance = "--variance" in tokens
+    if by_stage:
+        from butter.usage.stages import (
+            aggregate_by_stage,
+            aggregate_by_template_version,
+            format_stage_usage_report,
+        )
+
+        today_events = ledger.query_events(days=1)
+        week_events = ledger.query_events(days=7)
+        out.write(
+            format_stage_usage_report(
+                aggregate_by_stage(today_events),
+                aggregate_by_stage(week_events),
+                aggregate_by_template_version(week_events),
+            )
+            + "\n"
+        )
+    elif variance:
+        from butter.usage.stages import (
+            compute_task_variance,
+            format_variance_report,
+        )
+
+        week_events = ledger.query_events(days=7)
+        out.write(format_variance_report(compute_task_variance(week_events)) + "\n")
+    elif week:
         report = ledger.report(days=7)
         out.write(
             format_usage_report(report, title="Usage — rolling 7 days") + "\n"
@@ -3314,20 +3348,47 @@ def main(argv: list[str] | None = None) -> int:
                 daily_usd_cap=loaded_cfg.config.usage_daily_usd_cap,
             )
             week = bool(args.week or "--week" in args.extra)
+            by_stage = bool(args.by_stage or "--by-stage" in args.extra)
             if args.csv or "--csv" in args.extra:
                 out_path = str(args.out or "")
                 if not out_path and "--out" in args.extra:
                     index = args.extra.index("--out")
                     if index + 1 < len(args.extra):
                         out_path = str(args.extra[index + 1])
-                if out_path:
+                if by_stage:
+                    from butter.usage.stages import export_stage_csv
+
+                    events = ledger.query_events(days=7 if week else None)
+                    if out_path:
+                        with open(out_path, "w", encoding="utf-8", newline="") as fh:
+                            rows = export_stage_csv(events, fh)
+                        print(f"Wrote {rows} usage event(s) to {out_path}")
+                    else:
+                        export_stage_csv(events, sys.stdout)
+                elif out_path:
                     with open(out_path, "w", encoding="utf-8", newline="") as fh:
                         rows = ledger.export_csv(fh, days=7 if week else None)
                     print(f"Wrote {rows} usage event(s) to {out_path}")
                 else:
                     ledger.export_csv(sys.stdout, days=7 if week else None)
                 return 0
-            if week:
+            if by_stage:
+                from butter.usage.stages import (
+                    aggregate_by_stage,
+                    aggregate_by_template_version,
+                    format_stage_usage_report,
+                )
+
+                today_events = ledger.query_events(days=1)
+                week_events = ledger.query_events(days=7)
+                print(
+                    format_stage_usage_report(
+                        aggregate_by_stage(today_events),
+                        aggregate_by_stage(week_events),
+                        aggregate_by_template_version(week_events),
+                    )
+                )
+            elif week:
                 print(
                     format_usage_report(
                         ledger.report(days=7), title="Usage — rolling 7 days"

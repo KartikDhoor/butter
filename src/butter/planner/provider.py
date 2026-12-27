@@ -77,6 +77,10 @@ class PlannerCallError(RuntimeError):
     """Raised when the planner provider cannot be built or called."""
 
 
+class BudgetExceededError(PlannerCallError):
+    """Raised when a cloud call would exceed configured token or USD caps."""
+
+
 @dataclass(frozen=True)
 class PlannerResponse:
     """One planner call result with the exact payload hash that produced it."""
@@ -156,6 +160,9 @@ class PlannerGateway:
         extra_secrets: tuple[str, ...] = (),
         verbose_payloads: bool = False,
         clock: Any = time.perf_counter,
+        budget_guard: Any = None,
+        peak_hours: str = "",
+        max_output_tokens: int = 1024,
     ) -> None:
         self.provider = provider
         self.provider_name = provider_name.strip().lower()
@@ -168,9 +175,16 @@ class PlannerGateway:
         self.extra_secrets = extra_secrets
         self.verbose_payloads = verbose_payloads
         self._clock = clock
+        self.budget_guard = budget_guard
+        self.peak_hours = peak_hours.strip()
+        self.max_output_tokens = max(1, int(max_output_tokens))
 
     def complete(
-        self, payload: OutboundPayload, *, prompt_version: str = PROMPT_VERSION
+        self,
+        payload: OutboundPayload,
+        *,
+        prompt_version: str = PROMPT_VERSION,
+        stage: str = "plan",
     ) -> PlannerResponse:
         """Send one guarded payload and log size, hash, and (optionally) masked text."""
         if not isinstance(payload, OutboundPayload):
@@ -178,6 +192,19 @@ class PlannerGateway:
                 "Planner text must be built with build_outbound(); "
                 f"got {type(payload).__name__}."
             )
+        local_call = not planner_needs_key(
+            PlannerConfig(provider=self.provider_name, model=self.model)
+        )
+        if self.budget_guard is not None:
+            decision = self.budget_guard.check_pre_call(
+                stage=stage,
+                payload_tokens=payload.tokens,
+                max_output_tokens=self.max_output_tokens,
+                model=self.model,
+                local=local_call,
+            )
+            if not decision.allowed:
+                raise BudgetExceededError(decision.reason)
         messages: list[Message] = []
         if payload.system:
             messages.append(Message(role="system", content=payload.system))
@@ -210,13 +237,23 @@ class PlannerGateway:
             prompt_tokens = payload.tokens
             completion_tokens = max(1, len(response.message.content) // 4)
 
+        recorded_cost = 0.0
         if self.usage_ledger is not None:
-            self._record_usage(
+            recorded = self._record_usage(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cached_tokens=cached_tokens,
                 wall_ms=wall_ms,
                 estimated=estimated,
+                stage=stage,
+                prompt_version=prompt_version,
+            )
+            recorded_cost = float(getattr(recorded, "cost_usd", 0.0) or 0.0)
+        if self.budget_guard is not None:
+            self.budget_guard.record_actual(
+                tokens=prompt_tokens + completion_tokens,
+                cost_usd=recorded_cost,
+                local=local_call,
             )
 
         finish_reason = str(response.finish_reason or "stop")
@@ -242,16 +279,21 @@ class PlannerGateway:
         cached_tokens: int,
         wall_ms: int,
         estimated: bool,
-    ) -> None:
+        stage: str = "plan",
+        prompt_version: str = PROMPT_VERSION,
+    ) -> Any:
         """Write one planner usage event to the Phase 7 ledger."""
-        from butter.usage.ledger import UsageEvent
+        from butter.usage.ledger import UsageEvent, in_peak_window
 
+        now_iso = datetime.now(timezone.utc).isoformat()
+        actor = "reviewer" if stage == "review" else "planner"
+        peak = bool(self.peak_hours and in_peak_window(now_iso, self.peak_hours))
         event = UsageEvent(
-            ts=datetime.now(timezone.utc).isoformat(),
+            ts=now_iso,
             session=self.session_id,
             task_id=self.task_id,
             unit_id=self.unit_id,
-            actor="planner",
+            actor=actor,
             provider=self.provider_name,
             model=self.model,
             input_tokens=prompt_tokens,
@@ -263,5 +305,8 @@ class PlannerGateway:
             ),
             cost_usd=0.0,
             estimated=estimated,
+            stage=stage,
+            peak=peak,
+            template_version=prompt_version,
         )
-        self.usage_ledger.record(event)
+        return self.usage_ledger.record(event)
