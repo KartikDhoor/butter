@@ -4390,6 +4390,37 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
   - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
 
+## Phase 8 / Block G (Session 8.25) — 2026-12-27
+
+**Roadmap:** Part 8, Block G (Session 8.25): "Docs, README matrices, release, and gate" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.25 — Documentation & Phase 8 Exit Gate prep:** Created `docs/planner.md` (modes, consent, privacy statement from Sections 10 & 11A.8, cost/peak-hour guide, failure fallback), updated `README.md` (opt-in planner & scoped SearXNG overview, honest limitations #10–#11), updated `docs/mcp.md` (MCP search server policy, pinning, `tools_allow`, `url_args`, `.butter/mcp-consent.json`), and updated `docs/progress.md`.
+- **Phase 8 Exit Gate Checklist (Part 8, Section 6.3):**
+  - Planner OFF by default & byte-identical Phase 7 snapshot across matrix: **PASS** (`tests/test_planner_matrix.py`)
+  - Outbound data guard single choke point, sensitive/private/web-canary exclusion: **PASS** (`tests/test_planner_outbound.py`, `tests/test_web_mcp_adversarial.py`)
+  - Budget caps & mid-task solo fallback: **PASS** (`tests/test_planner_budget_and_routing.py`)
+  - Mechanical routing corpus (30 phrasings) & peak-hour timezone math: **PASS** (`tests/test_planner_budget_and_routing.py`)
+  - Provider compat probe, JSON fallback, length retry, `<think>` stripping: **PASS** (`tests/test_planner_capability.py`)
+  - Recorded fixtures, failure suite, crash/cancel/resume, 5-unit `/undo --task`, workspace lock: **PASS** (`tests/test_planner_fixtures_and_failures.py`, `tests/test_planner_crash_cancel_resume.py`)
+  - All 57 adversarial tests (`25` Phase 2 + `8` Phase 7 + `12` Planner `#56–#67` + `12` Web/MCP `#35–#46`): **PASS**
+  - Live `[HW]` runs (`8.7`, `8.8`, `8.12`, `8.15`, `8.18`, `8.19`, `8.21`, `8.23`, Tasks 14–20) and `v1.1.0` git tag: **PENDING [HW] / user-gated** (not tagged or pushed).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 102 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1786 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3496/3615`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **97.64%** (`993/1017`, gate `>= 95.0%`)
+  - `usage/`: **96.45%** (`897/930`, gate `>= 95.0%`)
+  - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
+  - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
+
+
 ## Phase 8 / Block F (Sessions 8.20–8.24) — 2026-12-27
 
 **Roadmap:** Part 8, Block F (Sessions 8.20–8.24): "Web search and MCP" | **Branch:** `phase8-planner`.
@@ -4414,6 +4445,37 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
   - `usage/`: **96.45%** (`897/930`, gate `>= 95.0%`)
   - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
   - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
+
+## Phase 8 / Block G (Session 8.25) — 2026-12-27
+
+**Roadmap:** Part 8, Block G (Session 8.25): "Docs, README matrices, release, and gate" | **Branch:** `phase8-planner`.
+
+### What happened
+- **8.25 — Documentation & Phase 8 Exit Gate prep:** Created `docs/planner.md` (modes, consent, privacy statement from Sections 10 & 11A.8, cost/peak-hour guide, failure fallback), updated `README.md` (opt-in planner & scoped SearXNG overview, honest limitations #10–#11), updated `docs/mcp.md` (MCP search server policy, pinning, `tools_allow`, `url_args`, `.butter/mcp-consent.json`), and updated `docs/progress.md`.
+- **Phase 8 Exit Gate Checklist (Part 8, Section 6.3):**
+  - Planner OFF by default & byte-identical Phase 7 snapshot across matrix: **PASS** (`tests/test_planner_matrix.py`)
+  - Outbound data guard single choke point, sensitive/private/web-canary exclusion: **PASS** (`tests/test_planner_outbound.py`, `tests/test_web_mcp_adversarial.py`)
+  - Budget caps & mid-task solo fallback: **PASS** (`tests/test_planner_budget_and_routing.py`)
+  - Mechanical routing corpus (30 phrasings) & peak-hour timezone math: **PASS** (`tests/test_planner_budget_and_routing.py`)
+  - Provider compat probe, JSON fallback, length retry, `<think>` stripping: **PASS** (`tests/test_planner_capability.py`)
+  - Recorded fixtures, failure suite, crash/cancel/resume, 5-unit `/undo --task`, workspace lock: **PASS** (`tests/test_planner_fixtures_and_failures.py`, `tests/test_planner_crash_cancel_resume.py`)
+  - All 57 adversarial tests (`25` Phase 2 + `8` Phase 7 + `12` Planner `#56–#67` + `12` Web/MCP `#35–#46`): **PASS**
+  - Live `[HW]` runs (`8.7`, `8.8`, `8.12`, `8.15`, `8.18`, `8.19`, `8.21`, `8.23`, Tasks 14–20) and `v1.1.0` git tag: **PENDING [HW] / user-gated** (not tagged or pushed).
+
+### Verification & Test Coverage
+- `ruff check . --no-cache`: `All checks passed!`
+- `mypy src/butter --no-incremental --no-sqlite-cache`: `Success: no issues found in 102 source files`
+- `python -m pytest --tb=short -q --cov-report=json` (`NO_COLOR` unset): **1786 passed, 4 skipped** (`0` warnings)
+- `python scripts/check_coverage.py coverage.json`:
+  - `permissions/`: **99.39%** (`488/491`, gate `>= 99.0%`)
+  - `tools/`: **96.71%** (`3496/3615`, gate `>= 96.5%`)
+  - `session/`: **95.15%** (`903/949`, gate `>= 95.0%`)
+  - `memory/`: **97.18%** (`1139/1172`, gate `>= 95.0%`)
+  - `health/`: **97.64%** (`993/1017`, gate `>= 95.0%`)
+  - `usage/`: **96.45%** (`897/930`, gate `>= 95.0%`)
+  - `planner/`: **95.07%** (`2698/2838`, gate `>= 95.0%`)
+  - `web/`: **95.32%** (`367/385`, gate `>= 95.0%`)
+
 
 
 

@@ -163,6 +163,15 @@ Phase 7 additions (`v1.1.0-alpha`, tag pending the exit gate):
   (active file, up to 20 tabs, up to 50 diagnostics); Butter injects a summary
   capped at 200 tokens. `butter memory export --continue` writes stable facts to
   `.continue/rules/butter-memory.md`, one way only.
+- **Optional planner (`planner.mode = "off"` by default):** after explicit
+  per-project `/planner consent`, `auto` mode routes multi-file tasks to a
+  cloud planner/reviewer through a single outbound data guard (`build_outbound`),
+  while the local worker makes all edits behind local permission prompts.
+  See [`docs/planner.md`](docs/planner.md) and [`docs/benchmarks.md`](docs/benchmarks.md).
+- **Scoped SearXNG search:** `butter search setup --write-config` and
+  `butter search test` configure a loopback SearXNG backend (`127.0.0.1:8888`)
+  with a 1 MB response cap and query hygiene; `fetch_url` continues to block
+  loopback and private addresses.
 
 ## Permissions in 30 seconds
 
@@ -213,14 +222,18 @@ the plan:
 9. **`/usage` covers Butter's own calls only.** It cannot read the quota of
    another IDE agent or of the provider console, so it is not a total quota
    view.
-10. **The Phase 7 numbers are not measured yet.** The multi-file, self-heal, and
-    memory tasks (11-13), the runtime comparison, and the soak targets stay
-    `PENDING [HW]` in `docs/benchmarks.md` until the hardware runs finish. No
-    speed or success-rate claim is made before then.
+10. **The Phase 7 & Phase 8 `[HW]` numbers are not measured yet.** The multi-file,
+    self-heal, memory tasks (11-13), planned five-file validation (14-15), A/B
+    benchmark, and web tasks (17-20) stay `PENDING [HW]` in `docs/benchmarks.md`
+    until the hardware runs finish.
+11. **Planner sends code to a cloud provider after consent; plans can be wrong;
+    reviews are advisory.** Keep `planner.mode = "off"` unless you accept
+    outbound outlines/diffs leaving the machine.
 
 ## Docs
 
 - [`docs/getting-started.md`](docs/getting-started.md) — first session walkthrough
+- [`docs/planner.md`](docs/planner.md) — optional planner modes, consent, privacy, caps, SearXNG overview
 - [`docs/permissions.md`](docs/permissions.md) — the Trust Dial, risk classes, grants, denylist
 - [`docs/rules.md`](docs/rules.md) — rules files, front matter, precedence, budget
 - [`docs/providers.md`](docs/providers.md) — Ollama, cloud providers, key handling

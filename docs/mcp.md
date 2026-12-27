@@ -182,3 +182,18 @@ live-check fixes (see `docs/devlog.md`):
   tools cannot collide with built-in names.
 - **My change is not undone by `/undo`** MCP tools are outside the backup
   store. See the note above.
+
+## MCP Search Server Policy (Session 8.22, last checked 2026-12-27)
+
+- **Network flag & risk:** Servers with `network = true` are skipped under
+  `--offline` and `--no-web`, and their tools always prompt (`Risk.NETWORK`),
+  even if listed in `readonly_tools`.
+- **Pinning & integrity:** `npx` / `uvx` commands should pin `pkg@x.y.z` (never
+  `@latest`). Local entry scripts (`dist/index.js`) can pin `entry_sha256`.
+  `check_web_and_mcp_health()` warns on unpinned commands or hash mismatches.
+- **`tools_allow` & dedup:** Expose only the minimal search tool (e.g.
+  `get-web-search-summaries`, not `full-web-search`). Native `web_search` wins
+  over `web_search`-tagged MCP tools unless `web.prefer_mcp = true`.
+- **URL arguments & hosted consent:** `validate_mcp_url_args()` blocks
+  loopback/private/link-local URLs before they reach `web_read` MCP tools.
+  Hosted `https` MCP servers require per-project `.butter/mcp-consent.json`.

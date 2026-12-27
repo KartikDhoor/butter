@@ -226,7 +226,7 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 - [x] **Session 8.24 (2026-12-27):** Web/MCP adversarial tests (`#35–#46`, all 12 in `tests/test_web_mcp_adversarial.py`), planner web-canary exclusion, `/usage --web` (Tasks 17–20 `[HW]` table in `docs/benchmarks.md`)
 
 ### Block G: Docs and release
-- [ ] **Session 8.25:** Docs, matrices, v1.1.0 release
+- [x] **Session 8.25 (2026-12-27):** Docs (`docs/planner.md`, `README.md`, `docs/mcp.md`), Phase 8 Exit Gate checklist in `docs/devlog.md` (`v1.1.0` tag & `[HW]` runs remain user-gated)
 
 ### Phase 8 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Five-file refactor runs end to end (plan, approve, 7B executes, review, final report naming each actor).
