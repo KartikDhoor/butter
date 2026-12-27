@@ -291,9 +291,9 @@ Fixture: `tests/validation/fixtures/task11_repo/` (`file_a.py` defines `validate
 | Run | Model | Runtime | Features | Task 11 | Task 12 | Task 13 | Turns | Tool calls | Compactions | Wall time (s) | Tokens/s | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | R1 | qwen2.5-coder:7b | Ollama | off | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Baseline; record every failure prompt |
-| R2 | qwen2.5-coder:7b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Required pass: Task 11, 12, 13 |
-| R3 | qwen2.5-coder:3b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Compact forms on |
-| R4 | qwen2.5-coder-7b-q4 | llama.cpp | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Same quant as R2 |
+| R2 | qwen2.5-coder:7b | Ollama | on | FAIL 0.0 | FAIL 0.0 | FAIL 0.0 | 8 (T11-13) | 5 (T11-13) | 0 | 194.27s (T11-13) | - | 1 run seen (2026-12-27): Task 1 PASS (74.21s), Task 2 FAIL (28.65s), Task 3 PASS (76.17s), Task 5 FAIL (54.14s); Tasks 11/12/13 stopped after announcing next edit/search |
+| R3 | qwen2.5-coder:3b | Ollama | on | FAIL 0.0 | FAIL 0.0 | FAIL 0.0 | 20 (T11-13) | 25 (T11-13) | 0 | 196.54s (T11-13) | - | 1 run seen (2026-12-27): Task 11 edited `file_a.py` then emitted `<|im_start|>`; Task 12 triggered 3x `ARGS_REPAIRED` loop breaker (`stuck`); Task 13 ignored injected memory |
+| R4 | qwen2.5-coder-7b-q4 | llama.cpp | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Same quant as R2 (needs GGUF download) |
 | R5 | qwen2.5-coder:7b | Ollama | on | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | Repeat for the runtime comparison |
 
 Retry by class (per run, fill from `.butter/index.db` / the failure ledger):
