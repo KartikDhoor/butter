@@ -74,11 +74,17 @@ BUTTER_TUI_STYLE = Style.from_dict(
         "card-mode": "bg:#1c1c20 bold #60a5fa",
         "status": "bg:#111114 #71717a",
         "status-key": "bg:#111114 bold #e4e4e7",
-        "perm-header": "bg:#92400e bold #ffffff",
-        "perm-footer": "bg:#1f2937 #e5e7eb",
+        "perm-header": "bg:#1c1c20 bold #fbbf24",
+        "perm-bar": "bg:#1c1c20 bold #fbbf24",
+        "perm-body": "bg:#1c1c20 #e4e4e7",
+        "perm-btn-yes": "bg:#14532d bold #86efac",
+        "perm-btn-always": "bg:#1e3a8a bold #93c5fd",
+        "perm-btn-no": "bg:#7f1d1d bold #fca5a5",
+        "perm-btn-stop": "bg:#27272a bold #d4d4d8",
+        "perm-footer": "bg:#1c1c20 #a1a1aa",
         "diff-add": "bg:#052e16 #4ade80",
         "diff-del": "bg:#450a0a #f87171",
-        "diff-hunk": "#38bdf8",
+        "diff-hunk": "bg:#1c1c20 #38bdf8",
     }
 )
 
@@ -331,26 +337,29 @@ class TranscriptStore:
             return frags
 
     def render_permission_formatted(self) -> StyleAndTextTuples:
-        """Render inline unified diff / preview for the active PermissionNeeded."""
+        """Render an OpenCode-style inline diff permission card with clickable pill buttons."""
         with self._lock:
             req = self.pending_permission
         if req is None:
             return []
         frags: StyleAndTextTuples = [
-            (
-                "class:perm-header",
-                f" Permission Required ({req.risk.value.upper()}) — {req.tool_name} \n",
-            )
+            ("class:perm-bar", "┃ "),
+            ("class:perm-header", f"Permission Required · {req.tool_name} ({req.risk.value})\n"),
         ]
-        for line in req.preview.splitlines()[:30]:
+        for line in req.preview.splitlines()[:20]:
             if line.startswith("+") and not line.startswith("+++"):
+                frags.append(("class:perm-bar", "┃ "))
                 frags.append(("class:diff-add", f" {line}\n"))
             elif line.startswith("-") and not line.startswith("---"):
+                frags.append(("class:perm-bar", "┃ "))
                 frags.append(("class:diff-del", f" {line}\n"))
             elif line.startswith("@@"):
+                frags.append(("class:perm-bar", "┃ "))
                 frags.append(("class:diff-hunk", f" {line}\n"))
             else:
-                frags.append(("", f" {line}\n"))
+                frags.append(("class:perm-bar", "┃ "))
+                frags.append(("class:perm-body", f" {line}\n"))
+
         def _make_perm_click(c: PromptChoice) -> Callable[[Any], None]:
             def _on_click(mouse_event: Any) -> None:
                 evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
@@ -359,15 +368,17 @@ class TranscriptStore:
 
             return _on_click
 
-        frags.append(("class:perm-footer", " "))
-        for c, label in (
-            ("y", "[y] allow once"),
-            ("n", "[n] deny"),
-            ("a", "[a] always allow"),
-            ("x", "[x] deny and stop"),
-        ):
-            typed_c: PromptChoice = c  # type: ignore[assignment]
-            frags.append(("class:perm-footer", f" {label} ", _make_perm_click(typed_c)))
+        frags.append(("class:perm-bar", "┃ "))
+        buttons: tuple[tuple[PromptChoice, str, str], ...] = (
+            ("y", " [y] Allow once ", "class:perm-btn-yes"),
+            ("a", " [a] Always allow ", "class:perm-btn-always"),
+            ("n", " [n] Deny ", "class:perm-btn-no"),
+            ("x", " [x] Stop ", "class:perm-btn-stop"),
+        )
+        for choice, label, btn_style in buttons:
+            frags.append((btn_style, label, _make_perm_click(choice)))
+            frags.append(("class:perm-body", "  "))
+        frags.append(("class:perm-body", "\n"))
         return frags
 
 
@@ -601,10 +612,27 @@ def run_fullscreen_tui(
 
     def _palette_formatted() -> StyleAndTextTuples:
         rows = filter_palette_commands(slash_registry, input_area.text)
-        frags: StyleAndTextTuples = [("class:perm-header", " Command Palette (Ctrl+P close) \n")]
-        for usage, desc in rows[:12]:
-            frags.append(("class:tool", f"  {usage:<28} "))
-            frags.append(("", f"{desc}\n"))
+        frags: StyleAndTextTuples = [
+            ("class:perm-bar", "┃ "),
+            ("class:perm-header", "Command Palette (click to fill, Ctrl+P to close)\n"),
+        ]
+
+        def _make_pick(cmd_usage: str) -> Callable[[Any], None]:
+            cmd_head = cmd_usage.split()[0]
+
+            def _on_click(mouse_event: Any) -> None:
+                evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
+                if evt_name == "MOUSE_UP":
+                    input_area.text = f"{cmd_head} "
+                    palette_open["active"] = False
+                    app.invalidate()
+
+            return _on_click
+
+        for usage, desc in rows[:10]:
+            frags.append(("class:perm-bar", "┃ "))
+            frags.append(("class:tool", f" {usage:<26} ", _make_pick(usage)))
+            frags.append(("class:perm-body", f"{desc}\n", _make_pick(usage)))
         return frags
 
     def _trigger_select_session(sid: str) -> None:
@@ -702,16 +730,30 @@ def run_fullscreen_tui(
                 ]
             ),
             ConditionalContainer(
-                content=Window(
-                    content=FormattedTextControl(store.render_permission_formatted),
-                    wrap_lines=True,
+                content=VSplit(
+                    [
+                        Window(width=2),
+                        Window(
+                            content=FormattedTextControl(store.render_permission_formatted),
+                            wrap_lines=True,
+                            style="class:perm-body",
+                        ),
+                        Window(width=2),
+                    ]
                 ),
                 filter=has_perm,
             ),
             ConditionalContainer(
-                content=Window(
-                    content=FormattedTextControl(_palette_formatted),
-                    wrap_lines=True,
+                content=VSplit(
+                    [
+                        Window(width=2),
+                        Window(
+                            content=FormattedTextControl(_palette_formatted),
+                            wrap_lines=True,
+                            style="class:perm-body",
+                        ),
+                        Window(width=2),
+                    ]
                 ),
                 filter=is_palette,
             ),
