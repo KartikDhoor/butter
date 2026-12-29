@@ -654,6 +654,26 @@ class WriteFileTool(Tool):
         )
 
 
+def _apply_insert_line(
+    current_text: str, insert_line: Any, new_text: str
+) -> tuple[str | None, str | None]:
+    """Insert ``new_text`` before 1-indexed ``insert_line`` (or append at len+1)."""
+    if isinstance(insert_line, bool) or not isinstance(insert_line, int):
+        return None, "insert_line must be an integer."
+    lines = current_text.splitlines(keepends=True)
+    max_line = len(lines) + 1
+    if insert_line < 1 or insert_line > max_line:
+        return None, f"insert_line {insert_line} out of range (1..{max_line})."
+    inserted = new_text
+    if inserted and not inserted.endswith(("\n", "\r")):
+        inserted += "\n"
+    idx = insert_line - 1
+    if idx == len(lines) and lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] = lines[-1] + "\n"
+    updated_lines = [*lines[:idx], inserted, *lines[idx:]]
+    return "".join(updated_lines), None
+
+
 class EditFileTool(Tool):
     """Replace an exact text snippet in an existing file with backup and diff preview."""
 
@@ -681,6 +701,13 @@ class EditFileTool(Tool):
             "new_text": {
                 "type": "string",
                 "description": "Replacement text.",
+            },
+            "insert_line": {
+                "type": "integer",
+                "description": (
+                    "Optional 1-indexed line number to insert new_text before "
+                    "(use 1 for top of file) when old_text is empty."
+                ),
             },
         },
         "required": ["path", "old_text", "new_text"],
@@ -721,6 +748,7 @@ class EditFileTool(Tool):
         path_str = str(args.get("path", ""))
         old_text = str(args.get("old_text", ""))
         new_text = str(args.get("new_text", ""))
+        insert_line = args.get("insert_line")
 
         try:
             target = self.guard.resolve_inside(path_str)
@@ -733,7 +761,14 @@ class EditFileTool(Tool):
         if target.is_dir():
             return f"edit_file({relpath}): path is a directory"
         if not old_text:
-            return f"edit_file({relpath}): old_text is empty"
+            if insert_line is None:
+                return f"edit_file({relpath}): old_text is empty"
+            current_text = _read_text_preserving_newlines(target)
+            updated, err = _apply_insert_line(current_text, insert_line, new_text)
+            if err is not None or updated is None:
+                return f"edit_file({relpath}): {err}"
+            body = _render_unified_diff(relpath, current_text, updated)
+            return f"On disk: modified {_mtime_label(target)}\n{body}"
         body = self._preview_with_target(target, relpath, old_text, new_text)
         return f"On disk: modified {_mtime_label(target)}\n{body}"
 
@@ -742,6 +777,7 @@ class EditFileTool(Tool):
         path_str = str(args["path"])
         old_text = str(args["old_text"])
         new_text = str(args["new_text"])
+        insert_line = args.get("insert_line")
 
         target = self.guard.resolve_inside(path_str)
         if not target.exists():
@@ -751,8 +787,15 @@ class EditFileTool(Tool):
                 ok=False,
                 output=f"Path is a directory, not a file: '{path_str}'",
             )
-        if not old_text:
-            return ToolResult(ok=False, output="old_text must be non-empty.")
+        if not old_text and insert_line is None:
+            return ToolResult(
+                ok=False,
+                output=(
+                    "old_text must be non-empty (or pass insert_line=1 to insert at the top). "
+                    "To insert with old_text, anchor old_text on an existing line and include "
+                    "it in new_text."
+                ),
+            )
 
         stale = READ_STAMPS.stale_message(target)
         if stale:
@@ -760,43 +803,52 @@ class EditFileTool(Tool):
             return ToolResult(ok=False, output=f"Refused to edit '{path_str}': {stale}")
 
         current_text = _read_text_preserving_newlines(target)
-        resolution = resolve_edit_text(
-            current_text, old_text, new_text, self.fuzzy_threshold
-        )
-        if resolution.not_found:
-            output = f"old_text not found in '{path_str}'; re-read the file."
-            if resolution.nearest_region:
-                output += f"\n{resolution.nearest_region}"
-            return ToolResult(ok=False, output=output)
-        if resolution.ambiguous_count:
-            return ToolResult(
-                ok=False,
-                output=(
-                    f"old_text matches {resolution.ambiguous_count} places in "
-                    f"'{path_str}'; include more surrounding lines."
-                ),
+        updated_text: str
+        resolution: EditResolution | None = None
+        if not old_text and insert_line is not None:
+            inserted_text, insert_err = _apply_insert_line(current_text, insert_line, new_text)
+            if insert_err is not None or inserted_text is None:
+                return ToolResult(ok=False, output=insert_err or "Invalid insert_line.")
+            updated_text = inserted_text
+        else:
+            resolution = resolve_edit_text(
+                current_text, old_text, new_text, self.fuzzy_threshold
             )
-        assert resolution.updated_text is not None
+            if resolution.not_found:
+                output = f"old_text not found in '{path_str}'; re-read the file."
+                if resolution.nearest_region:
+                    output += f"\n{resolution.nearest_region}"
+                return ToolResult(ok=False, output=output)
+            if resolution.ambiguous_count:
+                return ToolResult(
+                    ok=False,
+                    output=(
+                        f"old_text matches {resolution.ambiguous_count} places in "
+                        f"'{path_str}'; include more surrounding lines."
+                    ),
+                )
+            assert resolution.updated_text is not None
+            updated_text = resolution.updated_text
 
         backup_entry = self.backup_store.create_backup(
             target,
             tool_name=self.name,
             task_id=self.backup_store.current_task_id(),
         )
-        _atomic_write_text(target, resolution.updated_text)
+        _atomic_write_text(target, updated_text)
 
         relpath = target.relative_to(self.guard.root).as_posix()
-        issue = check_syntax(target, resolution.updated_text)
+        issue = check_syntax(target, updated_text)
         if issue is not None:
             self.backup_store.discard_backup(backup_entry)
             READ_STAMPS.forget(target)
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue, backup_entry))
 
         self.backup_store.record_write(backup_entry, target)
-        READ_STAMPS.record_content(target, resolution.updated_text)
-        diff_str = _render_unified_diff(relpath, current_text, resolution.updated_text)
+        READ_STAMPS.record_content(target, updated_text)
+        diff_str = _render_unified_diff(relpath, current_text, updated_text)
         note = ""
-        if resolution.stage in ("trimmed", "fuzzy"):
+        if resolution is not None and resolution.stage in ("trimmed", "fuzzy"):
             percent = round((resolution.similarity or 0.0) * 100)
             note = FUZZY_NOTE.format(percent=percent) + "\n"
         return ToolResult(

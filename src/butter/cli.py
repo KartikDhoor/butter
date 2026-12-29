@@ -2678,20 +2678,17 @@ def _run_interactive_chat_impl(
             print("Goodbye!")
             break
 
-        handled, should_exit = slash_registry.dispatch(user_input)
+        handled, should_exit, unknown_cmds = slash_registry.dispatch_lines(user_input)
         if handled:
+            for cmd_name in unknown_cmds:
+                print(
+                    format_user_error(
+                        f"Unknown command '{cmd_name}'.",
+                        kind="unknown_slash_command",
+                    )
+                )
             if should_exit:
                 break
-            continue
-
-        if user_input.startswith("/"):
-            cmd_name = user_input.split()[0]
-            print(
-                format_user_error(
-                    f"Unknown command '{cmd_name}'.",
-                    kind="unknown_slash_command",
-                )
-            )
             continue
 
         if planner is not None and planner.mode == "always":

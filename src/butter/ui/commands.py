@@ -59,11 +59,35 @@ class SlashCommandRegistry:
         if not stripped.startswith("/"):
             return False, False
         head, _, rest = stripped.partition(" ")
+        if "\n" in head or "\r" in head:
+            lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+            if len(lines) == 1:
+                head, _, rest = lines[0].partition(" ")
+            else:
+                return False, False
         spec = self._commands.get(head.lower())
         if spec is None:
             return False, False
         result = spec.handler(rest.strip())
         return True, (result is False)
+
+    def dispatch_lines(self, raw_input: str) -> tuple[bool, bool, list[str]]:
+        """Dispatch single or multi-line slash commands when all non-empty lines start with '/'.
+
+        Returns ``(handled, should_exit, unknown_commands)``.
+        """
+        lines = [ln.strip() for ln in raw_input.splitlines() if ln.strip()]
+        if not lines or not all(ln.startswith("/") for ln in lines):
+            return False, False, []
+        unknown: list[str] = []
+        for line in lines:
+            handled, should_exit = self.dispatch(line)
+            if handled:
+                if should_exit:
+                    return True, True, unknown
+            else:
+                unknown.append(line.split()[0])
+        return True, False, unknown
 
     def format_help(self) -> str:
         """Return a formatted help listing for all registered commands."""

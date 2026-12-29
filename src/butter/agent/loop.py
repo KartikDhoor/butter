@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -104,6 +105,23 @@ class AgentResult:
 _LENGTH_FINISH_REASONS: frozenset[str] = frozenset(
     {"length", "max_tokens", "max_output_tokens"}
 )
+
+
+_EMPTY_FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*```\s*$")
+_NARRATION_CALL_RE = re.compile(
+    r"\b(?:I'll|I will|Let's|Let me)\s+(?:use|call|run)\s+(?:the\s+)?`?([a-z_][a-z0-9_]*)`?\b",
+    re.IGNORECASE,
+)
+
+
+def _should_nudge_tool_call(content: str, available_tools: set[str]) -> bool:
+    """Return True when a model emitted an empty code fence or narrated an unexecuted tool call."""
+    if not content:
+        return False
+    if _EMPTY_FENCE_RE.match(content):
+        return True
+    match = _NARRATION_CALL_RE.search(content)
+    return bool(match and match.group(1).lower() in available_tools)
 
 
 def _is_length_finish_reason(raw_reason: str | None) -> bool:
@@ -772,6 +790,7 @@ class Agent:
         consecutive_identical = 0
         last_call_signature: tuple[str, str] | None = None
         total_tool_calls = 0
+        narration_nudges = 0
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -867,6 +886,26 @@ class Agent:
             # 2. Check if model completed without tool calls
             if not assistant_msg.tool_calls:
                 raw_finish = chat_response.finish_reason
+                if (
+                    narration_nudges == 0
+                    and turn < self.config.max_turns
+                    and not _is_length_finish_reason(raw_finish)
+                    and _should_nudge_tool_call(
+                        assistant_msg.content,
+                        {t.name.lower() for t in tools},
+                    )
+                ):
+                    narration_nudges += 1
+                    self._record(
+                        Message(
+                            role="user",
+                            content=(
+                                "You did not emit a tool call. Call the tool now "
+                                "instead of describing it or printing an empty code block."
+                            ),
+                        )
+                    )
+                    continue
                 if _is_length_finish_reason(raw_finish):
                     notice = (
                         "Answer truncated: the model hit its output token limit "
