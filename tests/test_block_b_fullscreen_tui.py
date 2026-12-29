@@ -174,3 +174,13 @@ def test_copy_and_stop_buttons_render_in_transcript() -> None:
     bus.emit(PlanUpdated(steps=(("done", "Step 1"), ("active", "Step 2"), ("pending", "Step 3"))))
     assert len(store.plan_steps) == 3
     assert store.plan_steps[1] == ("active", "Step 2")
+
+    # Intermediate TaskFinished during an active step is suppressed; final summary renders
+    bus.emit(TaskFinished(reason="done", turns=1, tool_calls_count=0, text="Intermediate"))
+    assert "Intermediate" not in "".join(frag[1] for frag in store.render_formatted())
+
+    bus.emit(PlanUpdated(steps=(("done", "Step 1"), ("done", "Step 2"), ("done", "Step 3"))))
+    bus.emit(
+        TaskFinished(reason="done", turns=3, tool_calls_count=2, text="Final combined summary")
+    )
+    assert "Final combined summary" in "".join(frag[1] for frag in store.render_formatted())

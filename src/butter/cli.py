@@ -2768,9 +2768,12 @@ def _run_interactive_chat_impl(
 
         from butter.ui.fullscreen import FullScreenStatus, run_fullscreen_tui
 
+        research_mode = False
+
         def _tui_status() -> FullScreenStatus:
             pol = agent.executor.policy
-            m = pol.mode if isinstance(pol, PermissionEngine) else "ask"
+            pol_mode = pol.mode if isinstance(pol, PermissionEngine) else "ask"
+            m = "research" if research_mode else pol_mode
             pname = str(getattr(agent.provider, "name", provider_name))
             mname = str(getattr(agent.provider, "model", None) or model_name)
             pmode = planner.mode if planner is not None else "off"
@@ -2793,11 +2796,18 @@ def _run_interactive_chat_impl(
             )
 
         def _tui_cycle_mode() -> None:
+            nonlocal research_mode
             pol = agent.executor.policy
             if isinstance(pol, PermissionEngine):
-                order: tuple[PermissionMode, ...] = ("ask", "plan", "trusted", "locked")
-                cur = pol.mode if pol.mode in order else "ask"
-                pol.mode = order[(order.index(cur) + 1) % len(order)]
+                cycle = ("ask", "plan", "research", "trusted", "locked")
+                cur = "research" if research_mode else (pol.mode if pol.mode in cycle else "ask")
+                nxt = cycle[(cycle.index(cur) + 1) % len(cycle)]
+                if nxt == "research":
+                    research_mode = True
+                    pol.mode = "plan"
+                else:
+                    research_mode = False
+                    pol.mode = nxt  # type: ignore[assignment]
 
         active_cancel: threading.Event | None = None
 
@@ -2830,56 +2840,67 @@ def _run_interactive_chat_impl(
                 return should_exit
             active_cancel = threading.Event()
             try:
-                if planner is not None and planner.mode == "always":
+                is_planned = planner is not None and planner.mode == "always"
+                if is_planned or research_mode:
+                    import re
+
+                    from butter.core import Message
+                    from butter.ui.events import TaskFinished
                     from butter.ui.fullscreen import PlanUpdated
 
-                    plan_buf = StringIO()
-                    prev_p_out = sys.stdout
-                    sys.stdout = plan_buf
-                    try:
-                        plan_outcome = planner.plan_task(text)
-                    finally:
-                        sys.stdout = prev_p_out
-                    plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
                     steps: list[str] = []
-                    if plan_outcome.status in ("failed", "not-planned"):
-                        import re
-
-                        from butter.core import Message
-
-                        plan_resp = agent.provider.chat(
-                            messages=[
-                                Message(
-                                    role="user",
-                                    content=(
-                                        "Output ONLY 3 to 5 short numbered action steps "
-                                        "(format: '1. <action>'), one line each, NO code blocks "
-                                        f"and NO prose, for: {text}"
-                                    ),
-                                )
-                            ],
-                            tools=None,
-                            cancel=active_cancel,
-                        )
-                        local_plan = (plan_resp.message.content or "").strip()
-                        if local_plan:
-                            for ln in local_plan.splitlines():
-                                m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
-                                if m:
-                                    cleaned = m.group(1).strip().strip("*")
-                                    if cleaned:
-                                        steps.append(cleaned)
-                            steps = steps[:5]
-                    elif plan_msg:
-                        agent.event_bus.emit(ContextNotice(message=plan_msg))
+                    if research_mode and not is_planned:
+                        steps = [
+                            f"Inspect workspace files & memory for: {text}",
+                            f"Check relevant details/docs for: {text}",
+                            f"Synthesize findings for: {text}",
+                        ]
+                    else:
+                        plan_buf = StringIO()
+                        prev_p_out = sys.stdout
+                        sys.stdout = plan_buf
+                        try:
+                            assert planner is not None
+                            plan_outcome = planner.plan_task(text)
+                        finally:
+                            sys.stdout = prev_p_out
+                        plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
+                        if plan_outcome.status in ("failed", "not-planned"):
+                            plan_resp = agent.provider.chat(
+                                messages=[
+                                    Message(
+                                        role="user",
+                                        content=(
+                                            "Output ONLY 3 to 5 short numbered action steps "
+                                            "(format: '1. <action>'), one line each, "
+                                            f"NO code blocks and NO prose, for: {text}"
+                                        ),
+                                    )
+                                ],
+                                tools=None,
+                                cancel=active_cancel,
+                            )
+                            local_plan = (plan_resp.message.content or "").strip()
+                            if local_plan:
+                                for ln in local_plan.splitlines():
+                                    m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                                    if m:
+                                        cleaned = m.group(1).strip().strip("*")
+                                        if cleaned:
+                                            steps.append(cleaned)
+                                steps = steps[:5]
+                        elif plan_msg:
+                            agent.event_bus.emit(ContextNotice(message=plan_msg))
 
                     if steps:
+                        label = "research" if research_mode else "plan"
                         agent.event_bus.emit(
                             ContextNotice(
-                                message=f"[plan] {len(steps)} steps queued (see Plan sidebar)."
+                                message=f"[{label}] {len(steps)} steps queued (see Plan sidebar)."
                             )
                         )
                         statuses = ["pending"] * len(steps)
+                        total_tools = 0
                         for idx, step_text in enumerate(steps):
                             if active_cancel.is_set():
                                 break
@@ -2889,11 +2910,12 @@ def _run_interactive_chat_impl(
                                     steps=tuple(zip(statuses, steps, strict=True))
                                 )
                             )
-                            agent.run(
-                                f"Execute Step {idx + 1}/{len(steps)} now using tools: "
+                            step_res = agent.run(
+                                f"Execute Step {idx + 1}/{len(steps)} now: "
                                 f"{step_text}\nOverall goal: {text}",
                                 cancel_event=active_cancel,
                             )
+                            total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
                             if active_cancel.is_set():
                                 break
                             statuses[idx] = "done"
@@ -2904,7 +2926,29 @@ def _run_interactive_chat_impl(
                             )
                             agent.event_bus.emit(
                                 ContextNotice(
-                                    message=f"[plan] Step {idx + 1}/{len(steps)} completed."
+                                    message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                                )
+                            )
+                        if not active_cancel.is_set():
+                            final_resp = agent.provider.chat(
+                                messages=[
+                                    Message(
+                                        role="user",
+                                        content=(
+                                            "In one concise summary, report everything done "
+                                            f"and verified across {len(steps)} steps for: {text}"
+                                        ),
+                                    )
+                                ],
+                                tools=None,
+                                cancel=active_cancel,
+                            )
+                            agent.event_bus.emit(
+                                TaskFinished(
+                                    reason="done",
+                                    turns=len(steps),
+                                    tool_calls_count=total_tools,
+                                    text=(final_resp.message.content or "").strip() or "Done.",
                                 )
                             )
                     else:

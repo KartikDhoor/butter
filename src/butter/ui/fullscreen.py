@@ -275,12 +275,13 @@ class TranscriptStore:
             elif isinstance(event, TaskFinished):
                 self.busy = False
                 self.busy_label = ""
+                has_active_step = any(st == "active" for st, _ in self.plan_steps)
                 elapsed_txt = ""
                 if self._task_started_at is not None:
                     elapsed_s = max(0.0, time.monotonic() - self._task_started_at)
                     elapsed_txt = f"{elapsed_s:.1f}s"
                     self._task_started_at = None
-                if event.text:
+                if event.text and not has_active_step:
                     meta_parts = [p for p in (elapsed_txt, f"{event.turns} turn(s)") if p]
                     if event.tool_calls_count:
                         meta_parts.append(f"{event.tool_calls_count} tool(s)")
