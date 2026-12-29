@@ -221,6 +221,11 @@ class TranscriptStore:
                         )
                     )
 
+    def toggle_index(self, idx: int) -> None:
+        with self._lock:
+            if 0 <= idx < len(self.entries):
+                self.entries[idx].collapsed = not self.entries[idx].collapsed
+
     def toggle_kind(self, kind: str) -> bool:
         """Toggle collapsed state for all entries of ``kind`` (or latest if mixed)."""
         with self._lock:
@@ -257,14 +262,25 @@ class TranscriptStore:
                 )
                 return frags
             frags = [("", "\n")]
-            for entry in self.entries:
+            for idx, entry in enumerate(self.entries):
                 if entry.kind == "user":
                     frags.append(("class:user-bar", "  ┃ "))
                     frags.append(("class:user-card", f"{entry.body}\n\n"))
                 elif entry.kind in ("thinking", "tool"):
                     marker = "[+]" if entry.collapsed else "[-]"
                     style = "class:thinking" if entry.kind == "thinking" else "class:tool"
-                    frags.append((style, f"  {marker} {entry.title}\n"))
+
+                    def _make_toggle(i: int) -> Callable[[Any], None]:
+                        def _on_click(mouse_event: Any) -> None:
+                            evt_name = getattr(
+                                getattr(mouse_event, "event_type", None), "name", ""
+                            )
+                            if evt_name == "MOUSE_UP":
+                                self.toggle_index(i)
+
+                        return _on_click
+
+                    frags.append((style, f"  {marker} {entry.title}\n", _make_toggle(idx)))
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"      {ln}\n"))
@@ -313,12 +329,23 @@ class TranscriptStore:
                 frags.append(("class:diff-hunk", f" {line}\n"))
             else:
                 frags.append(("", f" {line}\n"))
-        frags.append(
-            (
-                "class:perm-footer",
-                " [y] allow once  [n] deny  [a] always allow  [x] deny and stop ",
-            )
-        )
+        def _make_perm_click(c: PromptChoice) -> Callable[[Any], None]:
+            def _on_click(mouse_event: Any) -> None:
+                evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
+                if evt_name == "MOUSE_UP":
+                    self.resolve_permission(c)
+
+            return _on_click
+
+        frags.append(("class:perm-footer", " "))
+        for c, label in (
+            ("y", "[y] allow once"),
+            ("n", "[n] deny"),
+            ("a", "[a] always allow"),
+            ("x", "[x] deny and stop"),
+        ):
+            typed_c: PromptChoice = c  # type: ignore[assignment]
+            frags.append(("class:perm-footer", f" {label} ", _make_perm_click(typed_c)))
         return frags
 
 
@@ -348,7 +375,6 @@ class FullScreenStatus:
 
     def render_card_meta(self) -> StyleAndTextTuples:
         return [
-            ("class:accent-bar", "┃ "),
             ("class:card-mode", f"{self.mode.capitalize()}"),
             (
                 "class:card-meta",
@@ -528,54 +554,60 @@ def run_fullscreen_tui(
             VSplit(
                 [
                     Window(width=2),
-                    HSplit(
+                    VSplit(
                         [
-                            Window(height=1, style="class:input-card"),
-                            VSplit(
-                                [
-                                    Window(
-                                        width=2,
-                                        content=FormattedTextControl(
-                                            [("class:accent-bar", "┃\n┃")]
-                                        ),
-                                    ),
-                                    FloatContainer(
-                                        content=input_area,
-                                        floats=[
-                                            Float(
-                                                left=0,
-                                                top=0,
-                                                content=ConditionalContainer(
-                                                    content=Window(
-                                                        height=1,
-                                                        content=FormattedTextControl(
-                                                            [
-                                                                (
-                                                                    "class:input-placeholder",
-                                                                    "Ask anything...",
-                                                                )
-                                                            ]
-                                                        ),
-                                                    ),
-                                                    filter=is_input_empty,
-                                                ),
-                                            )
-                                        ],
-                                    ),
-                                    Window(width=2, style="class:input-card"),
-                                ],
-                                height=2,
-                                style="class:input-card",
-                            ),
                             Window(
-                                height=1,
+                                width=2,
                                 content=FormattedTextControl(
-                                    lambda: status_fn().render_card_meta()
+                                    [("class:accent-bar", "┃\n┃\n┃\n┃\n┃")]
                                 ),
-                                style="class:input-card",
                             ),
-                            Window(height=1, style="class:input-card"),
-                        ]
+                            HSplit(
+                                [
+                                    Window(height=1, style="class:input-card"),
+                                    VSplit(
+                                        [
+                                            FloatContainer(
+                                                content=input_area,
+                                                floats=[
+                                                    Float(
+                                                        left=0,
+                                                        top=0,
+                                                        content=ConditionalContainer(
+                                                            content=Window(
+                                                                height=1,
+                                                                content=FormattedTextControl(
+                                                                    [
+                                                                        (
+                                                                            "class:input-placeholder",
+                                                                            "Ask anything...",
+                                                                        )
+                                                                    ]
+                                                                ),
+                                                            ),
+                                                            filter=is_input_empty,
+                                                        ),
+                                                    )
+                                                ],
+                                            ),
+                                            Window(width=2, style="class:input-card"),
+                                        ],
+                                        height=2,
+                                        style="class:input-card",
+                                    ),
+                                    Window(
+                                        height=1,
+                                        content=FormattedTextControl(
+                                            lambda: status_fn().render_card_meta()
+                                        ),
+                                        style="class:input-card",
+                                    ),
+                                    Window(height=1, style="class:input-card"),
+                                ]
+                            ),
+                        ],
+                        height=5,
+                        style="class:input-card",
                     ),
                     Window(width=2),
                 ]

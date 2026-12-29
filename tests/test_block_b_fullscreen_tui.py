@@ -45,7 +45,7 @@ def test_transcript_store_collapses_thinking_and_shows_command_snippet() -> None
     bus.emit(ContextNotice(message="Compacted 4 turns"))
     bus.emit(TaskFinished(reason="done", turns=1, tool_calls_count=1, text="Done."))
 
-    rendered = "".join(txt for _, txt in store.render_formatted())
+    rendered = "".join(frag[1] for frag in store.render_formatted())
     # Thinking and Tool start collapsed; run_command snippet is visible inline
     assert "[+] Thinking" in rendered
     assert "[+] run_command (ok): Hello, world!" in rendered
@@ -56,7 +56,7 @@ def test_transcript_store_collapses_thinking_and_shows_command_snippet() -> None
     # Toggle Thinking & Tools expanded
     assert store.toggle_kind("thinking") is True
     assert store.toggle_kind("tool") is True
-    expanded = "".join(txt for _, txt in store.render_formatted())
+    expanded = "".join(frag[1] for frag in store.render_formatted())
     assert "[-] Thinking" in expanded
     assert "Let's run python app/main.py" in expanded
     assert "[-] run_command (ok): Hello, world!" in expanded
@@ -74,7 +74,7 @@ def test_permission_inline_diff_and_reply_queue() -> None:
     )
     store.handle_event(req)
     frags = store.render_permission_formatted()
-    styles = {style for style, _ in frags}
+    styles = {frag[0] for frag in frags}
     assert "class:diff-add" in styles
     assert "class:diff-hunk" in styles
     assert store.resolve_permission("y") is True

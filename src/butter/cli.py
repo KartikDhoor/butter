@@ -2813,14 +2813,36 @@ def _run_interactive_chat_impl(
         def _tui_new_session() -> None:
             _cmd_clear("")
 
-        run_fullscreen_tui(
-            event_bus=agent.event_bus,
-            slash_registry=slash_registry,
-            on_submit=_tui_submit,
-            status_fn=_tui_status,
-            on_cycle_mode=_tui_cycle_mode,
-            on_new_session=_tui_new_session,
-        )
+        from queue import Queue
+
+        from butter.ui.events import PermissionNeeded
+
+        prev_prompt_fn = agent.executor.prompt_fn
+
+        def _tui_prompt_fn(req: NeedsAsk) -> PromptChoice:
+            reply_q: Queue[PromptChoice] = Queue()
+            agent.event_bus.emit(
+                PermissionNeeded(
+                    preview=req.preview,
+                    risk=req.risk,
+                    tool_name=req.tool_name,
+                    reply=reply_q,
+                )
+            )
+            return reply_q.get()
+
+        agent.executor.prompt_fn = _tui_prompt_fn
+        try:
+            run_fullscreen_tui(
+                event_bus=agent.event_bus,
+                slash_registry=slash_registry,
+                on_submit=_tui_submit,
+                status_fn=_tui_status,
+                on_cycle_mode=_tui_cycle_mode,
+                on_new_session=_tui_new_session,
+            )
+        finally:
+            agent.executor.prompt_fn = prev_prompt_fn
         return 0
 
     pending_editor_context = editor_context

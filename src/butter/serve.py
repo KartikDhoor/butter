@@ -13,7 +13,7 @@ from queue import Empty, Queue
 from typing import Any
 
 from butter import __version__
-from butter.permissions import PermissionEngine, PromptChoice
+from butter.permissions import NeedsAsk, PermissionEngine, PromptChoice
 from butter.ui.events import (
     ContextNotice,
     Event,
@@ -100,8 +100,23 @@ class ServeState:
         self._pending_permissions: dict[str, PermissionNeeded] = {}
         self._task_running = False
         self._unsub = agent.event_bus.subscribe(self._on_event)
+        self._prev_prompt_fn = agent.executor.prompt_fn
+        agent.executor.prompt_fn = self._prompt_via_event_bus
+
+    def _prompt_via_event_bus(self, req: NeedsAsk) -> PromptChoice:
+        reply_q: Queue[PromptChoice] = Queue()
+        self.agent.event_bus.emit(
+            PermissionNeeded(
+                preview=req.preview,
+                risk=req.risk,
+                tool_name=req.tool_name,
+                reply=reply_q,
+            )
+        )
+        return reply_q.get()
 
     def close(self) -> None:
+        self.agent.executor.prompt_fn = self._prev_prompt_fn
         self._unsub()
 
     def _on_event(self, event: Event) -> None:
