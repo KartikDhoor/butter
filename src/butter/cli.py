@@ -2810,12 +2810,16 @@ def _run_interactive_chat_impl(
             agent.run(text)
             return False
 
+        def _tui_new_session() -> None:
+            _cmd_clear("")
+
         run_fullscreen_tui(
             event_bus=agent.event_bus,
             slash_registry=slash_registry,
             on_submit=_tui_submit,
             status_fn=_tui_status,
             on_cycle_mode=_tui_cycle_mode,
+            on_new_session=_tui_new_session,
         )
         return 0
 

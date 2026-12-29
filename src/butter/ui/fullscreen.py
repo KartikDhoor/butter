@@ -48,6 +48,11 @@ BUTTER_LOGO_LINES: tuple[str, ...] = (
 
 BUTTER_TUI_STYLE = Style.from_dict(
     {
+        "tab-bar": "bg:#141417 #a1a1aa",
+        "tab-active": "bg:#1c1c20 bold #f4f4f5",
+        "tab-plus": "bg:#141417 bold #fbbf24",
+        "sidebar": "bg:#141417 #a1a1aa",
+        "sidebar-title": "bg:#141417 bold #f4f4f5",
         "logo": "bold #fbbf24",
         "logo-sub": "#71717a",
         "muted": "#71717a",
@@ -109,6 +114,14 @@ class TranscriptStore:
         self._busy_started_at: float | None = None
         self._lock = threading.Lock()
 
+    def clear(self) -> None:
+        with self._lock:
+            self.entries.clear()
+            self._active_thinking_idx = None
+            self._task_started_at = None
+            self._busy_started_at = None
+            self.busy = False
+            self.busy_label = ""
     def add_user(self, text: str) -> None:
         with self._lock:
             self._task_started_at = time.monotonic()
@@ -243,26 +256,27 @@ class TranscriptStore:
                     )
                 )
                 return frags
-            frags = []
+            frags = [("", "\n")]
             for entry in self.entries:
                 if entry.kind == "user":
-                    frags.append(("class:user-bar", "┃ "))
+                    frags.append(("class:user-bar", "  ┃ "))
                     frags.append(("class:user-card", f"{entry.body}\n\n"))
                 elif entry.kind in ("thinking", "tool"):
                     marker = "[+]" if entry.collapsed else "[-]"
                     style = "class:thinking" if entry.kind == "thinking" else "class:tool"
-                    frags.append((style, f"{marker} {entry.title}\n"))
+                    frags.append((style, f"  {marker} {entry.title}\n"))
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
-                            frags.append(("class:body-dim", f"    {ln}\n"))
+                            frags.append(("class:body-dim", f"      {ln}\n"))
                     frags.append(("", "\n"))
                 elif entry.kind == "notice":
-                    frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
+                    frags.append(("class:notice", f"  [notice] {entry.body}\n\n"))
                 else:
-                    frags.append(("class:assistant-label", "Butter:\n"))
-                    frags.append(("", f"{entry.body}\n"))
+                    frags.append(("class:assistant-label", "  Butter:\n"))
+                    for ln in entry.body.splitlines() or [""]:
+                        frags.append(("", f"  {ln}\n"))
                     if entry.title and entry.title != "Butter":
-                        frags.append(("class:muted", f"{entry.title}\n"))
+                        frags.append(("class:muted", f"  {entry.title}\n"))
                     frags.append(("", "\n"))
             if self.busy:
                 elapsed = ""
@@ -273,7 +287,7 @@ class TranscriptStore:
                 frags.append(
                     (
                         "class:busy",
-                        f"{frames[frame_idx]} {self.busy_label or 'Thinking'}...{elapsed}\n",
+                        f"  {frames[frame_idx]} {self.busy_label or 'Thinking'}...{elapsed}\n",
                     )
                 )
             return frags
@@ -346,7 +360,9 @@ class FullScreenStatus:
     def render(self) -> StyleAndTextTuples:
         ws = self.workspace or "."
         return [
-            ("class:status", f" {ws}   "),
+            ("class:status", f"  {ws}   "),
+            ("class:status-key", "ctrl+n"),
+            ("class:status", " new   "),
             ("class:status-key", "shift+tab"),
             ("class:status", " mode   "),
             ("class:status-key", "ctrl+p"),
@@ -365,6 +381,7 @@ def run_fullscreen_tui(
     on_submit: Callable[[str], bool],
     status_fn: Callable[[], FullScreenStatus],
     on_cycle_mode: Callable[[], None] | None = None,
+    on_new_session: Callable[[], None] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
@@ -390,6 +407,18 @@ def run_fullscreen_tui(
     def _exit(event: Any) -> None:
         store.resolve_permission("x")
         event.app.exit()
+
+    def _trigger_new_session() -> None:
+        if store.busy:
+            return
+        store.clear()
+        if on_new_session is not None:
+            on_new_session()
+        app.invalidate()
+
+    @kb.add("c-n")
+    def _new_session_key(event: Any) -> None:
+        _trigger_new_session()
 
     @kb.add("s-tab")
     def _cycle_mode(event: Any) -> None:
@@ -449,63 +478,123 @@ def run_fullscreen_tui(
             frags.append(("", f"{desc}\n"))
         return frags
 
-    layout = Layout(
-        HSplit(
-            [
-                Window(
-                    content=FormattedTextControl(store.render_formatted),
+    def _top_bar_formatted() -> StyleAndTextTuples:
+        def _plus_mouse(mouse_event: Any) -> None:
+            if getattr(getattr(mouse_event, "event_type", None), "name", "") == "MOUSE_UP":
+                _trigger_new_session()
+
+        return [
+            ("class:tab-active", "  Butter Session  "),
+            ("class:tab-plus", " + ", _plus_mouse),
+            ("class:tab-bar", "  (new session: + or Ctrl+N) "),
+        ]
+
+    def _sidebar_formatted() -> StyleAndTextTuples:
+        st = status_fn()
+        return [
+            ("class:sidebar-title", " Session\n\n"),
+            ("class:sidebar-title", " Context\n"),
+            ("class:sidebar", f" {st.tokens_text}\n"),
+            ("class:sidebar", f" mode: {st.mode}\n"),
+            ("class:sidebar", f" model: {st.model}\n"),
+            ("class:sidebar", f" planner: {st.planner_mode}\n"),
+        ]
+
+    main_column = HSplit(
+        [
+            Window(
+                height=1,
+                content=FormattedTextControl(_top_bar_formatted),
+                style="class:tab-bar",
+            ),
+            Window(
+                content=FormattedTextControl(store.render_formatted),
+                wrap_lines=True,
+            ),
+            ConditionalContainer(
+                content=Window(
+                    content=FormattedTextControl(store.render_permission_formatted),
                     wrap_lines=True,
                 ),
-                ConditionalContainer(
-                    content=Window(
-                        content=FormattedTextControl(store.render_permission_formatted),
-                        wrap_lines=True,
-                    ),
-                    filter=has_perm,
+                filter=has_perm,
+            ),
+            ConditionalContainer(
+                content=Window(
+                    content=FormattedTextControl(_palette_formatted),
+                    wrap_lines=True,
                 ),
-                ConditionalContainer(
-                    content=Window(
-                        content=FormattedTextControl(_palette_formatted),
-                        wrap_lines=True,
-                    ),
-                    filter=is_palette,
-                ),
-                VSplit(
-                    [
-                        Window(
-                            width=2,
-                            content=FormattedTextControl([("class:accent-bar", "┃\n┃")]),
-                        ),
-                        FloatContainer(
-                            content=input_area,
-                            floats=[
-                                Float(
-                                    left=0,
-                                    top=0,
-                                    content=ConditionalContainer(
-                                        content=Window(
-                                            height=1,
-                                            content=FormattedTextControl(
-                                                [("class:input-placeholder", "Ask anything...")]
-                                            ),
+                filter=is_palette,
+            ),
+            VSplit(
+                [
+                    Window(width=2),
+                    HSplit(
+                        [
+                            Window(height=1, style="class:input-card"),
+                            VSplit(
+                                [
+                                    Window(
+                                        width=2,
+                                        content=FormattedTextControl(
+                                            [("class:accent-bar", "┃\n┃")]
                                         ),
-                                        filter=is_input_empty,
                                     ),
-                                )
-                            ],
-                        ),
-                    ],
-                    height=2,
-                    style="class:input-card",
-                ),
+                                    FloatContainer(
+                                        content=input_area,
+                                        floats=[
+                                            Float(
+                                                left=0,
+                                                top=0,
+                                                content=ConditionalContainer(
+                                                    content=Window(
+                                                        height=1,
+                                                        content=FormattedTextControl(
+                                                            [
+                                                                (
+                                                                    "class:input-placeholder",
+                                                                    "Ask anything...",
+                                                                )
+                                                            ]
+                                                        ),
+                                                    ),
+                                                    filter=is_input_empty,
+                                                ),
+                                            )
+                                        ],
+                                    ),
+                                    Window(width=2, style="class:input-card"),
+                                ],
+                                height=2,
+                                style="class:input-card",
+                            ),
+                            Window(
+                                height=1,
+                                content=FormattedTextControl(
+                                    lambda: status_fn().render_card_meta()
+                                ),
+                                style="class:input-card",
+                            ),
+                            Window(height=1, style="class:input-card"),
+                        ]
+                    ),
+                    Window(width=2),
+                ]
+            ),
+            Window(
+                height=1,
+                content=FormattedTextControl(lambda: status_fn().render()),
+            ),
+        ]
+    )
+
+    layout = Layout(
+        VSplit(
+            [
+                main_column,
                 Window(
-                    height=1,
-                    content=FormattedTextControl(lambda: status_fn().render_card_meta()),
-                    style="class:input-card",
-                ),
-                Window(
-                    height=1,
-                    content=FormattedTextControl(lambda: status_fn().render()),
+                    width=26,
+                    content=FormattedTextControl(_sidebar_formatted),
+                    style="class:sidebar",
                 ),
             ]
         ),
@@ -517,7 +606,7 @@ def run_fullscreen_tui(
         key_bindings=kb,
         style=BUTTER_TUI_STYLE,
         full_screen=True,
-        mouse_support=False,
+        mouse_support=True,
     )
     stop_ticker = threading.Event()
 
