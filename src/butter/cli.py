@@ -2497,6 +2497,29 @@ def _run_interactive_chat_impl(
         for notice in resumed_new.notices:
             print(f"[session] {notice}")
 
+    def _cmd_connect(arg: str) -> None:
+        from butter.providers.keys import save_secret
+
+        target = arg.strip().lower()
+        if not target:
+            target = read_input(
+                "Provider to connect (gemini / deepseek / openai / tavily / exa): "
+            ).strip().lower()
+        if not target:
+            print("Usage: /connect <provider>")
+            return
+        key_fn = key_input_fn if key_input_fn is not None else getpass.getpass
+        secret = key_fn(f"API key for '{target}' (hidden): ").strip()
+        if not secret:
+            print(f"[connect] No key entered for '{target}'.")
+            return
+        dest = save_secret(target, secret)
+        print(f"[connect] Saved '{target}' key to {dest} (never echoed).")
+        if target in ("tavily", "exa"):
+            web_tool = agent.executor.registry.get("web_search")
+            if web_tool is not None and hasattr(web_tool, f"{target}_api_key"):
+                setattr(web_tool, f"{target}_api_key", secret)
+
     def _cmd_sessions(_arg: str) -> None:
         summaries = store.list_session_summaries(limit=20)
         print(format_sessions_list(summaries, live.session_id, agent.workspace_root))
@@ -2623,6 +2646,12 @@ def _run_interactive_chat_impl(
     )
     slash_registry.register(
         "/provider", "/provider [name]", "Show or switch provider", _cmd_provider
+    )
+    slash_registry.register(
+        "/connect",
+        "/connect [provider]",
+        "Save an API key for a cloud or search provider",
+        _cmd_connect,
     )
     slash_registry.register("/model", "/model [name]", "Show or switch model", _cmd_model)
     slash_registry.register("/models", "/models", "List active model and presets", _cmd_models)
@@ -3473,6 +3502,22 @@ def main(argv: list[str] | None = None) -> int:
             print(text)
             return doctor_exit_code(report)
 
+        if args.task == "auth":
+            from butter.providers.keys import list_auth_statuses
+
+            extra = [str(x).lower() for x in args.extra]
+            sub = extra[0] if extra else "list"
+            if sub != "list":
+                print("Usage: butter auth list", file=sys.stderr)
+                return 2
+            print("Butter Auth Status (no Butter account or login required):")
+            for row in list_auth_statuses():
+                print(
+                    f"  {row['provider']:<12} {row['kind']:<10} "
+                    f"{row['status']:<16} ({row['source']})"
+                )
+            return 0
+
         if loaded_cfg.config.offline and loaded_cfg.config.planner_mode != "off":
             print(
                 "Offline mode: planner mode "
@@ -3513,7 +3558,31 @@ def main(argv: list[str] | None = None) -> int:
         t_cfg_done = time.perf_counter()
         llama_base_url: str | None = args.base_url
         llama_api_key: str | None = None
-        if provider_name.strip().lower() == "llama" and args.base_url is None:
+        if (
+            provider_name.strip().lower() == "ollama"
+            and args.base_url is None
+            and not os.environ.get("BUTTER_NO_AUTOSTART")
+        ):
+            from butter.providers.runtime_autostart import ensure_local_runtime
+
+            rt = ensure_local_runtime(
+                loaded_cfg.config.ollama_url,
+                log_ws,
+                models_dir=(
+                    Path(loaded_cfg.config.llama_models_dir)
+                    if loaded_cfg.config.llama_models_dir
+                    else None
+                ),
+            )
+            if rt.started_ollama and rt.message:
+                print(f"[runtime] {rt.message}")
+            elif rt.backend == "llama-server" and rt.llama_manager is not None:
+                server = rt.llama_manager
+                provider_name = "llama"
+                llama_base_url = rt.base_url
+                llama_api_key = server.api_key or None
+                print(f"[runtime] {rt.message}")
+        if provider_name.strip().lower() == "llama" and args.base_url is None and server is None:
             try:
                 server = _start_llama_runtime(loaded_cfg.config, log_ws)
             except LlamaServerMissing as exc:
