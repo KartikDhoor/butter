@@ -98,3 +98,13 @@ def test_palette_filter_and_status_bar() -> None:
     assert "ollama:qwen2.5-coder:7b" in meta_text
     assert "D:/ggggggg" in bar_text
     assert "shift+tab" in bar_text
+
+
+def test_transcript_store_load_history_replaces_view() -> None:
+    store = TranscriptStore()
+    store.add_user("old")
+    store.load_history([("user", "prev question"), ("assistant", "prev answer")])
+    rendered = "".join(frag[1] for frag in store.render_formatted())
+    assert "old" not in rendered
+    assert "prev question" in rendered
+    assert "prev answer" in rendered

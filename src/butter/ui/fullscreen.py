@@ -116,6 +116,27 @@ class TranscriptStore:
         self._busy_started_at: float | None = None
         self._lock = threading.Lock()
 
+    def load_history(self, history: list[tuple[str, str]]) -> None:
+        """Replace visible transcript with user/assistant turns from a resumed session."""
+        with self._lock:
+            self.entries.clear()
+            self._active_thinking_idx = None
+            self._task_started_at = None
+            self._busy_started_at = None
+            self.busy = False
+            self.busy_label = ""
+            for role, content in history:
+                if role == "user":
+                    self.entries.append(
+                        TranscriptEntry(kind="user", title="You", body=content, collapsed=False)
+                    )
+                elif role == "assistant":
+                    self.entries.append(
+                        TranscriptEntry(
+                            kind="assistant", title="Butter", body=content, collapsed=False
+                        )
+                    )
+
     def clear(self) -> None:
         with self._lock:
             self.entries.clear()
@@ -409,6 +430,8 @@ def run_fullscreen_tui(
     status_fn: Callable[[], FullScreenStatus],
     on_cycle_mode: Callable[[], None] | None = None,
     on_new_session: Callable[[], None] | None = None,
+    sessions_fn: Callable[[], list[tuple[str, str, bool]]] | None = None,
+    on_select_session: Callable[[str], list[tuple[str, str]]] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
@@ -539,16 +562,42 @@ def run_fullscreen_tui(
             frags.append(("", f"{desc}\n"))
         return frags
 
+    def _trigger_select_session(sid: str) -> None:
+        if store.busy or on_select_session is None:
+            return
+        history = on_select_session(sid)
+        store.load_history(history)
+        scroll_state["follow"] = True
+        app.renderer.clear()
+        app.invalidate()
+
     def _top_bar_formatted() -> StyleAndTextTuples:
         def _plus_mouse(mouse_event: Any) -> None:
             if getattr(getattr(mouse_event, "event_type", None), "name", "") == "MOUSE_UP":
                 _trigger_new_session()
 
-        return [
-            ("class:tab-active", "  Butter Session  "),
-            ("class:tab-plus", " + ", _plus_mouse),
-            ("class:tab-bar", "  (new session: + or Ctrl+N) "),
-        ]
+        tabs = sessions_fn() if sessions_fn is not None else []
+        if not tabs:
+            return [
+                ("class:tab-active", "  Butter Session  "),
+                ("class:tab-plus", " + ", _plus_mouse),
+                ("class:tab-bar", "  (new: + or Ctrl+N) "),
+            ]
+        frags: StyleAndTextTuples = []
+        for sid, label, is_active in tabs:
+            def _make_tab_click(target_id: str) -> Callable[[Any], None]:
+                def _on_click(mouse_event: Any) -> None:
+                    evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
+                    if evt_name == "MOUSE_UP":
+                        _trigger_select_session(target_id)
+
+                return _on_click
+
+            style = "class:tab-active" if is_active else "class:tab-bar"
+            frags.append((style, f" {label} ", _make_tab_click(sid)))
+            frags.append(("class:tab-bar", " "))
+        frags.append(("class:tab-plus", " + ", _plus_mouse))
+        return frags
 
     def _sidebar_formatted() -> StyleAndTextTuples:
         st = status_fn()

@@ -2441,8 +2441,9 @@ def _run_interactive_chat_impl(
             print("[context] Nothing to compact yet.")
 
     def _cmd_clear(_arg: str) -> None:
-        nonlocal live
+        nonlocal live, session_id
         new_id = store.create_session_id()
+        session_id = new_id
         agent.messages = []
         live = LiveSession(
             store,
@@ -2848,6 +2849,35 @@ def _run_interactive_chat_impl(
             )
             return reply_q.get()
 
+        def _tui_sessions() -> list[tuple[str, str, bool]]:
+            summaries = store.list_session_summaries(limit=4)
+            out: list[tuple[str, str, bool]] = []
+            for s in summaries:
+                sid = str(s.id)
+                label = (s.title[:14].strip() if s.title else "") or s.short_id
+                out.append((sid, label, sid == live.session_id))
+            if not any(active for _, _, active in out):
+                cur = str(live.session_id)
+                out.insert(0, (cur, cur[-6:] if len(cur) > 6 else cur, True))
+            return out[:4]
+
+        def _tui_select_session(target_id: str) -> list[tuple[str, str]]:
+            buf = StringIO()
+            prev_out = sys.stdout
+            sys.stdout = buf
+            try:
+                _cmd_resume(target_id)
+            finally:
+                sys.stdout = prev_out
+            msg = buf.getvalue().strip()
+            if msg:
+                agent.event_bus.emit(ContextNotice(message=msg))
+            return [
+                (m.role, m.content)
+                for m in agent.messages
+                if m.role in ("user", "assistant") and m.content
+            ]
+
         agent.executor.prompt_fn = _tui_prompt_fn
         try:
             run_fullscreen_tui(
@@ -2857,6 +2887,8 @@ def _run_interactive_chat_impl(
                 status_fn=_tui_status,
                 on_cycle_mode=_tui_cycle_mode,
                 on_new_session=_tui_new_session,
+                sessions_fn=_tui_sessions,
+                on_select_session=_tui_select_session,
             )
         finally:
             agent.executor.prompt_fn = prev_prompt_fn
