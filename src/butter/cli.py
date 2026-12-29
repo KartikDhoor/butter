@@ -2336,6 +2336,11 @@ def _run_interactive_chat_impl(
         handle_mode_command(agent, arg, planner=planner)
 
     def _cmd_planner(arg: str) -> None:
+        sub = arg.strip().lower()
+        if planner is not None and sub in ("on", "off"):
+            planner.mode = "always" if sub == "on" else "off"
+            print(f"[planner] mode: {planner.mode}")
+            return
         handle_planner_command(planner, arg)
 
     def _cmd_plan(arg: str) -> None:
@@ -2825,7 +2830,42 @@ def _run_interactive_chat_impl(
                 return should_exit
             active_cancel = threading.Event()
             try:
-                agent.run(text, cancel_event=active_cancel)
+                task_prompt = text
+                if planner is not None and planner.mode == "always":
+                    plan_buf = StringIO()
+                    prev_p_out = sys.stdout
+                    sys.stdout = plan_buf
+                    try:
+                        plan_outcome = planner.plan_task(text)
+                    finally:
+                        sys.stdout = prev_p_out
+                    plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
+                    if plan_outcome.status in ("failed", "not-planned"):
+                        # Local fallback plan using the active local model (no cloud key needed).
+                        from butter.core import Message
+
+                        plan_resp = agent.provider.chat(
+                            messages=[
+                                Message(
+                                    role="user",
+                                    content=(
+                                        "Write a brief numbered step-by-step plan "
+                                        f"(max 5 steps) for: {text}"
+                                    ),
+                                )
+                            ],
+                            tools=None,
+                            cancel=active_cancel,
+                        )
+                        local_plan = (plan_resp.message.content or "").strip()
+                        if local_plan:
+                            agent.event_bus.emit(
+                                ContextNotice(message=f"[local plan]\n{local_plan}")
+                            )
+                            task_prompt = f"Follow this plan:\n{local_plan}\n\nTask: {text}"
+                    elif plan_msg:
+                        agent.event_bus.emit(ContextNotice(message=plan_msg))
+                agent.run(task_prompt, cancel_event=active_cancel)
             finally:
                 active_cancel = None
             return False
@@ -2950,6 +2990,12 @@ def _run_interactive_chat_impl(
                 agent.event_bus.emit(ContextNotice(message=msg))
             return True
 
+        def _tui_toggle_planner() -> None:
+            if planner is None:
+                return
+            planner.mode = "off" if planner.mode != "off" else "always"
+            agent.event_bus.emit(ContextNotice(message=f"[planner] mode: {planner.mode}"))
+
         agent.executor.prompt_fn = _tui_prompt_fn
         try:
             run_fullscreen_tui(
@@ -2965,6 +3011,7 @@ def _run_interactive_chat_impl(
                 on_select_model=_tui_select_model,
                 on_save_key=_tui_save_key,
                 on_stop=_tui_stop,
+                on_toggle_planner=_tui_toggle_planner,
             )
         finally:
             agent.executor.prompt_fn = prev_prompt_fn

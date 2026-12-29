@@ -529,14 +529,20 @@ class FullScreenStatus:
     workspace: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
-    def render_card_meta(self) -> StyleAndTextTuples:
+    def render_card_meta(
+        self, on_planner_click: Callable[[Any], None] | None = None
+    ) -> StyleAndTextTuples:
+        p_label = "on" if self.planner_mode != "off" else "off"
+        p_frag: Any = (
+            ("class:card-mode", f"planner: {p_label}", on_planner_click)
+            if on_planner_click is not None
+            else ("class:card-meta", f"planner: {p_label}")
+        )
         return [
             ("class:card-mode", f"{self.mode.capitalize()}"),
-            (
-                "class:card-meta",
-                f"  ·  {self.provider}:{self.model}  ·  "
-                f"planner: {self.planner_mode}  ·  {self.tokens_text}",
-            ),
+            ("class:card-meta", f"  ·  {self.provider}:{self.model}  ·  "),
+            p_frag,
+            ("class:card-meta", f"  ·  {self.tokens_text}"),
         ]
 
     def render(self) -> StyleAndTextTuples:
@@ -628,6 +634,7 @@ def run_fullscreen_tui(
     on_select_model: Callable[[ModelChoice], bool] | None = None,
     on_save_key: Callable[[str, str], str] | None = None,
     on_stop: Callable[[], None] | None = None,
+    on_toggle_planner: Callable[[], None] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
@@ -794,9 +801,12 @@ def run_fullscreen_tui(
             if on_cycle_mode is not None:
                 on_cycle_mode()
         elif act.action_id == "planner_toggle":
-            cur = status_fn().planner_mode
-            nxt = "off" if cur != "off" else "auto"
-            on_submit(f"/mode planner {nxt}")
+            if on_toggle_planner is not None:
+                on_toggle_planner()
+            else:
+                cur = status_fn().planner_mode
+                nxt = "off" if cur != "off" else "on"
+                on_submit(f"/planner {nxt}")
         elif act.action_id.startswith("slash:"):
             cmd = act.action_id[len("slash:") :]
             if cmd == "/clear":
@@ -1198,7 +1208,19 @@ def run_fullscreen_tui(
                                     Window(
                                         height=1,
                                         content=FormattedTextControl(
-                                            lambda: status_fn().render_card_meta()
+                                            lambda: status_fn().render_card_meta(
+                                                on_planner_click=lambda me: (
+                                                    on_toggle_planner()
+                                                    if on_toggle_planner is not None
+                                                    and getattr(
+                                                        getattr(me, "event_type", None),
+                                                        "name",
+                                                        "",
+                                                    )
+                                                    == "MOUSE_UP"
+                                                    else None
+                                                )
+                                            )
                                         ),
                                         style="class:input-card",
                                     ),
