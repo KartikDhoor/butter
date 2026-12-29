@@ -29,6 +29,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
 from butter.permissions import PromptChoice
+from butter.providers.discovery import ModelChoice
 from butter.ui.commands import SlashCommandRegistry
 from butter.ui.events import (
     ContextNotice,
@@ -82,6 +83,8 @@ BUTTER_TUI_STYLE = Style.from_dict(
         "perm-btn-no": "bg:#7f1d1d bold #fca5a5",
         "perm-btn-stop": "bg:#27272a bold #d4d4d8",
         "perm-footer": "bg:#1c1c20 #a1a1aa",
+        "palette-sel": "bg:#1e3a8a bold #ffffff",
+        "palette-group": "bg:#1c1c20 bold #71717a",
         "diff-add": "bg:#052e16 #4ade80",
         "diff-del": "bg:#450a0a #f87171",
         "diff-hunk": "bg:#1c1c20 #38bdf8",
@@ -344,6 +347,8 @@ class TranscriptStore:
             return []
         frags: StyleAndTextTuples = [
             ("class:perm-bar", "┃ "),
+            ("class:perm-body", "\n"),
+            ("class:perm-bar", "┃ "),
             ("class:perm-header", f"Permission Required · {req.tool_name} ({req.risk.value})\n"),
         ]
         for line in req.preview.splitlines()[:20]:
@@ -379,7 +384,51 @@ class TranscriptStore:
             frags.append((btn_style, label, _make_perm_click(choice)))
             frags.append(("class:perm-body", "  "))
         frags.append(("class:perm-body", "\n"))
+        frags.append(("class:perm-bar", "┃ "))
+        frags.append(("class:perm-body", "\n"))
         return frags
+
+
+@dataclass(frozen=True)
+class PaletteAction:
+    """One actionable command in the OpenCode-style Ctrl+P palette."""
+
+    group: str
+    label: str
+    shortcut: str
+    action_id: str  # "new" | "models" | "connect" | "mode" | "slash:/..."
+
+
+DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
+    PaletteAction("Session", "New session", "ctrl+n", "new"),
+    PaletteAction("Session", "Compact history", "/compact", "slash:/compact"),
+    PaletteAction("Session", "Context budget", "/context", "slash:/context"),
+    PaletteAction("Session", "Clear session", "/clear", "slash:/clear"),
+    PaletteAction("Models & Keys", "Switch model (Ollama / GGUF / Cloud)", "ctrl+m", "models"),
+    PaletteAction(
+        "Models & Keys",
+        "Connect API key (Gemini / DeepSeek / Tavily)",
+        "/connect",
+        "connect",
+    ),
+    PaletteAction("Models & Keys", "Planner status", "/planner", "slash:/planner"),
+    PaletteAction("Models & Keys", "Toggle planner auto/off", "/mode planner", "planner_toggle"),
+    PaletteAction("Tools & Safety", "Cycle permission mode", "shift+tab", "mode"),
+    PaletteAction("Tools & Safety", "Undo last edit", "/undo", "slash:/undo"),
+    PaletteAction("Tools & Safety", "Diagnostics", "/doctor", "slash:/doctor"),
+)
+
+
+def filter_palette_actions(query: str) -> list[PaletteAction]:
+    """Filter ``DEFAULT_PALETTE_ACTIONS`` by substring query."""
+    q = query.strip().lower()
+    if not q:
+        return list(DEFAULT_PALETTE_ACTIONS)
+    return [
+        a
+        for a in DEFAULT_PALETTE_ACTIONS
+        if q in a.label.lower() or q in a.group.lower() or q in a.shortcut.lower()
+    ]
 
 
 def filter_palette_commands(
@@ -501,11 +550,22 @@ def run_fullscreen_tui(
     on_new_session: Callable[[], None] | None = None,
     sessions_fn: Callable[[], list[tuple[str, str, bool]]] | None = None,
     on_select_session: Callable[[str], list[tuple[str, str]]] | None = None,
+    models_fn: Callable[[], list[ModelChoice]] | None = None,
+    on_select_model: Callable[[ModelChoice], bool] | None = None,
+    on_save_key: Callable[[str, str], str] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
     unsub = event_bus.subscribe(store.handle_event)
-    palette_open: dict[str, bool] = {"active": False}
+    palette_state: dict[str, Any] = {"active": False, "idx": 0}
+    model_state: dict[str, Any] = {"active": False, "idx": 0, "items": []}
+    key_modal: dict[str, Any] = {
+        "active": False,
+        "provider": "gemini",
+        "providers": ("gemini", "deepseek", "openai", "tavily", "exa"),
+        "p_idx": 0,
+        "pending_model": None,
+    }
 
     completer = WordCompleter(list(slash_registry.names()), ignore_case=True, sentence=True)
     input_area = TextArea(
@@ -517,9 +577,19 @@ def run_fullscreen_tui(
         completer=completer,
     )
 
+    key_input = TextArea(
+        height=1,
+        prompt="Paste API key: ",
+        password=True,
+        multiline=False,
+        style="class:input-card",
+    )
+
     kb = KeyBindings()
     has_perm = Condition(lambda: store.pending_permission is not None)
-    is_palette = Condition(lambda: palette_open["active"])
+    is_palette = Condition(lambda: bool(palette_state["active"]))
+    is_model_picker = Condition(lambda: bool(model_state["active"]))
+    is_key_modal = Condition(lambda: bool(key_modal["active"]))
     is_input_empty = Condition(lambda: not input_area.text)
 
     @kb.add("c-c")
@@ -577,8 +647,144 @@ def run_fullscreen_tui(
 
     @kb.add("c-p")
     def _toggle_palette(event: Any) -> None:
-        palette_open["active"] = not palette_open["active"]
+        model_state["active"] = False
+        key_modal["active"] = False
+        palette_state["active"] = not palette_state["active"]
+        palette_state["idx"] = 0
         event.app.invalidate()
+
+    def _open_model_picker() -> None:
+        palette_state["active"] = False
+        key_modal["active"] = False
+        items = models_fn() if models_fn is not None else []
+        model_state["items"] = items
+        model_state["idx"] = 0
+        model_state["active"] = True
+        app.invalidate()
+
+    def _open_key_modal(provider: str = "gemini", pending: ModelChoice | None = None) -> None:
+        palette_state["active"] = False
+        model_state["active"] = False
+        providers = key_modal["providers"]
+        p_idx = providers.index(provider) if provider in providers else 0
+        key_modal["p_idx"] = p_idx
+        key_modal["provider"] = providers[p_idx]
+        key_modal["pending_model"] = pending
+        key_modal["active"] = True
+        key_input.text = ""
+        app.layout.focus(key_input)
+        app.invalidate()
+
+    @kb.add("c-m")
+    def _toggle_models(event: Any) -> None:
+        if model_state["active"]:
+            model_state["active"] = False
+            event.app.invalidate()
+        else:
+            _open_model_picker()
+
+    @kb.add("escape")
+    def _close_modals(event: Any) -> None:
+        if palette_state["active"] or model_state["active"] or key_modal["active"]:
+            palette_state["active"] = False
+            model_state["active"] = False
+            key_modal["active"] = False
+            app.layout.focus(input_area)
+            event.app.invalidate()
+
+    def _run_palette_action(act: PaletteAction) -> None:
+        palette_state["active"] = False
+        if act.action_id == "new":
+            _trigger_new_session()
+        elif act.action_id == "models":
+            _open_model_picker()
+        elif act.action_id == "connect":
+            _open_key_modal("gemini")
+        elif act.action_id == "mode":
+            if on_cycle_mode is not None:
+                on_cycle_mode()
+        elif act.action_id == "planner_toggle":
+            cur = status_fn().planner_mode
+            nxt = "off" if cur != "off" else "auto"
+            on_submit(f"/mode planner {nxt}")
+        elif act.action_id.startswith("slash:"):
+            cmd = act.action_id[len("slash:") :]
+            if cmd == "/clear":
+                _trigger_new_session()
+            else:
+                on_submit(cmd)
+        app.invalidate()
+
+    def _select_model_choice(choice: ModelChoice) -> None:
+        model_state["active"] = False
+        if on_select_model is not None:
+            ok = on_select_model(choice)
+            if not ok and choice.source == "cloud":
+                _open_key_modal(choice.provider, pending=choice)
+                return
+        app.layout.focus(input_area)
+        app.invalidate()
+
+    @kb.add("up", filter=is_palette | is_model_picker | is_key_modal)
+    def _modal_up(event: Any) -> None:
+        if palette_state["active"]:
+            rows = filter_palette_actions(input_area.text)
+            if rows:
+                palette_state["idx"] = (int(palette_state["idx"]) - 1) % len(rows)
+        elif model_state["active"]:
+            items = model_state["items"]
+            if items:
+                model_state["idx"] = (int(model_state["idx"]) - 1) % len(items)
+        elif key_modal["active"]:
+            providers = key_modal["providers"]
+            key_modal["p_idx"] = (int(key_modal["p_idx"]) - 1) % len(providers)
+            key_modal["provider"] = providers[key_modal["p_idx"]]
+        event.app.invalidate()
+
+    @kb.add("down", filter=is_palette | is_model_picker | is_key_modal)
+    def _modal_down(event: Any) -> None:
+        if palette_state["active"]:
+            rows = filter_palette_actions(input_area.text)
+            if rows:
+                palette_state["idx"] = (int(palette_state["idx"]) + 1) % len(rows)
+        elif model_state["active"]:
+            items = model_state["items"]
+            if items:
+                model_state["idx"] = (int(model_state["idx"]) + 1) % len(items)
+        elif key_modal["active"]:
+            providers = key_modal["providers"]
+            key_modal["p_idx"] = (int(key_modal["p_idx"]) + 1) % len(providers)
+            key_modal["provider"] = providers[key_modal["p_idx"]]
+        event.app.invalidate()
+
+    @kb.add("enter", filter=is_palette | is_model_picker)
+    def _modal_enter(event: Any) -> None:
+        if palette_state["active"]:
+            rows = filter_palette_actions(input_area.text)
+            if rows:
+                idx = min(int(palette_state["idx"]), len(rows) - 1)
+                _run_palette_action(rows[idx])
+        elif model_state["active"]:
+            items = model_state["items"]
+            if items:
+                idx = min(int(model_state["idx"]), len(items) - 1)
+                _select_model_choice(items[idx])
+
+    def _accept_key(buf: Any) -> bool:
+        secret = buf.text.strip()
+        prov = str(key_modal["provider"])
+        pending = key_modal.get("pending_model")
+        key_modal["active"] = False
+        app.layout.focus(input_area)
+        if secret and on_save_key is not None:
+            msg = on_save_key(prov, secret)
+            store.add_system_message(msg)
+            if isinstance(pending, ModelChoice) and on_select_model is not None:
+                on_select_model(pending)
+        app.invalidate()
+        return False
+
+    key_input.accept_handler = _accept_key
 
     choices: tuple[PromptChoice, ...] = ("y", "n", "a", "x")
     for choice in choices:
@@ -591,7 +797,14 @@ def run_fullscreen_tui(
         text = buf.text.strip()
         if not text:
             return False
-        palette_open["active"] = False
+        palette_state["active"] = False
+        model_state["active"] = False
+        if text.strip().lower() in ("/models", "/model"):
+            _open_model_picker()
+            return False
+        if text.strip().lower() == "/connect":
+            _open_key_modal("gemini")
+            return False
         scroll_state["follow"] = True
         store.add_user(text)
 
@@ -611,28 +824,76 @@ def run_fullscreen_tui(
     input_area.accept_handler = _accept
 
     def _palette_formatted() -> StyleAndTextTuples:
-        rows = filter_palette_commands(slash_registry, input_area.text)
+        rows = filter_palette_actions(input_area.text)
+        sel = min(int(palette_state["idx"]), max(0, len(rows) - 1))
         frags: StyleAndTextTuples = [
             ("class:perm-bar", "┃ "),
-            ("class:perm-header", "Command Palette (click to fill, Ctrl+P to close)\n"),
+            ("class:perm-header", "Commands  (↑↓ select · Enter run · Esc close)\n"),
         ]
+        last_group = ""
+        for idx, act in enumerate(rows):
+            if act.group != last_group:
+                last_group = act.group
+                frags.append(("class:perm-bar", "┃ "))
+                frags.append(("class:palette-group", f" {act.group}\n"))
 
-        def _make_pick(cmd_usage: str) -> Callable[[Any], None]:
-            cmd_head = cmd_usage.split()[0]
+            def _make_act_click(a: PaletteAction) -> Callable[[Any], None]:
+                def _on_click(mouse_event: Any) -> None:
+                    evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
+                    if evt_name == "MOUSE_UP":
+                        _run_palette_action(a)
 
-            def _on_click(mouse_event: Any) -> None:
-                evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
-                if evt_name == "MOUSE_UP":
-                    input_area.text = f"{cmd_head} "
-                    palette_open["active"] = False
-                    app.invalidate()
+                return _on_click
 
-            return _on_click
-
-        for usage, desc in rows[:10]:
+            row_style = "class:palette-sel" if idx == sel else "class:perm-body"
             frags.append(("class:perm-bar", "┃ "))
-            frags.append(("class:tool", f" {usage:<26} ", _make_pick(usage)))
-            frags.append(("class:perm-body", f"{desc}\n", _make_pick(usage)))
+            frags.append(
+                (row_style, f" {act.label:<42} {act.shortcut:>14}\n", _make_act_click(act))
+            )
+        return frags
+
+    def _model_picker_formatted() -> StyleAndTextTuples:
+        items: list[ModelChoice] = model_state["items"]
+        sel = min(int(model_state["idx"]), max(0, len(items) - 1))
+        frags: StyleAndTextTuples = [
+            ("class:perm-bar", "┃ "),
+            ("class:perm-header", "Switch Model  (↑↓ choose · Enter select · Esc cancel)\n"),
+        ]
+        if not items:
+            frags.append(("class:perm-bar", "┃ "))
+            frags.append(("class:perm-body", " No models found.\n"))
+            return frags
+        for idx, item in enumerate(items[:14]):
+            def _make_m_click(m: ModelChoice) -> Callable[[Any], None]:
+                def _on_click(mouse_event: Any) -> None:
+                    evt_name = getattr(getattr(mouse_event, "event_type", None), "name", "")
+                    if evt_name == "MOUSE_UP":
+                        _select_model_choice(m)
+
+                return _on_click
+
+            row_style = "class:palette-sel" if idx == sel else "class:perm-body"
+            prefix = ">" if idx == sel else " "
+            label = f"{prefix} {item.provider}:{item.model}"
+            frags.append(("class:perm-bar", "┃ "))
+            frags.append(
+                (row_style, f" {label:<38} {item.detail:<20}\n", _make_m_click(item))
+            )
+        return frags
+
+    def _key_modal_formatted() -> StyleAndTextTuples:
+        providers = key_modal["providers"]
+        cur = str(key_modal["provider"])
+        frags: StyleAndTextTuples = [
+            ("class:perm-bar", "┃ "),
+            ("class:perm-header", "Connect API Key  (↑↓ provider · Enter save · Esc cancel)\n"),
+            ("class:perm-bar", "┃ "),
+        ]
+        for p in providers:
+            st = "class:palette-sel" if p == cur else "class:perm-body"
+            frags.append((st, f" {p} "))
+            frags.append(("class:perm-body", " "))
+        frags.append(("class:perm-body", "\n"))
         return frags
 
     def _trigger_select_session(sid: str) -> None:
@@ -756,6 +1017,49 @@ def run_fullscreen_tui(
                     ]
                 ),
                 filter=is_palette,
+            ),
+            ConditionalContainer(
+                content=VSplit(
+                    [
+                        Window(width=2),
+                        Window(
+                            content=FormattedTextControl(_model_picker_formatted),
+                            wrap_lines=True,
+                            style="class:perm-body",
+                        ),
+                        Window(width=2),
+                    ]
+                ),
+                filter=is_model_picker,
+            ),
+            ConditionalContainer(
+                content=VSplit(
+                    [
+                        Window(width=2),
+                        HSplit(
+                            [
+                                Window(
+                                    content=FormattedTextControl(_key_modal_formatted),
+                                    wrap_lines=True,
+                                    style="class:perm-body",
+                                ),
+                                VSplit(
+                                    [
+                                        Window(
+                                            width=2,
+                                            content=FormattedTextControl(
+                                                [("class:perm-bar", "┃ ")]
+                                            ),
+                                        ),
+                                        key_input,
+                                    ]
+                                ),
+                            ]
+                        ),
+                        Window(width=2),
+                    ]
+                ),
+                filter=is_key_modal,
             ),
             VSplit(
                 [

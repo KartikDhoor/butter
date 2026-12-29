@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from queue import Queue
 
 from butter.core import Risk, ToolCall, ToolResult
 from butter.permissions import PromptChoice
+from butter.providers.discovery import discover_all_models, list_gguf_models
 from butter.ui.commands import SlashCommandRegistry
 from butter.ui.events import (
     ContextNotice,
@@ -22,6 +24,7 @@ from butter.ui.fullscreen import (
     FullScreenStatus,
     TranscriptStore,
     _wrap_and_slice_lines,
+    filter_palette_actions,
     filter_palette_commands,
 )
 
@@ -130,3 +133,20 @@ def test_wrap_and_slice_lines_wraps_width_and_follows_bottom() -> None:
     )
     assert "x" * 25 in top
     assert "line 9" not in top
+
+
+def test_discovery_lists_ollama_gguf_and_cloud_and_palette_actions(tmp_path: Path) -> None:
+    gguf = tmp_path / "qwen.gguf"
+    gguf.write_bytes(b"gguf")
+    assert len(list_gguf_models(tmp_path)) == 1
+
+    all_m = discover_all_models(
+        "http://127.0.0.1:11434",
+        models_dir=tmp_path,
+        ollama_probe=lambda _u: [],
+    )
+    providers = {m.provider for m in all_m}
+    assert {"llama", "gemini", "deepseek", "openai"}.issubset(providers)
+
+    assert len(filter_palette_actions("model")) >= 1
+    assert len(filter_palette_actions("")) >= 8

@@ -2878,6 +2878,67 @@ def _run_interactive_chat_impl(
                 if m.role in ("user", "assistant") and m.content
             ]
 
+        def _tui_models() -> list[Any]:
+            from butter.providers.discovery import discover_all_models
+
+            o_url = (
+                loaded_config.config.ollama_url
+                if loaded_config is not None
+                else "http://127.0.0.1:11434"
+            )
+            m_dir = (
+                Path(loaded_config.config.llama_models_dir)
+                if loaded_config is not None and loaded_config.config.llama_models_dir
+                else None
+            )
+            return discover_all_models(o_url, models_dir=m_dir)
+
+        def _tui_save_key(pname: str, secret: str) -> str:
+            from butter.providers.keys import save_secret
+
+            dest = save_secret(pname, secret)
+            if pname in ("tavily", "exa"):
+                web_tool = agent.executor.registry.get("web_search")
+                if web_tool is not None and hasattr(web_tool, f"{pname}_api_key"):
+                    setattr(web_tool, f"{pname}_api_key", secret)
+            return f"Saved '{pname}' key to {dest} (never echoed)."
+
+        def _tui_select_model(choice: Any) -> bool:
+            from butter.providers.keys import resolve_api_key
+
+            pname = str(choice.provider).strip().lower()
+            mname = str(choice.model).strip()
+            if requires_api_key(pname) and not resolve_api_key(pname).api_key:
+                return False
+            key_fn = key_input_fn if key_input_fn is not None else getpass.getpass
+            buf = StringIO()
+            prev_out = sys.stdout
+            sys.stdout = buf
+            try:
+                cur_prov = str(getattr(agent.provider, "name", "")).strip().lower()
+                if pname == cur_prov and pname == "ollama":
+                    _cmd_model(mname)
+                elif pname == "llama":
+                    _cmd_provider(f"llama {mname}")
+                else:
+                    _switch_provider(
+                        agent,
+                        pname,
+                        mname,
+                        None,
+                        sys.stdout,
+                        read_input,
+                        key_fn,
+                        loaded_config,
+                        "/models",
+                    )
+            finally:
+                sys.stdout = prev_out
+            msg = buf.getvalue().strip()
+            if msg:
+                agent.event_bus.emit(ContextNotice(message=msg))
+            return True
+
         agent.executor.prompt_fn = _tui_prompt_fn
         try:
             run_fullscreen_tui(
@@ -2889,6 +2950,9 @@ def _run_interactive_chat_impl(
                 on_new_session=_tui_new_session,
                 sessions_fn=_tui_sessions,
                 on_select_session=_tui_select_session,
+                models_fn=_tui_models,
+                on_select_model=_tui_select_model,
+                on_save_key=_tui_save_key,
             )
         finally:
             agent.executor.prompt_fn = prev_prompt_fn
