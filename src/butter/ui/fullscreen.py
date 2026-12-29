@@ -245,6 +245,16 @@ class TranscriptStore:
                 )
             elif isinstance(event, ToolFinished):
                 status = "ok" if event.result.ok else "failed"
+                if (
+                    event.call.name == "run_command"
+                    and event.result.ok
+                    and event.result.output.startswith("Exit code: ")
+                    and not event.result.output.startswith("Exit code: 0\n")
+                    and event.result.output.strip() != "Exit code: 0"
+                ):
+                    first_ln = event.result.output.splitlines()[0]
+                    code_part = first_ln.replace("Exit code:", "").strip()
+                    status = f"exit {code_part}"
                 snippet = _output_snippet(event.result.output)
                 summary = f"{event.call.name} ({status})"
                 if snippet:
@@ -1064,14 +1074,17 @@ def run_fullscreen_tui(
         if steps:
             frags.append(("class:sidebar", "\n"))
             frags.append(("class:sidebar-title", " Plan\n"))
-            for status, label in steps[:10]:
-                short = label[:20] + "..." if len(label) > 20 else label
-                if status == "done":
-                    frags.append(("class:tool", f" [x] {short}\n"))
-                elif status == "active":
-                    frags.append(("class:busy", f" [>] {short}\n"))
-                else:
-                    frags.append(("class:sidebar", f" [ ] {short}\n"))
+            for status, label in steps[:8]:
+                prefix = "[x]" if status == "done" else ("[>]" if status == "active" else "[ ]")
+                st_cls = (
+                    "class:tool"
+                    if status == "done"
+                    else ("class:busy" if status == "active" else "class:sidebar")
+                )
+                wrapped = textwrap.wrap(label, width=25) or [label]
+                frags.append((st_cls, f" {prefix} {wrapped[0]}\n"))
+                for cont in wrapped[1:3]:
+                    frags.append((st_cls, f"     {cont}\n"))
         return frags
 
     class _ScrollableTranscriptControl(FormattedTextControl):
@@ -1091,7 +1104,7 @@ def run_fullscreen_tui(
             cols, rows = int(size.columns), int(size.rows)
         except Exception:
             cols, rows = 100, 30
-        max_w = max(24, cols - 26 - 6)
+        max_w = max(24, cols - 32 - 6)
         extra_h = 8 if store.pending_permission is not None else 0
         view_h = max(4, rows - 7 - extra_h)
         return _wrap_and_slice_lines(
@@ -1276,7 +1289,7 @@ def run_fullscreen_tui(
             [
                 main_column,
                 Window(
-                    width=26,
+                    width=32,
                     content=FormattedTextControl(_sidebar_formatted),
                     style="class:sidebar",
                 ),

@@ -2769,11 +2769,19 @@ def _run_interactive_chat_impl(
         from butter.ui.fullscreen import FullScreenStatus, run_fullscreen_tui
 
         research_mode = False
+        full_mode = False
 
         def _tui_status() -> FullScreenStatus:
             pol = agent.executor.policy
             pol_mode = pol.mode if isinstance(pol, PermissionEngine) else "ask"
-            m = "research" if research_mode else pol_mode
+            if research_mode:
+                m = "research"
+            elif full_mode:
+                m = "full"
+            elif pol_mode == "trusted":
+                m = "auto"
+            else:
+                m = pol_mode
             pname = str(getattr(agent.provider, "name", provider_name))
             mname = str(getattr(agent.provider, "model", None) or model_name)
             pmode = planner.mode if planner is not None else "off"
@@ -2796,17 +2804,26 @@ def _run_interactive_chat_impl(
             )
 
         def _tui_cycle_mode() -> None:
-            nonlocal research_mode
+            nonlocal research_mode, full_mode
             pol = agent.executor.policy
             if isinstance(pol, PermissionEngine):
-                cycle = ("ask", "plan", "research", "trusted", "locked")
-                cur = "research" if research_mode else (pol.mode if pol.mode in cycle else "ask")
-                nxt = cycle[(cycle.index(cur) + 1) % len(cycle)]
-                if nxt == "research":
-                    research_mode = True
-                    pol.mode = "plan"
+                cycle = ("ask", "auto", "full", "plan", "research", "locked")
+                if research_mode:
+                    cur = "research"
+                elif full_mode:
+                    cur = "full"
+                elif pol.mode == "trusted":
+                    cur = "auto"
                 else:
-                    research_mode = False
+                    cur = pol.mode if pol.mode in cycle else "ask"
+                nxt = cycle[(cycle.index(cur) + 1) % len(cycle)]
+                research_mode = nxt == "research"
+                full_mode = nxt == "full"
+                if nxt in ("research", "plan"):
+                    pol.mode = "plan"
+                elif nxt in ("auto", "full"):
+                    pol.mode = "trusted"
+                else:
                     pol.mode = nxt  # type: ignore[assignment]
 
         active_cancel: threading.Event | None = None
@@ -3009,6 +3026,8 @@ def _run_interactive_chat_impl(
         prev_prompt_fn = agent.executor.prompt_fn
 
         def _tui_prompt_fn(req: NeedsAsk) -> PromptChoice:
+            if full_mode and req.risk.value in ("write", "exec"):
+                return "y"
             reply_q: Queue[PromptChoice] = Queue()
             agent.event_bus.emit(
                 PermissionNeeded(

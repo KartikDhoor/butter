@@ -1016,6 +1016,22 @@ class Agent:
                         )
                     else:
                         result = self.executor.run(call)
+                        if (
+                            call.name == "run_command"
+                            and result.ok
+                            and result.output.startswith("Exit code: ")
+                            and not result.output.startswith("Exit code: 0\n")
+                            and not result.output.strip() == "Exit code: 0"
+                        ):
+                            result = ToolResult(
+                                ok=result.ok,
+                                output=(
+                                    result.output.rstrip()
+                                    + "\n[Command failed with non-zero exit code. "
+                                    "Read the error above and fix the issue before concluding.]"
+                                ),
+                                changed_files=result.changed_files,
+                            )
                         self._record_read_cache(call, result)
                         if (
                             not result.ok
