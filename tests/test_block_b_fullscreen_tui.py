@@ -21,6 +21,7 @@ from butter.ui.events import (
     ToolRequested,
 )
 from butter.ui.fullscreen import (
+    AutoReviewNeeded,
     FullScreenStatus,
     PlanUpdated,
     TranscriptStore,
@@ -95,14 +96,20 @@ def test_palette_filter_and_status_bar() -> None:
     assert len(filter_palette_commands(reg, "")) == 2
 
     status = FullScreenStatus(
-        mode="act", provider="ollama", model="qwen2.5-coder:7b", workspace="D:/ggggggg"
+        mode="plan",
+        permission="auto",
+        provider="ollama",
+        model="qwen2.5-coder:7b",
+        workspace="D:/ggggggg",
     )
     meta_text = "".join(t for _, t in status.render_card_meta())
     bar_text = "".join(t for _, t in status.render())
-    assert "Act" in meta_text
+    assert "Plan" in meta_text
+    assert "Perm: Auto" in meta_text
     assert "ollama:qwen2.5-coder:7b" in meta_text
     assert "D:/ggggggg" in bar_text
     assert "shift+tab" in bar_text
+    assert "ctrl+g" in bar_text
 
 
 def test_transcript_store_load_history_replaces_view() -> None:
@@ -184,3 +191,7 @@ def test_copy_and_stop_buttons_render_in_transcript() -> None:
         TaskFinished(reason="done", turns=3, tool_calls_count=2, text="Final combined summary")
     )
     assert "Final combined summary" in "".join(frag[1] for frag in store.render_formatted())
+
+    bus.emit(AutoReviewNeeded(files=("a.py", "b.py"), task_id="t1"))
+    assert store.pending_auto_review is not None
+    assert store.pending_auto_review.files == ("a.py", "b.py")

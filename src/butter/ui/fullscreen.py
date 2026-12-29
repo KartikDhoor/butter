@@ -126,6 +126,14 @@ class PlanUpdated(Event):
     steps: tuple[tuple[str, str], ...]  # (status: "pending"|"active"|"done", label)
 
 
+@dataclass(frozen=True)
+class AutoReviewNeeded(Event):
+    """Emitted at the end of an Auto-mode turn that modified files."""
+
+    files: tuple[str, ...]
+    task_id: str = ""
+
+
 @dataclass
 class TranscriptEntry:
     """One collapsible or expanded block in the full-screen transcript."""
@@ -155,6 +163,7 @@ class TranscriptStore:
         self.busy: bool = False
         self.busy_label: str = ""
         self.pending_permission: PermissionNeeded | None = None
+        self.pending_auto_review: AutoReviewNeeded | None = None
         self._active_thinking_idx: int | None = None
         self._task_started_at: float | None = None
         self._busy_started_at: float | None = None
@@ -274,6 +283,8 @@ class TranscriptStore:
                     )
             elif isinstance(event, PermissionNeeded):
                 self.pending_permission = event
+            elif isinstance(event, AutoReviewNeeded):
+                self.pending_auto_review = event
             elif isinstance(event, PlanUpdated):
                 self.plan_steps = list(event.steps)
             elif isinstance(event, ContextNotice):
@@ -511,11 +522,20 @@ DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
         "/connect",
         "connect",
     ),
-    PaletteAction("Models & Keys", "Planner status", "/planner", "slash:/planner"),
-    PaletteAction("Models & Keys", "Toggle planner auto/off", "/mode planner", "planner_toggle"),
-    PaletteAction("Tools & Safety", "Cycle permission mode", "shift+tab", "mode"),
-    PaletteAction("Tools & Safety", "Undo last edit", "/undo", "slash:/undo"),
-    PaletteAction("Tools & Safety", "Diagnostics", "/doctor", "slash:/doctor"),
+    PaletteAction(
+        "Modes & Safety",
+        "Cycle work mode (Chat / Plan / Research)",
+        "shift+tab",
+        "mode",
+    ),
+    PaletteAction(
+        "Modes & Safety",
+        "Cycle permission (Ask / Auto / Full / Locked)",
+        "ctrl+g",
+        "perm",
+    ),
+    PaletteAction("Modes & Safety", "Undo last edit", "/undo", "slash:/undo"),
+    PaletteAction("Modes & Safety", "Diagnostics", "/doctor", "slash:/doctor"),
 )
 
 
@@ -547,7 +567,8 @@ def filter_palette_commands(
 class FullScreenStatus:
     """Live status bar fields displayed in the full-screen TUI."""
 
-    mode: str = "ask"
+    mode: str = "chat"
+    permission: str = "ask"
     provider: str = "ollama"
     model: str = "qwen2.5-coder:3b"
     planner_mode: str = "off"
@@ -556,33 +577,39 @@ class FullScreenStatus:
     extra: dict[str, Any] = field(default_factory=dict)
 
     def render_card_meta(
-        self, on_planner_click: Callable[[Any], None] | None = None
+        self,
+        on_mode_click: Callable[[Any], None] | None = None,
+        on_perm_click: Callable[[Any], None] | None = None,
     ) -> StyleAndTextTuples:
-        p_label = "on" if self.planner_mode != "off" else "off"
-        p_frag: Any = (
-            ("class:card-mode", f"planner: {p_label}", on_planner_click)
-            if on_planner_click is not None
-            else ("class:card-meta", f"planner: {p_label}")
+        mode_frag: Any = (
+            ("class:card-mode", f"{self.mode.capitalize()}", on_mode_click)
+            if on_mode_click is not None
+            else ("class:card-mode", f"{self.mode.capitalize()}")
+        )
+        perm_frag: Any = (
+            ("class:card-mode", f"Perm: {self.permission.capitalize()}", on_perm_click)
+            if on_perm_click is not None
+            else ("class:card-meta", f"Perm: {self.permission.capitalize()}")
         )
         return [
-            ("class:card-mode", f"{self.mode.capitalize()}"),
-            ("class:card-meta", f"  ·  {self.provider}:{self.model}  ·  "),
-            p_frag,
-            ("class:card-meta", f"  ·  {self.tokens_text}"),
+            mode_frag,
+            ("class:card-meta", "  ·  "),
+            perm_frag,
+            ("class:card-meta", f"  ·  {self.provider}:{self.model}  ·  {self.tokens_text}"),
         ]
 
     def render(self) -> StyleAndTextTuples:
         ws = self.workspace or "."
         return [
             ("class:status", f"  {ws}   "),
-            ("class:status-key", "ctrl+n"),
-            ("class:status", " new   "),
             ("class:status-key", "shift+tab"),
             ("class:status", " mode   "),
+            ("class:status-key", "ctrl+g"),
+            ("class:status", " perm   "),
             ("class:status-key", "ctrl+p"),
-            ("class:status", " commands   "),
+            ("class:status", " cmds   "),
             ("class:status-key", "ctrl+t"),
-            ("class:status", " thinking   "),
+            ("class:status", " think   "),
             ("class:status-key", "ctrl+e"),
             ("class:status", " tools "),
         ]
@@ -653,6 +680,7 @@ def run_fullscreen_tui(
     on_submit: Callable[[str], bool],
     status_fn: Callable[[], FullScreenStatus],
     on_cycle_mode: Callable[[], None] | None = None,
+    on_cycle_permission: Callable[[], None] | None = None,
     on_new_session: Callable[[], None] | None = None,
     sessions_fn: Callable[[], list[tuple[str, str, bool]]] | None = None,
     on_select_session: Callable[[str], list[tuple[str, str]]] | None = None,
@@ -661,6 +689,7 @@ def run_fullscreen_tui(
     on_save_key: Callable[[str, str], str] | None = None,
     on_stop: Callable[[], None] | None = None,
     on_toggle_planner: Callable[[], None] | None = None,
+    on_auto_undo: Callable[[str], str] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
@@ -708,6 +737,7 @@ def run_fullscreen_tui(
 
     kb = KeyBindings()
     has_perm = Condition(lambda: store.pending_permission is not None)
+    has_auto_review = Condition(lambda: store.pending_auto_review is not None)
     is_palette = Condition(lambda: bool(palette_state["active"]))
     is_model_picker = Condition(lambda: bool(model_state["active"]))
     is_key_modal = Condition(lambda: bool(key_modal["active"]))
@@ -754,6 +784,12 @@ def run_fullscreen_tui(
     def _cycle_mode(event: Any) -> None:
         if on_cycle_mode is not None:
             on_cycle_mode()
+            event.app.invalidate()
+
+    @kb.add("c-g")
+    def _cycle_perm(event: Any) -> None:
+        if on_cycle_permission is not None:
+            on_cycle_permission()
             event.app.invalidate()
 
     @kb.add("c-t")
@@ -826,6 +862,9 @@ def run_fullscreen_tui(
         elif act.action_id == "mode":
             if on_cycle_mode is not None:
                 on_cycle_mode()
+        elif act.action_id == "perm":
+            if on_cycle_permission is not None:
+                on_cycle_permission()
         elif act.action_id == "planner_toggle":
             if on_toggle_planner is not None:
                 on_toggle_planner()
@@ -1065,9 +1104,9 @@ def run_fullscreen_tui(
             ("class:sidebar-title", " Session\n\n"),
             ("class:sidebar-title", " Context\n"),
             ("class:sidebar", f" {st.tokens_text}\n"),
-            ("class:sidebar", f" mode: {st.mode}\n"),
+            ("class:sidebar", f" work: {st.mode}\n"),
+            ("class:sidebar", f" perm: {st.permission}\n"),
             ("class:sidebar", f" model: {st.model}\n"),
-            ("class:sidebar", f" planner: {st.planner_mode}\n"),
         ]
         with store._lock:
             steps = list(store.plan_steps)
@@ -1119,6 +1158,37 @@ def run_fullscreen_tui(
         wrap_lines=False,
     )
 
+    def _auto_review_formatted() -> StyleAndTextTuples:
+        rev = store.pending_auto_review
+        if rev is None:
+            return []
+        files_str = ", ".join(rev.files[:5])
+        if len(rev.files) > 5:
+            files_str += f" (+{len(rev.files) - 5} more)"
+
+        def _accept_click(me: Any) -> None:
+            if getattr(getattr(me, "event_type", None), "name", "") == "MOUSE_UP":
+                store.pending_auto_review = None
+                app.invalidate()
+
+        def _undo_click(me: Any) -> None:
+            if getattr(getattr(me, "event_type", None), "name", "") == "MOUSE_UP":
+                tid = rev.task_id
+                store.pending_auto_review = None
+                if on_auto_undo is not None:
+                    msg = on_auto_undo(tid)
+                    store.add_system_message(msg)
+                app.invalidate()
+
+        return [
+            ("class:perm-bar", "┃ "),
+            ("class:perm-header", f"Auto applied changes: {files_str}   "),
+            ("class:perm-btn-yes", " [ Accept ] ", _accept_click),
+            ("class:perm-body", "  "),
+            ("class:perm-btn-no", " [ Undo ] ", _undo_click),
+            ("class:perm-body", "\n"),
+        ]
+
     main_column = HSplit(
         [
             Window(
@@ -1132,6 +1202,20 @@ def run_fullscreen_tui(
                     transcript_window,
                     Window(width=2),
                 ]
+            ),
+            ConditionalContainer(
+                content=VSplit(
+                    [
+                        Window(width=2),
+                        Window(
+                            content=FormattedTextControl(_auto_review_formatted),
+                            wrap_lines=True,
+                            style="class:perm-body",
+                        ),
+                        Window(width=2),
+                    ]
+                ),
+                filter=has_auto_review,
             ),
             ConditionalContainer(
                 content=VSplit(
@@ -1252,9 +1336,9 @@ def run_fullscreen_tui(
                                         height=1,
                                         content=FormattedTextControl(
                                             lambda: status_fn().render_card_meta(
-                                                on_planner_click=lambda me: (
-                                                    on_toggle_planner()
-                                                    if on_toggle_planner is not None
+                                                on_mode_click=lambda me: (
+                                                    on_cycle_mode()
+                                                    if on_cycle_mode is not None
                                                     and getattr(
                                                         getattr(me, "event_type", None),
                                                         "name",
@@ -1262,7 +1346,18 @@ def run_fullscreen_tui(
                                                     )
                                                     == "MOUSE_UP"
                                                     else None
-                                                )
+                                                ),
+                                                on_perm_click=lambda me: (
+                                                    on_cycle_permission()
+                                                    if on_cycle_permission is not None
+                                                    and getattr(
+                                                        getattr(me, "event_type", None),
+                                                        "name",
+                                                        "",
+                                                    )
+                                                    == "MOUSE_UP"
+                                                    else None
+                                                ),
                                             )
                                         ),
                                         style="class:input-card",

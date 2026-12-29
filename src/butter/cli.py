@@ -2768,23 +2768,25 @@ def _run_interactive_chat_impl(
 
         from butter.ui.fullscreen import FullScreenStatus, run_fullscreen_tui
 
-        research_mode = False
-        full_mode = False
+        work_mode = "plan" if (planner is not None and planner.mode == "always") else "chat"
+        perm_level = "ask"
+
+        def _sync_policy_and_planner() -> None:
+            pol = agent.executor.policy
+            if isinstance(pol, PermissionEngine):
+                if perm_level in ("auto", "full"):
+                    pol.mode = "trusted"
+                elif perm_level == "locked":
+                    pol.mode = "locked"
+                else:
+                    pol.mode = "ask"
+            if planner is not None:
+                planner.mode = "always" if work_mode == "plan" else "off"
 
         def _tui_status() -> FullScreenStatus:
-            pol = agent.executor.policy
-            pol_mode = pol.mode if isinstance(pol, PermissionEngine) else "ask"
-            if research_mode:
-                m = "research"
-            elif full_mode:
-                m = "full"
-            elif pol_mode == "trusted":
-                m = "auto"
-            else:
-                m = pol_mode
             pname = str(getattr(agent.provider, "name", provider_name))
             mname = str(getattr(agent.provider, "model", None) or model_name)
-            pmode = planner.mode if planner is not None else "off"
+            pmode = "on" if work_mode == "plan" else "off"
             report = compute_context_budget(
                 agent, window_tokens=agent.config.context_window_tokens
             )
@@ -2795,7 +2797,8 @@ def _run_interactive_chat_impl(
             )
             tok_str = f"tokens: {report.total_used_tokens:,}/{report.window_tokens:,} ({pct}%)"
             return FullScreenStatus(
-                mode=m,
+                mode=work_mode,
+                permission=perm_level,
                 provider=pname,
                 model=mname,
                 planner_mode=pmode,
@@ -2804,27 +2807,18 @@ def _run_interactive_chat_impl(
             )
 
         def _tui_cycle_mode() -> None:
-            nonlocal research_mode, full_mode
-            pol = agent.executor.policy
-            if isinstance(pol, PermissionEngine):
-                cycle = ("ask", "auto", "full", "plan", "research", "locked")
-                if research_mode:
-                    cur = "research"
-                elif full_mode:
-                    cur = "full"
-                elif pol.mode == "trusted":
-                    cur = "auto"
-                else:
-                    cur = pol.mode if pol.mode in cycle else "ask"
-                nxt = cycle[(cycle.index(cur) + 1) % len(cycle)]
-                research_mode = nxt == "research"
-                full_mode = nxt == "full"
-                if nxt in ("research", "plan"):
-                    pol.mode = "plan"
-                elif nxt in ("auto", "full"):
-                    pol.mode = "trusted"
-                else:
-                    pol.mode = nxt  # type: ignore[assignment]
+            nonlocal work_mode
+            order = ("chat", "plan", "research")
+            cur = work_mode if work_mode in order else "chat"
+            work_mode = order[(order.index(cur) + 1) % len(order)]
+            _sync_policy_and_planner()
+
+        def _tui_cycle_permission() -> None:
+            nonlocal perm_level
+            order = ("ask", "auto", "full", "locked")
+            cur = perm_level if perm_level in order else "ask"
+            perm_level = order[(order.index(cur) + 1) % len(order)]
+            _sync_policy_and_planner()
 
         active_cancel: threading.Event | None = None
 
@@ -2856,9 +2850,21 @@ def _run_interactive_chat_impl(
             if handled:
                 return should_exit
             active_cancel = threading.Event()
+            changed_in_turn: list[str] = []
+
+            def _collect_changed(ev: Any) -> None:
+                from butter.ui.events import ToolFinished
+
+                if isinstance(ev, ToolFinished) and ev.result.changed_files:
+                    for fp in ev.result.changed_files:
+                        if fp not in changed_in_turn:
+                            changed_in_turn.append(fp)
+
+            unsub_chg = agent.event_bus.subscribe(_collect_changed)
             try:
-                is_planned = planner is not None and planner.mode == "always"
-                if is_planned or research_mode:
+                is_planned = work_mode == "plan"
+                is_research = work_mode == "research"
+                if is_planned or is_research:
                     import re
 
                     from butter.core import Message
@@ -2866,7 +2872,7 @@ def _run_interactive_chat_impl(
                     from butter.ui.fullscreen import PlanUpdated
 
                     steps: list[str] = []
-                    if research_mode and not is_planned:
+                    if is_research:
                         plan_resp = agent.provider.chat(
                             messages=[
                                 Message(
@@ -2892,16 +2898,13 @@ def _run_interactive_chat_impl(
                         if not steps:
                             steps = [f"Search workspace and web for: {text}"]
                     else:
-                        plan_buf = StringIO()
-                        prev_p_out = sys.stdout
-                        sys.stdout = plan_buf
-                        try:
-                            assert planner is not None
-                            plan_outcome = planner.plan_task(text)
-                        finally:
-                            sys.stdout = prev_p_out
-                        plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
-                        if plan_outcome.status in ("failed", "not-planned"):
+                        plan_outcome = (
+                            planner.plan_task(text) if planner is not None else None
+                        )
+                        if plan_outcome is None or plan_outcome.status in (
+                            "failed",
+                            "not-planned",
+                        ):
                             plan_resp = agent.provider.chat(
                                 messages=[
                                     Message(
@@ -2917,19 +2920,18 @@ def _run_interactive_chat_impl(
                                 cancel=active_cancel,
                             )
                             local_plan = (plan_resp.message.content or "").strip()
-                            if local_plan:
-                                for ln in local_plan.splitlines():
-                                    m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
-                                    if m:
-                                        cleaned = m.group(1).strip().strip("*")
-                                        if cleaned:
-                                            steps.append(cleaned)
-                                steps = steps[:5]
-                        elif plan_msg:
-                            agent.event_bus.emit(ContextNotice(message=plan_msg))
+                            for ln in local_plan.splitlines():
+                                m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                                if m:
+                                    cleaned = m.group(1).strip().strip("*")
+                                    if cleaned:
+                                        steps.append(cleaned)
+                            steps = steps[:5]
+                        elif plan_outcome.message:
+                            agent.event_bus.emit(ContextNotice(message=plan_outcome.message))
 
                     if steps:
-                        label = "research" if research_mode else "plan"
+                        label = "research" if is_research else "plan"
                         agent.event_bus.emit(
                             ContextNotice(
                                 message=f"[{label}] {len(steps)} steps queued (see Plan sidebar)."
@@ -2976,7 +2978,7 @@ def _run_interactive_chat_impl(
                             summary_prompt = (
                                 "In one concise combined answer, synthesize everything found "
                                 f"across the {len(steps)} steps for: {text}"
-                                if research_mode
+                                if is_research
                                 else (
                                     "In one concise summary, report everything done "
                                     f"and verified across {len(steps)} steps for: {text}"
@@ -2988,7 +2990,7 @@ def _run_interactive_chat_impl(
                                 cancel=active_cancel,
                             )
                             final_text = (final_resp.message.content or "").strip() or "Done."
-                            if research_mode and found_urls:
+                            if is_research and found_urls:
                                 links_block = "\n".join(f"- {u}" for u in found_urls[:10])
                                 final_text = f"{final_text}\n\nSources:\n{links_block}"
                             agent.event_bus.emit(
@@ -3003,7 +3005,15 @@ def _run_interactive_chat_impl(
                         agent.run(text, cancel_event=active_cancel)
                 else:
                     agent.run(text, cancel_event=active_cancel)
+                if perm_level == "auto" and changed_in_turn:
+                    from butter.ui.fullscreen import AutoReviewNeeded
+
+                    tid = active_backup_store.current_task_id() or ""
+                    agent.event_bus.emit(
+                        AutoReviewNeeded(files=tuple(changed_in_turn), task_id=tid)
+                    )
             finally:
+                unsub_chg()
                 active_cancel = None
             return False
 
@@ -3026,7 +3036,7 @@ def _run_interactive_chat_impl(
         prev_prompt_fn = agent.executor.prompt_fn
 
         def _tui_prompt_fn(req: NeedsAsk) -> PromptChoice:
-            if full_mode and req.risk.value in ("write", "exec"):
+            if perm_level == "full" and req.risk.value in ("write", "exec"):
                 return "y"
             reply_q: Queue[PromptChoice] = Queue()
             agent.event_bus.emit(
@@ -3135,6 +3145,18 @@ def _run_interactive_chat_impl(
             planner.mode = "off" if planner.mode != "off" else "always"
             agent.event_bus.emit(ContextNotice(message=f"[planner] mode: {planner.mode}"))
 
+        def _tui_auto_undo(tid: str) -> str:
+            if tid:
+                restored, skipped = active_backup_store.restore_task(tid)
+                if restored:
+                    return f"[undo] Reverted {len(restored)} file change(s) from last turn."
+                if skipped:
+                    return f"[undo] Skipped {len(skipped)} externally modified file(s)."
+            latest = active_backup_store.restore_latest()
+            if latest is not None:
+                return f"[undo] Restored {latest.target_path} (backup #{latest.id})."
+            return "[undo] Nothing to revert."
+
         agent.executor.prompt_fn = _tui_prompt_fn
         try:
             run_fullscreen_tui(
@@ -3143,6 +3165,7 @@ def _run_interactive_chat_impl(
                 on_submit=_tui_submit,
                 status_fn=_tui_status,
                 on_cycle_mode=_tui_cycle_mode,
+                on_cycle_permission=_tui_cycle_permission,
                 on_new_session=_tui_new_session,
                 sessions_fn=_tui_sessions,
                 on_select_session=_tui_select_session,
@@ -3151,6 +3174,7 @@ def _run_interactive_chat_impl(
                 on_save_key=_tui_save_key,
                 on_stop=_tui_stop,
                 on_toggle_planner=_tui_toggle_planner,
+                on_auto_undo=_tui_auto_undo,
             )
         finally:
             agent.executor.prompt_fn = prev_prompt_fn
