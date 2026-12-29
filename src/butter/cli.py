@@ -2768,13 +2768,21 @@ def _run_interactive_chat_impl(
             pname = str(getattr(agent.provider, "name", provider_name))
             mname = str(getattr(agent.provider, "model", None) or model_name)
             pmode = planner.mode if planner is not None else "off"
-            tok = getattr(agent, "last_actual_prompt_tokens", None) or 0
+            report = compute_context_budget(
+                agent, window_tokens=agent.config.context_window_tokens
+            )
+            pct = (
+                round((report.total_used_tokens / report.window_tokens) * 100)
+                if report.window_tokens > 0
+                else 0
+            )
+            tok_str = f"tokens: {report.total_used_tokens:,}/{report.window_tokens:,} ({pct}%)"
             return FullScreenStatus(
                 mode=m,
                 provider=pname,
                 model=mname,
                 planner_mode=pmode,
-                tokens_text=f"tokens: {tok}",
+                tokens_text=tok_str,
                 workspace=str(agent.workspace_root),
             )
 
@@ -2811,7 +2819,16 @@ def _run_interactive_chat_impl(
             return False
 
         def _tui_new_session() -> None:
-            _cmd_clear("")
+            buf = StringIO()
+            prev_out = sys.stdout
+            sys.stdout = buf
+            try:
+                _cmd_clear("")
+            finally:
+                sys.stdout = prev_out
+            msg = buf.getvalue().strip()
+            if msg:
+                agent.event_bus.emit(ContextNotice(message=msg))
 
         from queue import Queue
 

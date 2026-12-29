@@ -264,7 +264,7 @@ class TranscriptStore:
             frags = [("", "\n")]
             for idx, entry in enumerate(self.entries):
                 if entry.kind == "user":
-                    frags.append(("class:user-bar", "  ┃ "))
+                    frags.append(("class:user-bar", "┃ "))
                     frags.append(("class:user-card", f"{entry.body}\n\n"))
                 elif entry.kind in ("thinking", "tool"):
                     marker = "[+]" if entry.collapsed else "[-]"
@@ -280,19 +280,18 @@ class TranscriptStore:
 
                         return _on_click
 
-                    frags.append((style, f"  {marker} {entry.title}\n", _make_toggle(idx)))
+                    frags.append((style, f"{marker} {entry.title}\n", _make_toggle(idx)))
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
-                            frags.append(("class:body-dim", f"      {ln}\n"))
+                            frags.append(("class:body-dim", f"    {ln}\n"))
                     frags.append(("", "\n"))
                 elif entry.kind == "notice":
-                    frags.append(("class:notice", f"  [notice] {entry.body}\n\n"))
+                    frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:
-                    frags.append(("class:assistant-label", "  Butter:\n"))
-                    for ln in entry.body.splitlines() or [""]:
-                        frags.append(("", f"  {ln}\n"))
+                    frags.append(("class:assistant-label", "Butter:\n"))
+                    frags.append(("", f"{entry.body}\n"))
                     if entry.title and entry.title != "Butter":
-                        frags.append(("class:muted", f"  {entry.title}\n"))
+                        frags.append(("class:muted", f"{entry.title}\n"))
                     frags.append(("", "\n"))
             if self.busy:
                 elapsed = ""
@@ -440,6 +439,7 @@ def run_fullscreen_tui(
         store.clear()
         if on_new_session is not None:
             on_new_session()
+        app.renderer.clear()
         app.invalidate()
 
     @kb.add("c-n")
@@ -533,9 +533,15 @@ def run_fullscreen_tui(
                 content=FormattedTextControl(_top_bar_formatted),
                 style="class:tab-bar",
             ),
-            Window(
-                content=FormattedTextControl(store.render_formatted),
-                wrap_lines=True,
+            VSplit(
+                [
+                    Window(width=2),
+                    Window(
+                        content=FormattedTextControl(store.render_formatted),
+                        wrap_lines=True,
+                    ),
+                    Window(width=2),
+                ]
             ),
             ConditionalContainer(
                 content=Window(
