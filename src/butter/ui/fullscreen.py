@@ -23,6 +23,8 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.layout.margins import ScrollbarMargin
+from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
@@ -446,6 +448,38 @@ def run_fullscreen_tui(
     def _new_session_key(event: Any) -> None:
         _trigger_new_session()
 
+    scroll_state: dict[str, Any] = {"follow": True, "offset": 0, "max_scroll": 0}
+
+    def _get_vertical_scroll(win: Any) -> int:
+        info = getattr(win, "render_info", None)
+        if info is None:
+            return 0
+        max_scroll = max(0, int(info.content_height) - int(info.window_height))
+        scroll_state["max_scroll"] = max_scroll
+        if scroll_state["follow"]:
+            scroll_state["offset"] = max_scroll
+            return max_scroll
+        clamped = max(0, min(int(scroll_state["offset"]), max_scroll))
+        scroll_state["offset"] = clamped
+        return clamped
+
+    def _scroll_by(delta: int) -> None:
+        max_s = int(scroll_state["max_scroll"])
+        new_off = max(0, min(int(scroll_state["offset"]) + delta, max_s))
+        scroll_state["offset"] = new_off
+        scroll_state["follow"] = new_off >= max_s
+        app.invalidate()
+
+    @kb.add("pageup")
+    @kb.add("c-up")
+    def _scroll_up_key(event: Any) -> None:
+        _scroll_by(-6)
+
+    @kb.add("pagedown")
+    @kb.add("c-down")
+    def _scroll_down_key(event: Any) -> None:
+        _scroll_by(6)
+
     @kb.add("s-tab")
     def _cycle_mode(event: Any) -> None:
         if on_cycle_mode is not None:
@@ -479,6 +513,7 @@ def run_fullscreen_tui(
         if not text:
             return False
         palette_open["active"] = False
+        scroll_state["follow"] = True
         store.add_user(text)
 
         def _worker() -> None:
@@ -526,6 +561,24 @@ def run_fullscreen_tui(
             ("class:sidebar", f" planner: {st.planner_mode}\n"),
         ]
 
+    class _ScrollableTranscriptControl(FormattedTextControl):
+        def mouse_handler(self, mouse_event: Any) -> Any:
+            etype = getattr(mouse_event, "event_type", None)
+            if etype == MouseEventType.SCROLL_UP:
+                _scroll_by(-3)
+                return None
+            if etype == MouseEventType.SCROLL_DOWN:
+                _scroll_by(3)
+                return None
+            return super().mouse_handler(mouse_event)
+
+    transcript_window = Window(
+        content=_ScrollableTranscriptControl(store.render_formatted),
+        wrap_lines=True,
+        right_margins=[ScrollbarMargin(display_arrows=False)],
+        get_vertical_scroll=_get_vertical_scroll,
+    )
+
     main_column = HSplit(
         [
             Window(
@@ -536,10 +589,7 @@ def run_fullscreen_tui(
             VSplit(
                 [
                     Window(width=2),
-                    Window(
-                        content=FormattedTextControl(store.render_formatted),
-                        wrap_lines=True,
-                    ),
+                    transcript_window,
                     Window(width=2),
                 ]
             ),
