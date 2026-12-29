@@ -12,8 +12,9 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
 from butter.permissions import PromptChoice
@@ -29,6 +30,37 @@ from butter.ui.events import (
     ThinkingDelta,
     ToolFinished,
     ToolRequested,
+)
+
+BUTTER_LOGO_LINES: tuple[str, ...] = (
+    "█▄▄ █ █ ▀█▀ ▀█▀ █▀▀ █▀█",
+    "█▄█ █▄█  █   █  ██▄ █▀▄",
+)
+
+BUTTER_TUI_STYLE = Style.from_dict(
+    {
+        "logo": "bold #fbbf24",
+        "logo-sub": "#71717a",
+        "muted": "#71717a",
+        "user-label": "bold #60a5fa",
+        "assistant-label": "bold #fbbf24",
+        "thinking": "italic #a1a1aa",
+        "tool": "#34d399",
+        "body-dim": "#9ca3af",
+        "notice": "#fbbf24",
+        "busy": "bold #60a5fa",
+        "input-card": "bg:#1c1c20 #f4f4f5",
+        "accent-bar": "bg:#1c1c20 bold #60a5fa",
+        "card-meta": "bg:#1c1c20 #a1a1aa",
+        "card-mode": "bg:#1c1c20 bold #60a5fa",
+        "status": "bg:#111114 #71717a",
+        "status-key": "bg:#111114 bold #e4e4e7",
+        "perm-header": "bg:#92400e bold #ffffff",
+        "perm-footer": "bg:#1f2937 #e5e7eb",
+        "diff-add": "bg:#052e16 #4ade80",
+        "diff-del": "bg:#450a0a #f87171",
+        "diff-hunk": "#38bdf8",
+    }
 )
 
 
@@ -177,14 +209,17 @@ class TranscriptStore:
         """Render the transcript as prompt_toolkit formatted text tuples."""
         with self._lock:
             if not self.entries:
-                return [
+                frags: StyleAndTextTuples = [("", "\n\n\n")]
+                for line in BUTTER_LOGO_LINES:
+                    frags.append(("class:logo", f"          {line}\n"))
+                frags.append(
                     (
-                        "class:muted",
-                        "Butter Full-Screen TUI — type a prompt, / for commands, "
-                        "Ctrl+P palette, Ctrl+T toggle Thinking, Ctrl+E toggle Tools.\n",
+                        "class:logo-sub",
+                        "          local-first coding agent  •  no login required\n\n",
                     )
-                ]
-            frags: StyleAndTextTuples = []
+                )
+                return frags
+            frags = []
             for entry in self.entries:
                 if entry.kind == "user":
                     frags.append(("class:user-label", "You > "))
@@ -257,16 +292,32 @@ class FullScreenStatus:
     model: str = "qwen2.5-coder:3b"
     planner_mode: str = "off"
     tokens_text: str = "tokens: 0"
+    workspace: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
-    def render(self) -> StyleAndTextTuples:
+    def render_card_meta(self) -> StyleAndTextTuples:
         return [
+            ("class:accent-bar", "┃ "),
+            ("class:card-mode", f"{self.mode.capitalize()}"),
             (
-                "class:status",
-                f" mode: {self.mode} | planner: {self.planner_mode} | "
-                f"{self.provider}:{self.model} | {self.tokens_text} | "
-                "[Ctrl+T] Thinking  [Ctrl+E] Tools  [Ctrl+P] Palette ",
-            )
+                "class:card-meta",
+                f"  ·  {self.provider}:{self.model}  ·  "
+                f"planner: {self.planner_mode}  ·  {self.tokens_text}",
+            ),
+        ]
+
+    def render(self) -> StyleAndTextTuples:
+        ws = self.workspace or "."
+        return [
+            ("class:status", f" {ws}   "),
+            ("class:status-key", "shift+tab"),
+            ("class:status", " mode   "),
+            ("class:status-key", "ctrl+p"),
+            ("class:status", " commands   "),
+            ("class:status-key", "ctrl+t"),
+            ("class:status", " thinking   "),
+            ("class:status-key", "ctrl+e"),
+            ("class:status", " tools "),
         ]
 
 
@@ -276,6 +327,7 @@ def run_fullscreen_tui(
     slash_registry: SlashCommandRegistry,
     on_submit: Callable[[str], bool],
     status_fn: Callable[[], FullScreenStatus],
+    on_cycle_mode: Callable[[], None] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
@@ -284,8 +336,9 @@ def run_fullscreen_tui(
 
     completer = WordCompleter(list(slash_registry.names()), ignore_case=True, sentence=True)
     input_area = TextArea(
-        height=3,
-        prompt="butter> ",
+        height=2,
+        prompt="Ask anything... ",
+        style="class:input-card",
         multiline=False,
         wrap_lines=True,
         completer=completer,
@@ -299,6 +352,12 @@ def run_fullscreen_tui(
     def _exit(event: Any) -> None:
         store.resolve_permission("x")
         event.app.exit()
+
+    @kb.add("s-tab")
+    def _cycle_mode(event: Any) -> None:
+        if on_cycle_mode is not None:
+            on_cycle_mode()
+            event.app.invalidate()
 
     @kb.add("c-t")
     def _toggle_thinking(event: Any) -> None:
@@ -373,7 +432,22 @@ def run_fullscreen_tui(
                     ),
                     filter=is_palette,
                 ),
-                input_area,
+                VSplit(
+                    [
+                        Window(
+                            width=2,
+                            content=FormattedTextControl([("class:accent-bar", "┃\n┃")]),
+                        ),
+                        input_area,
+                    ],
+                    height=2,
+                    style="class:input-card",
+                ),
+                Window(
+                    height=1,
+                    content=FormattedTextControl(lambda: status_fn().render_card_meta()),
+                    style="class:input-card",
+                ),
                 Window(
                     height=1,
                     content=FormattedTextControl(lambda: status_fn().render()),
@@ -386,6 +460,7 @@ def run_fullscreen_tui(
     app: Application[None] = Application(
         layout=layout,
         key_bindings=kb,
+        style=BUTTER_TUI_STYLE,
         full_screen=True,
         mouse_support=False,
     )

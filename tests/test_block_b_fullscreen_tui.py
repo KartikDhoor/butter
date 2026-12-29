@@ -87,7 +87,12 @@ def test_palette_filter_and_status_bar() -> None:
     assert len(filter_palette_commands(reg, "mode")) == 1
     assert len(filter_palette_commands(reg, "")) == 2
 
-    status = FullScreenStatus(mode="act", provider="ollama", model="qwen2.5-coder:7b")
-    text = "".join(t for _, t in status.render())
-    assert "mode: act" in text
-    assert "ollama:qwen2.5-coder:7b" in text
+    status = FullScreenStatus(
+        mode="act", provider="ollama", model="qwen2.5-coder:7b", workspace="D:/ggggggg"
+    )
+    meta_text = "".join(t for _, t in status.render_card_meta())
+    bar_text = "".join(t for _, t in status.render())
+    assert "Act" in meta_text
+    assert "ollama:qwen2.5-coder:7b" in meta_text
+    assert "D:/ggggggg" in bar_text
+    assert "shift+tab" in bar_text

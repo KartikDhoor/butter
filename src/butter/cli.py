@@ -2775,7 +2775,15 @@ def _run_interactive_chat_impl(
                 model=mname,
                 planner_mode=pmode,
                 tokens_text=f"tokens: {tok}",
+                workspace=str(agent.workspace_root),
             )
+
+        def _tui_cycle_mode() -> None:
+            pol = agent.executor.policy
+            if isinstance(pol, PermissionEngine):
+                order: tuple[PermissionMode, ...] = ("ask", "plan", "trusted", "locked")
+                cur = pol.mode if pol.mode in order else "ask"
+                pol.mode = order[(order.index(cur) + 1) % len(order)]
 
         def _tui_submit(text: str) -> bool:
             if text.lower() in ("exit", "quit"):
@@ -2807,6 +2815,7 @@ def _run_interactive_chat_impl(
             slash_registry=slash_registry,
             on_submit=_tui_submit,
             status_fn=_tui_status,
+            on_cycle_mode=_tui_cycle_mode,
         )
         return 0
 
