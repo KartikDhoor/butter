@@ -12,7 +12,15 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    Float,
+    FloatContainer,
+    HSplit,
+    Layout,
+    VSplit,
+    Window,
+)
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
@@ -50,7 +58,10 @@ BUTTER_TUI_STYLE = Style.from_dict(
         "notice": "#fbbf24",
         "busy": "bold #60a5fa",
         "input-card": "bg:#1c1c20 #f4f4f5",
+        "input-placeholder": "bg:#1c1c20 #71717a",
         "accent-bar": "bg:#1c1c20 bold #60a5fa",
+        "user-card": "bg:#1c1c20 #f4f4f5",
+        "user-bar": "bg:#1c1c20 bold #60a5fa",
         "card-meta": "bg:#1c1c20 #a1a1aa",
         "card-mode": "bg:#1c1c20 bold #60a5fa",
         "status": "bg:#111114 #71717a",
@@ -222,8 +233,8 @@ class TranscriptStore:
             frags = []
             for entry in self.entries:
                 if entry.kind == "user":
-                    frags.append(("class:user-label", "You > "))
-                    frags.append(("", f"{entry.body}\n\n"))
+                    frags.append(("class:user-bar", "┃ "))
+                    frags.append(("class:user-card", f"{entry.body}\n\n"))
                 elif entry.kind in ("thinking", "tool"):
                     marker = "[+]" if entry.collapsed else "[-]"
                     style = "class:thinking" if entry.kind == "thinking" else "class:tool"
@@ -337,7 +348,7 @@ def run_fullscreen_tui(
     completer = WordCompleter(list(slash_registry.names()), ignore_case=True, sentence=True)
     input_area = TextArea(
         height=2,
-        prompt="Ask anything... ",
+        prompt="",
         style="class:input-card",
         multiline=False,
         wrap_lines=True,
@@ -347,6 +358,7 @@ def run_fullscreen_tui(
     kb = KeyBindings()
     has_perm = Condition(lambda: store.pending_permission is not None)
     is_palette = Condition(lambda: palette_open["active"])
+    is_input_empty = Condition(lambda: not input_area.text)
 
     @kb.add("c-c")
     def _exit(event: Any) -> None:
@@ -438,7 +450,24 @@ def run_fullscreen_tui(
                             width=2,
                             content=FormattedTextControl([("class:accent-bar", "┃\n┃")]),
                         ),
-                        input_area,
+                        FloatContainer(
+                            content=input_area,
+                            floats=[
+                                Float(
+                                    left=0,
+                                    top=0,
+                                    content=ConditionalContainer(
+                                        content=Window(
+                                            height=1,
+                                            content=FormattedTextControl(
+                                                [("class:input-placeholder", "Ask anything...")]
+                                            ),
+                                        ),
+                                        filter=is_input_empty,
+                                    ),
+                                )
+                            ],
+                        ),
                     ],
                     height=2,
                     style="class:input-card",
