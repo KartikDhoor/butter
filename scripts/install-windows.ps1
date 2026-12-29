@@ -5,10 +5,8 @@
 .DESCRIPTION
   Creates a virtual environment in -InstallDir, installs Butter from a wheel
   file (-WheelPath) or from a source checkout (-SourcePath), creates a small
-  butter.cmd launcher, and verifies `butter --version`.
-
-  This script does NOT edit your PATH or PowerShell profile. It prints the
-  folder to add to PATH if you want the `butter` command available everywhere.
+  butter.cmd launcher, adds the launcher folder to your Windows User PATH
+  (unless -NoPath is passed), and verifies `butter --version`.
 
 .PARAMETER InstallDir
   Where to put the virtual environment and launcher. Default:
@@ -32,7 +30,8 @@
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Butter"),
     [string]$WheelPath = "",
-    [string]$SourcePath = ""
+    [string]$SourcePath = "",
+    [switch]$NoPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,13 +111,29 @@ Write-Host "Checking installation:"
 & $venvPython -m butter --version
 if ($LASTEXITCODE -ne 0) { throw "butter --version failed." }
 
+if (-not $NoPath) {
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $parts = @()
+    if ($userPath) {
+        $parts = $userPath -split ";" | Where-Object { $_ -ne "" }
+    }
+    if ($parts -notcontains $binDir) {
+        $newPath = ($parts + $binDir) -join ";"
+        [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+        Write-Host "Added $binDir to your Windows User PATH."
+    } else {
+        Write-Host "$binDir is already in your Windows User PATH."
+    }
+    if (($env:Path -split ";") -notcontains $binDir) {
+        $env:Path = "$env:Path;$binDir"
+    }
+}
+
 Write-Host ""
 Write-Host "Launcher: $launcher"
 Write-Host ""
 Write-Host "Next steps:"
-Write-Host "  1. Add this folder to your PATH to run 'butter' from any terminal:"
-Write-Host "     $binDir"
-Write-Host "     (This script did not change PATH or your profile.)"
+Write-Host "  1. Open a new terminal (if needed) to use 'butter' from any folder."
 Write-Host "  2. Install Ollama from https://ollama.com/download if you do not have it."
 Write-Host "  3. Pull a model:  ollama pull qwen2.5-coder:3b"
 Write-Host "  4. Open a project folder and run:  butter --model qwen2.5-coder:3b"

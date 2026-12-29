@@ -30,8 +30,10 @@ command after release).
 
 ### 1. Install Butter from the checkout
 
-On Windows you can also run the installer script (it creates a private venv
-and does not change PATH or your profile):
+On Windows you can run the installer script (it installs into
+`%LOCALAPPDATA%\Butter` and automatically adds its `bin` folder to your
+Windows User `PATH` so `butter` works from any folder; pass `-NoPath` to skip
+modifying `PATH`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1

@@ -222,10 +222,14 @@ class RunCommandTool(Tool):
     name = "run_command"
     description = (
         "Run a shell command in the workspace and return its output. "
+        "On Windows this runs in PowerShell 5.1: separate commands with ';' "
+        "(never '&&' or '&') and avoid interactive prompts or long-running servers. "
         "Use for tests, git status, installing packages. "
         "Never use for reading files (use read_file)."
     )
-    description_short = "Run a shell command in the workspace."
+    description_short = (
+        "Run a shell command (Windows PowerShell 5.1: use ';' not '&&'; non-interactive)."
+    )
     risk = Risk.EXEC
     path_parameters = ()
     max_output_chars = 6500

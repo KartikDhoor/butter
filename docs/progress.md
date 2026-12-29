@@ -228,6 +228,15 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 ### Block G: Docs and release
 - [x] **Session 8.25 (2026-12-27):** Docs (`docs/planner.md`, `README.md`, `docs/mcp.md`), Phase 8 Exit Gate checklist in `docs/devlog.md` (`v1.1.0` tag & `[HW]` runs remain user-gated)
 
+---
+
+## Optional Phase 9: Auth, Full-Screen TUI, Copilot-Style VS Code & Per-Role Models (16 sessions)
+Plan spec: `docs/plan/BUTTER_Part9_Phase9_Optional.md` (optional post-v1.1.0 roadmap; does not block Phase 8).
+- [ ] **Sessions 9.1–9.3 (Block A — Auth & Setup):** OS keychain + restricted file fallback, `butter auth list`, `/connect`, `/models`, first-run wizard
+- [ ] **Sessions 9.4–9.6 (Block B — Full-Screen TUI):** Event-bus-only full-screen TUI, command palette, mode/model status bar, inline diffs
+- [ ] **Sessions 9.7–9.11 (Block C — `butter serve` & VS Code):** Localhost token-protected `butter serve`, sidebar chat panel with inline diffs & approve/reject buttons, file/selection context, optional native model picker
+- [ ] **Sessions 9.12–9.16 (Block D — Modes & Per-Role Models):** `Ask | Plan | Act` modes, separate provider/model per role (`ask`, `planner`, `worker`, `reviewer`), CLI & VS Code settings screens synced via `settings_changed`
+
 ### Phase 8 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Five-file refactor runs end to end (plan, approve, 7B executes, review, final report naming each actor).
 - [ ] Planner off is byte-identical to Phase 7 (prompt snapshot).
