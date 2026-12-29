@@ -182,15 +182,25 @@ def test_copy_and_stop_buttons_render_in_transcript() -> None:
     assert len(store.plan_steps) == 3
     assert store.plan_steps[1] == ("active", "Step 2")
 
-    # Intermediate TaskFinished during an active step is suppressed; final summary renders
-    bus.emit(TaskFinished(reason="done", turns=1, tool_calls_count=0, text="Intermediate"))
-    assert "Intermediate" not in "".join(frag[1] for frag in store.render_formatted())
+    # In Plan/Research mode (plan_steps present), only the single final [Copy] button is shown
+    store2 = TranscriptStore()
+    bus2 = EventBus()
+    bus2.subscribe(store2.handle_event)
+    store2.add_user("Planned task")
+    bus2.emit(PlanUpdated(steps=(("active", "Step 1"), ("pending", "Step 2"))))
+    c2 = ToolCall(id="2", name="write_file", arguments={"path": "b.py"})
+    bus2.emit(ToolRequested(call=c2, risk=Risk.WRITE))
+    bus2.emit(ToolFinished(call=c2, result=ToolResult(ok=True, output="Wrote b.py")))
+    bus2.emit(TaskFinished(reason="done", turns=1, tool_calls_count=0, text="Intermediate"))
+    assert "Intermediate" not in "".join(frag[1] for frag in store2.render_formatted())
 
-    bus.emit(PlanUpdated(steps=(("done", "Step 1"), ("done", "Step 2"), ("done", "Step 3"))))
-    bus.emit(
-        TaskFinished(reason="done", turns=3, tool_calls_count=2, text="Final combined summary")
+    bus2.emit(PlanUpdated(steps=(("done", "Step 1"), ("done", "Step 2"))))
+    bus2.emit(
+        TaskFinished(reason="done", turns=2, tool_calls_count=1, text="Final combined summary")
     )
-    assert "Final combined summary" in "".join(frag[1] for frag in store.render_formatted())
+    rendered_final = "".join(frag[1] for frag in store2.render_formatted())
+    assert "Final combined summary" in rendered_final
+    assert rendered_final.count("[Copy]") == 1
 
     bus.emit(AutoReviewNeeded(files=("a.py", "b.py"), task_id="t1"))
     assert store.pending_auto_review is not None

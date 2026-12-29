@@ -395,7 +395,7 @@ class TranscriptStore:
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"    {ln}\n"))
-                    if entry.kind == "tool":
+                    if entry.kind == "tool" and not self.plan_steps:
                         is_copied = (
                             self._copied_idx == idx and time.monotonic() < self._copied_until
                         )
@@ -413,7 +413,17 @@ class TranscriptStore:
                                 getattr(mouse_event, "event_type", None), "name", ""
                             )
                             if evt_name == "MOUSE_UP":
-                                if _copy_to_clipboard(e.body):
+                                if self.plan_steps:
+                                    parts = [
+                                        f"{en.title}\n{en.body}".strip()
+                                        for en in self.entries
+                                        if en.kind == "tool"
+                                    ]
+                                    parts.append(e.body)
+                                    payload = "\n\n".join(p for p in parts if p)
+                                else:
+                                    payload = e.body
+                                if _copy_to_clipboard(payload):
                                     self._copied_idx = i
                                     self._copied_until = time.monotonic() + 2.0
                                     inv = getattr(self, "_on_invalidate", None)
@@ -708,7 +718,7 @@ def run_fullscreen_tui(
     setattr(store, "_on_stop_click", _stop_mouse)
     setattr(store, "_on_invalidate", lambda: app.invalidate())
     palette_state: dict[str, Any] = {"active": False, "idx": 0}
-    model_state: dict[str, Any] = {"active": False, "idx": 0, "items": []}
+    model_state: dict[str, Any] = {"active": False, "idx": 0, "items": [], "loading": False}
     key_modal: dict[str, Any] = {
         "active": False,
         "provider": "gemini",
@@ -813,11 +823,19 @@ def run_fullscreen_tui(
     def _open_model_picker() -> None:
         palette_state["active"] = False
         key_modal["active"] = False
-        items = models_fn() if models_fn is not None else []
-        model_state["items"] = items
+        model_state["items"] = []
         model_state["idx"] = 0
+        model_state["loading"] = True
         model_state["active"] = True
         app.invalidate()
+
+        def _load_models() -> None:
+            items = models_fn() if models_fn is not None else []
+            model_state["items"] = items
+            model_state["loading"] = False
+            app.invalidate()
+
+        threading.Thread(target=_load_models, daemon=True).start()
 
     def _open_key_modal(provider: str = "gemini", pending: ModelChoice | None = None) -> None:
         palette_state["active"] = False
@@ -1024,6 +1042,10 @@ def run_fullscreen_tui(
             ("class:perm-bar", "┃ "),
             ("class:perm-header", "Switch Model  (↑↓ choose · Enter select · Esc cancel)\n"),
         ]
+        if model_state.get("loading"):
+            frags.append(("class:perm-bar", "┃ "))
+            frags.append(("class:busy", " Loading installed Ollama, GGUF & cloud models...\n"))
+            return frags
         if not items:
             frags.append(("class:perm-bar", "┃ "))
             frags.append(("class:perm-body", " No models found.\n"))

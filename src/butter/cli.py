@@ -2868,25 +2868,35 @@ def _run_interactive_chat_impl(
                     import re
 
                     from butter.core import Message
-                    from butter.ui.events import TaskFinished
+                    from butter.ui.events import (
+                        ProviderCallFinished,
+                        ProviderCallStarted,
+                        TaskFinished,
+                    )
                     from butter.ui.fullscreen import PlanUpdated
 
                     steps: list[str] = []
                     if is_research:
-                        plan_resp = agent.provider.chat(
-                            messages=[
-                                Message(
-                                    role="user",
-                                    content=(
-                                        "List 1 to 4 specific things to search or inspect "
-                                        "(format: '1. <query>', one line each, NO prose) "
-                                        f"to research: {text}"
-                                    ),
-                                )
-                            ],
-                            tools=None,
-                            cancel=active_cancel,
+                        agent.event_bus.emit(
+                            ProviderCallStarted(label="Planning research queries")
                         )
+                        try:
+                            plan_resp = agent.provider.chat(
+                                messages=[
+                                    Message(
+                                        role="user",
+                                        content=(
+                                            "List 1 to 4 specific things to search or inspect "
+                                            "(format: '1. <query>', one line each, NO prose) "
+                                            f"to research: {text}"
+                                        ),
+                                    )
+                                ],
+                                tools=None,
+                                cancel=active_cancel,
+                            )
+                        finally:
+                            agent.event_bus.emit(ProviderCallFinished())
                         raw_q = (plan_resp.message.content or "").strip()
                         for ln in raw_q.splitlines():
                             m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
@@ -2898,37 +2908,41 @@ def _run_interactive_chat_impl(
                         if not steps:
                             steps = [f"Search workspace and web for: {text}"]
                     else:
-                        plan_outcome = (
-                            planner.plan_task(text) if planner is not None else None
-                        )
-                        if plan_outcome is None or plan_outcome.status in (
-                            "failed",
-                            "not-planned",
-                        ):
-                            plan_resp = agent.provider.chat(
-                                messages=[
-                                    Message(
-                                        role="user",
-                                        content=(
-                                            "Output ONLY 3 to 5 short numbered action steps "
-                                            "(format: '1. <action>'), one line each, "
-                                            f"NO code blocks and NO prose, for: {text}"
-                                        ),
-                                    )
-                                ],
-                                tools=None,
-                                cancel=active_cancel,
+                        agent.event_bus.emit(ProviderCallStarted(label="Creating plan steps"))
+                        try:
+                            plan_outcome = (
+                                planner.plan_task(text) if planner is not None else None
                             )
-                            local_plan = (plan_resp.message.content or "").strip()
-                            for ln in local_plan.splitlines():
-                                m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
-                                if m:
-                                    cleaned = m.group(1).strip().strip("*")
-                                    if cleaned:
-                                        steps.append(cleaned)
-                            steps = steps[:5]
-                        elif plan_outcome.message:
-                            agent.event_bus.emit(ContextNotice(message=plan_outcome.message))
+                            if plan_outcome is None or plan_outcome.status in (
+                                "failed",
+                                "not-planned",
+                            ):
+                                plan_resp = agent.provider.chat(
+                                    messages=[
+                                        Message(
+                                            role="user",
+                                            content=(
+                                                "Output ONLY 3 to 5 short numbered action steps "
+                                                "(format: '1. <action>'), one line each, "
+                                                f"NO code blocks and NO prose, for: {text}"
+                                            ),
+                                        )
+                                    ],
+                                    tools=None,
+                                    cancel=active_cancel,
+                                )
+                                local_plan = (plan_resp.message.content or "").strip()
+                                for ln in local_plan.splitlines():
+                                    m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                                    if m:
+                                        cleaned = m.group(1).strip().strip("*")
+                                        if cleaned:
+                                            steps.append(cleaned)
+                                steps = steps[:5]
+                            elif plan_outcome.message:
+                                agent.event_bus.emit(ContextNotice(message=plan_outcome.message))
+                        finally:
+                            agent.event_bus.emit(ProviderCallFinished())
 
                     if steps:
                         label = "research" if is_research else "plan"
@@ -2967,7 +2981,16 @@ def _run_interactive_chat_impl(
                                     message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
                                 )
                             )
-                        if not active_cancel.is_set():
+                        if active_cancel.is_set():
+                            agent.event_bus.emit(
+                                TaskFinished(
+                                    reason="cancelled",
+                                    turns=len(steps),
+                                    tool_calls_count=total_tools,
+                                    text="Stopped by user.",
+                                )
+                            )
+                        else:
                             found_urls: list[str] = []
                             for msg_item in agent.messages:
                                 for u in re.findall(
@@ -2984,11 +3007,15 @@ def _run_interactive_chat_impl(
                                     f"and verified across {len(steps)} steps for: {text}"
                                 )
                             )
-                            final_resp = agent.provider.chat(
-                                messages=[Message(role="user", content=summary_prompt)],
-                                tools=None,
-                                cancel=active_cancel,
-                            )
+                            agent.event_bus.emit(ProviderCallStarted(label="Summarizing results"))
+                            try:
+                                final_resp = agent.provider.chat(
+                                    messages=[Message(role="user", content=summary_prompt)],
+                                    tools=None,
+                                    cancel=active_cancel,
+                                )
+                            finally:
+                                agent.event_bus.emit(ProviderCallFinished())
                             final_text = (final_resp.message.content or "").strip() or "Done."
                             if is_research and found_urls:
                                 links_block = "\n".join(f"- {u}" for u in found_urls[:10])
