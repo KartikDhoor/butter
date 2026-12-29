@@ -404,7 +404,7 @@ DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
     PaletteAction("Session", "Compact history", "/compact", "slash:/compact"),
     PaletteAction("Session", "Context budget", "/context", "slash:/context"),
     PaletteAction("Session", "Clear session", "/clear", "slash:/clear"),
-    PaletteAction("Models & Keys", "Switch model (Ollama / GGUF / Cloud)", "ctrl+m", "models"),
+    PaletteAction("Models & Keys", "Switch model (Ollama / GGUF / Cloud)", "f2", "models"),
     PaletteAction(
         "Models & Keys",
         "Connect API key (Gemini / DeepSeek / Tavily)",
@@ -675,7 +675,7 @@ def run_fullscreen_tui(
         app.layout.focus(key_input)
         app.invalidate()
 
-    @kb.add("c-m")
+    @kb.add("f2")
     def _toggle_models(event: Any) -> None:
         if model_state["active"]:
             model_state["active"] = False
