@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import textwrap
 import threading
 import time
@@ -75,6 +77,8 @@ BUTTER_TUI_STYLE = Style.from_dict(
         "card-mode": "bg:#1c1c20 bold #60a5fa",
         "status": "bg:#111114 #71717a",
         "status-key": "bg:#111114 bold #e4e4e7",
+        "copy-btn": "bg:#27272a #d4d4d8",
+        "stop-btn": "bg:#7f1d1d bold #fca5a5",
         "perm-header": "bg:#1c1c20 bold #fbbf24",
         "perm-bar": "bg:#1c1c20 bold #fbbf24",
         "perm-body": "bg:#1c1c20 #e4e4e7",
@@ -90,6 +94,29 @@ BUTTER_TUI_STYLE = Style.from_dict(
         "diff-hunk": "bg:#1c1c20 #38bdf8",
     }
 )
+
+
+def _copy_to_clipboard(text: str) -> bool:
+    """Copy ``text`` to the system clipboard (Windows ``clip``, macOS ``pbcopy``, or ``xclip``)."""
+    if not text:
+        return False
+    try:
+        if os.name == "nt":
+            subprocess.run(["clip"], input=text.encode("utf-16-le"), check=True)
+            return True
+        for cmd in (
+            ["pbcopy"],
+            ["xclip", "-selection", "clipboard"],
+            ["xsel", "--clipboard", "--input"],
+        ):
+            try:
+                subprocess.run(cmd, input=text.encode("utf-8"), check=True)
+                return True
+            except FileNotFoundError:
+                continue
+    except Exception:
+        return False
+    return False
 
 
 @dataclass
@@ -312,7 +339,22 @@ class TranscriptStore:
 
                         return _on_click
 
-                    frags.append((style, f"{marker} {entry.title}\n", _make_toggle(idx)))
+                    frags.append((style, f"{marker} {entry.title}", _make_toggle(idx)))
+
+                    def _make_copy_tool(e: TranscriptEntry) -> Callable[[Any], None]:
+                        def _on_copy(mouse_event: Any) -> None:
+                            evt_name = getattr(
+                                getattr(mouse_event, "event_type", None), "name", ""
+                            )
+                            if evt_name == "MOUSE_UP":
+                                payload = f"{e.title}\n{e.body}".strip()
+                                _copy_to_clipboard(payload)
+
+                        return _on_copy
+
+                    frags.append(("", "  "))
+                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_tool(entry)))
+                    frags.append(("", "\n"))
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"    {ln}\n"))
@@ -320,7 +362,20 @@ class TranscriptStore:
                 elif entry.kind == "notice":
                     frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:
-                    frags.append(("class:assistant-label", "Butter:\n"))
+                    def _make_copy_ai(e: TranscriptEntry) -> Callable[[Any], None]:
+                        def _on_copy(mouse_event: Any) -> None:
+                            evt_name = getattr(
+                                getattr(mouse_event, "event_type", None), "name", ""
+                            )
+                            if evt_name == "MOUSE_UP":
+                                _copy_to_clipboard(e.body)
+
+                        return _on_copy
+
+                    frags.append(("class:assistant-label", "Butter:"))
+                    frags.append(("", "  "))
+                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_ai(entry)))
+                    frags.append(("", "\n"))
                     frags.append(("", f"{entry.body}\n"))
                     if entry.title and entry.title != "Butter":
                         frags.append(("class:muted", f"{entry.title}\n"))
@@ -334,9 +389,14 @@ class TranscriptStore:
                 frags.append(
                     (
                         "class:busy",
-                        f"  {frames[frame_idx]} {self.busy_label or 'Thinking'}...{elapsed}\n",
+                        f"  {frames[frame_idx]} {self.busy_label or 'Thinking'}...{elapsed}",
                     )
                 )
+                stop_cb = getattr(self, "_on_stop_click", None)
+                if callable(stop_cb):
+                    frags.append(("", "  "))
+                    frags.append(("class:stop-btn", " [ Stop (Esc) ] ", stop_cb))
+                frags.append(("", "\n"))
             return frags
 
     def render_permission_formatted(self) -> StyleAndTextTuples:
@@ -553,10 +613,23 @@ def run_fullscreen_tui(
     models_fn: Callable[[], list[ModelChoice]] | None = None,
     on_select_model: Callable[[ModelChoice], bool] | None = None,
     on_save_key: Callable[[str, str], str] | None = None,
+    on_stop: Callable[[], None] | None = None,
 ) -> None:
     """Run the interactive OpenCode-style full-screen TUI until ``on_submit`` requests exit."""
     store = TranscriptStore()
     unsub = event_bus.subscribe(store.handle_event)
+
+    def _trigger_stop() -> None:
+        store.resolve_permission("x")
+        if on_stop is not None:
+            on_stop()
+        app.invalidate()
+
+    def _stop_mouse(mouse_event: Any) -> None:
+        if getattr(getattr(mouse_event, "event_type", None), "name", "") == "MOUSE_UP":
+            _trigger_stop()
+
+    setattr(store, "_on_stop_click", _stop_mouse)
     palette_state: dict[str, Any] = {"active": False, "idx": 0}
     model_state: dict[str, Any] = {"active": False, "idx": 0, "items": []}
     key_modal: dict[str, Any] = {
@@ -691,6 +764,8 @@ def run_fullscreen_tui(
             key_modal["active"] = False
             app.layout.focus(input_area)
             event.app.invalidate()
+        elif store.busy:
+            _trigger_stop()
 
     def _run_palette_action(act: PaletteAction) -> None:
         palette_state["active"] = False

@@ -2794,7 +2794,14 @@ def _run_interactive_chat_impl(
                 cur = pol.mode if pol.mode in order else "ask"
                 pol.mode = order[(order.index(cur) + 1) % len(order)]
 
+        active_cancel: threading.Event | None = None
+
+        def _tui_stop() -> None:
+            if active_cancel is not None:
+                active_cancel.set()
+
         def _tui_submit(text: str) -> bool:
+            nonlocal active_cancel
             if text.lower() in ("exit", "quit"):
                 return True
             buf = StringIO()
@@ -2816,7 +2823,11 @@ def _run_interactive_chat_impl(
                 agent.event_bus.emit(ContextNotice(message=captured))
             if handled:
                 return should_exit
-            agent.run(text)
+            active_cancel = threading.Event()
+            try:
+                agent.run(text, cancel_event=active_cancel)
+            finally:
+                active_cancel = None
             return False
 
         def _tui_new_session() -> None:
@@ -2953,6 +2964,7 @@ def _run_interactive_chat_impl(
                 models_fn=_tui_models,
                 on_select_model=_tui_select_model,
                 on_save_key=_tui_save_key,
+                on_stop=_tui_stop,
             )
         finally:
             agent.executor.prompt_fn = prev_prompt_fn

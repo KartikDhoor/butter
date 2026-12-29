@@ -150,3 +150,22 @@ def test_discovery_lists_ollama_gguf_and_cloud_and_palette_actions(tmp_path: Pat
 
     assert len(filter_palette_actions("model")) >= 1
     assert len(filter_palette_actions("")) >= 8
+
+
+def test_copy_and_stop_buttons_render_in_transcript() -> None:
+    bus = EventBus()
+    store = TranscriptStore()
+    bus.subscribe(store.handle_event)
+
+    store.add_user("Create a.py")
+    bus.emit(ProviderCallStarted(label="Thinking"))
+    busy_text = "".join(frag[1] for frag in store.render_formatted())
+    assert "Thinking..." in busy_text
+
+    call = ToolCall(id="1", name="write_file", arguments={"path": "a.py"})
+    bus.emit(ToolRequested(call=call, risk=Risk.WRITE))
+    bus.emit(ToolFinished(call=call, result=ToolResult(ok=True, output="Wrote a.py")))
+    bus.emit(TaskFinished(reason="done", turns=1, tool_calls_count=1, text="Created a.py"))
+
+    done_text = "".join(frag[1] for frag in store.render_formatted())
+    assert "[Copy]" in done_text
