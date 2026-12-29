@@ -2692,6 +2692,65 @@ def _run_interactive_chat_impl(
     slash_registry.register("/exit", "/exit", "Exit Butter", _cmd_exit)
     slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
 
+    if (
+        _should_use_tui(plain=plain)
+        and input_fn is None
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and not os.environ.get("BUTTER_NO_FULLSCREEN_TUI")
+    ):
+        from io import StringIO
+
+        from butter.ui.fullscreen import FullScreenStatus, run_fullscreen_tui
+
+        def _tui_status() -> FullScreenStatus:
+            pol = agent.executor.policy
+            m = pol.mode if isinstance(pol, PermissionEngine) else "ask"
+            pname = str(getattr(agent.provider, "name", provider_name))
+            mname = str(getattr(agent.provider, "model", None) or model_name)
+            pmode = planner.mode if planner is not None else "off"
+            tok = getattr(agent, "last_actual_prompt_tokens", None) or 0
+            return FullScreenStatus(
+                mode=m,
+                provider=pname,
+                model=mname,
+                planner_mode=pmode,
+                tokens_text=f"tokens: {tok}",
+            )
+
+        def _tui_submit(text: str) -> bool:
+            if text.lower() in ("exit", "quit"):
+                return True
+            buf = StringIO()
+            prev_out = sys.stdout
+            sys.stdout = buf
+            try:
+                handled, should_exit, unknown_cmds = slash_registry.dispatch_lines(text)
+                for cmd_name in unknown_cmds:
+                    print(
+                        format_user_error(
+                            f"Unknown command '{cmd_name}'.",
+                            kind="unknown_slash_command",
+                        )
+                    )
+            finally:
+                sys.stdout = prev_out
+            captured = buf.getvalue().strip()
+            if captured:
+                agent.event_bus.emit(ContextNotice(message=captured))
+            if handled:
+                return should_exit
+            agent.run(text)
+            return False
+
+        run_fullscreen_tui(
+            event_bus=agent.event_bus,
+            slash_registry=slash_registry,
+            on_submit=_tui_submit,
+            status_fn=_tui_status,
+        )
+        return 0
+
     pending_editor_context = editor_context
     while True:
         try:

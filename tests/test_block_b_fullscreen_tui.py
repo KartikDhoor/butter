@@ -1,0 +1,93 @@
+"""Tests for Phase 9 Block B: OpenCode-style full-screen TUI state & rendering."""
+
+from __future__ import annotations
+
+from queue import Queue
+
+from butter.core import Risk, ToolCall, ToolResult
+from butter.permissions import PromptChoice
+from butter.ui.commands import SlashCommandRegistry
+from butter.ui.events import (
+    ContextNotice,
+    EventBus,
+    PermissionNeeded,
+    ProviderCallFinished,
+    ProviderCallStarted,
+    TaskFinished,
+    ThinkingDelta,
+    ToolFinished,
+    ToolRequested,
+)
+from butter.ui.fullscreen import (
+    FullScreenStatus,
+    TranscriptStore,
+    filter_palette_commands,
+)
+
+
+def test_transcript_store_collapses_thinking_and_shows_command_snippet() -> None:
+    bus = EventBus()
+    store = TranscriptStore()
+    bus.subscribe(store.handle_event)
+
+    store.add_user("Run main.py")
+    bus.emit(ProviderCallStarted(label="Thinking"))
+    bus.emit(ThinkingDelta(text="Let's run python app/main.py"))
+    bus.emit(ProviderCallFinished())
+    call = ToolCall(id="1", name="run_command", arguments={"command": "python app/main.py"})
+    bus.emit(ToolRequested(call=call, risk=Risk.EXEC))
+    bus.emit(
+        ToolFinished(
+            call=call,
+            result=ToolResult(ok=True, output="Exit code: 0\nHello, world!\n"),
+        )
+    )
+    bus.emit(ContextNotice(message="Compacted 4 turns"))
+    bus.emit(TaskFinished(reason="done", turns=1, tool_calls_count=1, text="Done."))
+
+    rendered = "".join(txt for _, txt in store.render_formatted())
+    # Thinking and Tool start collapsed; run_command snippet is visible inline
+    assert "[+] Thinking" in rendered
+    assert "[+] run_command (ok): Hello, world!" in rendered
+    assert "Exit code: 0" not in rendered
+
+    # Toggle Thinking & Tools expanded
+    assert store.toggle_kind("thinking") is True
+    assert store.toggle_kind("tool") is True
+    expanded = "".join(txt for _, txt in store.render_formatted())
+    assert "[-] Thinking" in expanded
+    assert "Let's run python app/main.py" in expanded
+    assert "[-] run_command (ok): Hello, world!" in expanded
+    assert "Exit code: 0" in expanded
+
+
+def test_permission_inline_diff_and_reply_queue() -> None:
+    store = TranscriptStore()
+    q: Queue[PromptChoice] = Queue()
+    req = PermissionNeeded(
+        preview="--- a/app.py\n+++ b/app.py\n@@ -1 +1,2 @@\n+# hi\n def f():",
+        risk=Risk.WRITE,
+        tool_name="edit_file",
+        reply=q,
+    )
+    store.handle_event(req)
+    frags = store.render_permission_formatted()
+    styles = {style for style, _ in frags}
+    assert "class:diff-add" in styles
+    assert "class:diff-hunk" in styles
+    assert store.resolve_permission("y") is True
+    assert q.get_nowait() == "y"
+    assert store.resolve_permission("n") is False
+
+
+def test_palette_filter_and_status_bar() -> None:
+    reg = SlashCommandRegistry()
+    reg.register("/mode", "/mode [name]", "Switch permission mode", lambda _a: None)
+    reg.register("/connect", "/connect [provider]", "Save API key", lambda _a: None)
+    assert len(filter_palette_commands(reg, "mode")) == 1
+    assert len(filter_palette_commands(reg, "")) == 2
+
+    status = FullScreenStatus(mode="act", provider="ollama", model="qwen2.5-coder:7b")
+    text = "".join(t for _, t in status.render())
+    assert "mode: act" in text
+    assert "ollama:qwen2.5-coder:7b" in text
