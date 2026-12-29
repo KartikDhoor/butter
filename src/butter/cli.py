@@ -2830,8 +2830,9 @@ def _run_interactive_chat_impl(
                 return should_exit
             active_cancel = threading.Event()
             try:
-                task_prompt = text
                 if planner is not None and planner.mode == "always":
+                    from butter.ui.fullscreen import PlanUpdated
+
                     plan_buf = StringIO()
                     prev_p_out = sys.stdout
                     sys.stdout = plan_buf
@@ -2840,8 +2841,8 @@ def _run_interactive_chat_impl(
                     finally:
                         sys.stdout = prev_p_out
                     plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
+                    steps: list[str] = []
                     if plan_outcome.status in ("failed", "not-planned"):
-                        # Local fallback plan using the active local model (no cloud key needed).
                         from butter.core import Message
 
                         plan_resp = agent.provider.chat(
@@ -2850,7 +2851,7 @@ def _run_interactive_chat_impl(
                                     role="user",
                                     content=(
                                         "Write a brief numbered step-by-step plan "
-                                        f"(max 5 steps) for: {text}"
+                                        f"(max 5 steps, one line per step) for: {text}"
                                     ),
                                 )
                             ],
@@ -2862,10 +2863,40 @@ def _run_interactive_chat_impl(
                             agent.event_bus.emit(
                                 ContextNotice(message=f"[local plan]\n{local_plan}")
                             )
-                            task_prompt = f"Follow this plan:\n{local_plan}\n\nTask: {text}"
+                            for ln in local_plan.splitlines():
+                                cleaned = ln.strip().lstrip("0123456789.-) ").strip()
+                                if cleaned:
+                                    steps.append(cleaned)
                     elif plan_msg:
                         agent.event_bus.emit(ContextNotice(message=plan_msg))
-                agent.run(task_prompt, cancel_event=active_cancel)
+
+                    if steps:
+                        statuses = ["pending"] * len(steps)
+                        for idx, step_text in enumerate(steps):
+                            if active_cancel.is_set():
+                                break
+                            statuses[idx] = "active"
+                            agent.event_bus.emit(
+                                PlanUpdated(
+                                    steps=tuple(zip(statuses, steps, strict=True))
+                                )
+                            )
+                            agent.run(
+                                f"Step {idx + 1}/{len(steps)}: {step_text}\nOverall goal: {text}",
+                                cancel_event=active_cancel,
+                            )
+                            if active_cancel.is_set():
+                                break
+                            statuses[idx] = "done"
+                            agent.event_bus.emit(
+                                PlanUpdated(
+                                    steps=tuple(zip(statuses, steps, strict=True))
+                                )
+                            )
+                    else:
+                        agent.run(text, cancel_event=active_cancel)
+                else:
+                    agent.run(text, cancel_event=active_cancel)
             finally:
                 active_cancel = None
             return False

@@ -22,6 +22,7 @@ from butter.ui.events import (
 )
 from butter.ui.fullscreen import (
     FullScreenStatus,
+    PlanUpdated,
     TranscriptStore,
     _wrap_and_slice_lines,
     filter_palette_actions,
@@ -169,3 +170,7 @@ def test_copy_and_stop_buttons_render_in_transcript() -> None:
 
     done_text = "".join(frag[1] for frag in store.render_formatted())
     assert "[Copy]" in done_text
+
+    bus.emit(PlanUpdated(steps=(("done", "Step 1"), ("active", "Step 2"), ("pending", "Step 3"))))
+    assert len(store.plan_steps) == 3
+    assert store.plan_steps[1] == ("active", "Step 2")

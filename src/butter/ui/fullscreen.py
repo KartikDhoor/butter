@@ -119,6 +119,13 @@ def _copy_to_clipboard(text: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class PlanUpdated(Event):
+    """Emitted when a task plan is created or a step changes status."""
+
+    steps: tuple[tuple[str, str], ...]  # (status: "pending"|"active"|"done", label)
+
+
 @dataclass
 class TranscriptEntry:
     """One collapsible or expanded block in the full-screen transcript."""
@@ -144,6 +151,7 @@ class TranscriptStore:
 
     def __init__(self) -> None:
         self.entries: list[TranscriptEntry] = []
+        self.plan_steps: list[tuple[str, str]] = []
         self.busy: bool = False
         self.busy_label: str = ""
         self.pending_permission: PermissionNeeded | None = None
@@ -178,6 +186,7 @@ class TranscriptStore:
     def clear(self) -> None:
         with self._lock:
             self.entries.clear()
+            self.plan_steps.clear()
             self._active_thinking_idx = None
             self._task_started_at = None
             self._busy_started_at = None
@@ -255,6 +264,8 @@ class TranscriptStore:
                     )
             elif isinstance(event, PermissionNeeded):
                 self.pending_permission = event
+            elif isinstance(event, PlanUpdated):
+                self.plan_steps = list(event.steps)
             elif isinstance(event, ContextNotice):
                 self.entries.append(
                     TranscriptEntry(
@@ -1035,7 +1046,7 @@ def run_fullscreen_tui(
 
     def _sidebar_formatted() -> StyleAndTextTuples:
         st = status_fn()
-        return [
+        frags: StyleAndTextTuples = [
             ("class:sidebar-title", " Session\n\n"),
             ("class:sidebar-title", " Context\n"),
             ("class:sidebar", f" {st.tokens_text}\n"),
@@ -1043,6 +1054,20 @@ def run_fullscreen_tui(
             ("class:sidebar", f" model: {st.model}\n"),
             ("class:sidebar", f" planner: {st.planner_mode}\n"),
         ]
+        with store._lock:
+            steps = list(store.plan_steps)
+        if steps:
+            frags.append(("class:sidebar", "\n"))
+            frags.append(("class:sidebar-title", " Plan\n"))
+            for status, label in steps[:10]:
+                short = label[:20] + "..." if len(label) > 20 else label
+                if status == "done":
+                    frags.append(("class:tool", f" [x] {short}\n"))
+                elif status == "active":
+                    frags.append(("class:busy", f" [>] {short}\n"))
+                else:
+                    frags.append(("class:sidebar", f" [ ] {short}\n"))
+        return frags
 
     class _ScrollableTranscriptControl(FormattedTextControl):
         def mouse_handler(self, mouse_event: Any) -> Any:
