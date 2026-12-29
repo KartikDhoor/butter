@@ -150,6 +150,8 @@ class TranscriptStore:
         self._active_thinking_idx: int | None = None
         self._task_started_at: float | None = None
         self._busy_started_at: float | None = None
+        self._copied_idx: int | None = None
+        self._copied_until: float = 0.0
         self._lock = threading.Lock()
 
     def load_history(self, history: list[tuple[str, str]]) -> None:
@@ -341,32 +343,45 @@ class TranscriptStore:
 
                     frags.append((style, f"{marker} {entry.title}\n", _make_toggle(idx)))
 
-                    def _make_copy_tool(e: TranscriptEntry) -> Callable[[Any], None]:
+                    def _make_copy_tool(i: int, e: TranscriptEntry) -> Callable[[Any], None]:
                         def _on_copy(mouse_event: Any) -> None:
                             evt_name = getattr(
                                 getattr(mouse_event, "event_type", None), "name", ""
                             )
                             if evt_name == "MOUSE_UP":
                                 payload = f"{e.title}\n{e.body}".strip()
-                                _copy_to_clipboard(payload)
+                                if _copy_to_clipboard(payload):
+                                    self._copied_idx = i
+                                    self._copied_until = time.monotonic() + 2.0
+                                    inv = getattr(self, "_on_invalidate", None)
+                                    if callable(inv):
+                                        inv()
 
                         return _on_copy
 
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"    {ln}\n"))
-                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_tool(entry)))
+                    is_copied = self._copied_idx == idx and time.monotonic() < self._copied_until
+                    btn_lbl = " [Copied!] " if is_copied else " [Copy] "
+                    btn_cls = "class:perm-btn-yes" if is_copied else "class:copy-btn"
+                    frags.append((btn_cls, btn_lbl, _make_copy_tool(idx, entry)))
                     frags.append(("", "\n\n"))
                 elif entry.kind == "notice":
                     frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:
-                    def _make_copy_ai(e: TranscriptEntry) -> Callable[[Any], None]:
+                    def _make_copy_ai(i: int, e: TranscriptEntry) -> Callable[[Any], None]:
                         def _on_copy(mouse_event: Any) -> None:
                             evt_name = getattr(
                                 getattr(mouse_event, "event_type", None), "name", ""
                             )
                             if evt_name == "MOUSE_UP":
-                                _copy_to_clipboard(e.body)
+                                if _copy_to_clipboard(e.body):
+                                    self._copied_idx = i
+                                    self._copied_until = time.monotonic() + 2.0
+                                    inv = getattr(self, "_on_invalidate", None)
+                                    if callable(inv):
+                                        inv()
 
                         return _on_copy
 
@@ -374,7 +389,10 @@ class TranscriptStore:
                     frags.append(("", f"{entry.body}\n"))
                     if entry.title and entry.title != "Butter":
                         frags.append(("class:muted", f"{entry.title}  "))
-                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_ai(entry)))
+                    is_copied = self._copied_idx == idx and time.monotonic() < self._copied_until
+                    btn_lbl = " [Copied!] " if is_copied else " [Copy] "
+                    btn_cls = "class:perm-btn-yes" if is_copied else "class:copy-btn"
+                    frags.append((btn_cls, btn_lbl, _make_copy_ai(idx, entry)))
                     frags.append(("", "\n\n"))
             if self.busy:
                 elapsed = ""
@@ -626,6 +644,7 @@ def run_fullscreen_tui(
             _trigger_stop()
 
     setattr(store, "_on_stop_click", _stop_mouse)
+    setattr(store, "_on_invalidate", lambda: app.invalidate())
     palette_state: dict[str, Any] = {"active": False, "idx": 0}
     model_state: dict[str, Any] = {"active": False, "idx": 0, "items": []}
     key_modal: dict[str, Any] = {
@@ -1230,7 +1249,9 @@ def run_fullscreen_tui(
 
     def _busy_ticker() -> None:
         while not stop_ticker.wait(0.2):
-            if store.busy:
+            if store.busy or (
+                store._copied_idx is not None and time.monotonic() < store._copied_until + 0.3
+            ):
                 app.invalidate()
 
     threading.Thread(target=_busy_ticker, daemon=True).start()
