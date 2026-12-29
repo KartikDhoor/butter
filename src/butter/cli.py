@@ -3732,6 +3732,23 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 2
 
+        if args.task == "serve":
+            from butter.serve import ServeState, create_serve_server
+
+            state = ServeState(agent)
+            srv = create_serve_server(state, host="127.0.0.1", port=0)
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            print(json.dumps({"url": url, "token": state.token}), flush=True)
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                state.close()
+            return 0
+
         if args.task and args.task.strip().lower() != "chat":
             if loaded_cfg.config.planner_mode != "off":
                 print(

@@ -1,4 +1,8 @@
+import * as cp from "node:child_process";
 import * as vscode from "vscode";
+import { ButterChatViewProvider } from "./chatView";
+import { registerButterModelPicker } from "./modelPicker";
+import { ButterServeClient, parseServeHandshake } from "./serveClient";
 import {
   buildEditorContext,
   collectDiagnostics,
@@ -72,6 +76,41 @@ export function activate(context: vscode.ExtensionContext): void {
 
   schedulePublish();
 
+  const chatProvider = new ButterChatViewProvider();
+  const chatReg = vscode.window.registerWebviewViewProvider(
+    ButterChatViewProvider.viewType,
+    chatProvider
+  );
+  let activeClient: ButterServeClient | undefined;
+  let serverProc: cp.ChildProcess | undefined;
+
+  const startServerCmd = vscode.commands.registerCommand("butter.startServer", () => {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!folder) {
+      vscode.window.showWarningMessage("Open a workspace folder first.");
+      return;
+    }
+    if (serverProc && !serverProc.killed) {
+      vscode.window.showInformationMessage("Butter server is already running.");
+      return;
+    }
+    serverProc = cp.spawn("butter", ["serve", "--workspace", folder], { cwd: folder });
+    let buf = "";
+    serverProc.stdout?.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      for (const line of buf.split("\n")) {
+        const hs = parseServeHandshake(line);
+        if (hs) {
+          activeClient = new ButterServeClient(hs);
+          chatProvider.setClient(activeClient);
+          vscode.window.showInformationMessage(`Butter server connected at ${hs.url}`);
+        }
+      }
+    });
+  });
+
+  registerButterModelPicker(context, () => activeClient);
+
   const openCmd = vscode.commands.registerCommand("butter.openTerminal", () => {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     openButterTerminal(vscode, folder);
@@ -138,6 +177,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const diagWatcher = vscode.languages.onDidChangeDiagnostics(() => schedulePublish());
 
   context.subscriptions.push(
+    chatReg,
+    startServerCmd,
     openCmd,
     askCmd,
     diffCmd,
@@ -151,6 +192,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (timer !== undefined) {
           clearTimeout(timer);
         }
+        serverProc?.kill();
       },
     }
   );
