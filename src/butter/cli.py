@@ -2497,6 +2497,53 @@ def _run_interactive_chat_impl(
         for notice in resumed_new.notices:
             print(f"[session] {notice}")
 
+    def _cmd_role(arg: str) -> None:
+        from butter.roles import RoleSettings, save_role_settings
+
+        rs = getattr(agent, "_role_settings", None)
+        if not isinstance(rs, RoleSettings):
+            rs = RoleSettings()
+            setattr(agent, "_role_settings", rs)
+        parts = arg.strip().split()
+        if not parts:
+            for row in rs.model_entries():
+                print(f"  {row['role']:<10} {row['provider']}:{row['id']}")
+            return
+        if len(parts) < 3:
+            print("Usage: /role [ask|planner|worker|reviewer] <provider> <model> [--save]")
+            return
+        save_flag = "--save" in parts
+        clean_parts = [p for p in parts if p != "--save"]
+        try:
+            rs.set_role(clean_parts[0], clean_parts[1], clean_parts[2])
+        except ValueError as exc:
+            print(f"[role] {exc}")
+            return
+        ep = rs.get_role(clean_parts[0])
+        print(f"[role] {clean_parts[0]} -> {ep.provider}:{ep.model} (applies next turn)")
+        if save_flag:
+            dest = save_role_settings(rs, agent.workspace_root / ".butter" / "config.toml")
+            print(f"[role] Saved to {dest}")
+
+    def _cmd_settings(arg: str) -> None:
+        from butter.roles import RoleSettings, save_role_settings
+
+        rs = getattr(agent, "_role_settings", None)
+        if not isinstance(rs, RoleSettings):
+            rs = RoleSettings()
+            setattr(agent, "_role_settings", rs)
+        data = rs.to_dict()
+        print(f"[settings] interaction mode: {data['mode']}")
+        print(
+            f"[settings] planner: mode={data['planner']['mode']} "
+            f"approve={data['planner']['approve']} review={data['planner']['review']}"
+        )
+        for row in rs.model_entries():
+            print(f"  {row['role']:<10} {row['provider']}:{row['id']}")
+        if arg.strip() == "--save":
+            dest = save_role_settings(rs, agent.workspace_root / ".butter" / "config.toml")
+            print(f"[settings] Saved to {dest}")
+
     def _cmd_connect(arg: str) -> None:
         from butter.providers.keys import save_secret
 
@@ -2652,6 +2699,18 @@ def _run_interactive_chat_impl(
         "/connect [provider]",
         "Save an API key for a cloud or search provider",
         _cmd_connect,
+    )
+    slash_registry.register(
+        "/role",
+        "/role [name] [provider] [model] [--save]",
+        "Show or switch per-role provider and model",
+        _cmd_role,
+    )
+    slash_registry.register(
+        "/settings",
+        "/settings [--save]",
+        "Show or save mode, planner, and role settings",
+        _cmd_settings,
     )
     slash_registry.register("/model", "/model [name]", "Show or switch model", _cmd_model)
     slash_registry.register("/models", "/models", "List active model and presets", _cmd_models)
@@ -3733,9 +3792,28 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
 
         if args.task == "serve":
+            from butter.roles import RoleSettings, map_interaction_to_permission_mode
             from butter.serve import ServeState, create_serve_server
 
-            state = ServeState(agent)
+            role_settings = RoleSettings()
+
+            def _get_settings() -> dict[str, Any]:
+                return role_settings.to_dict()
+
+            def _update_settings(patch: dict[str, Any]) -> dict[str, Any]:
+                role_settings.apply_patch(patch)
+                if "mode" in patch and isinstance(agent.executor.policy, PermissionEngine):
+                    agent.executor.policy.mode = map_interaction_to_permission_mode(
+                        role_settings.interaction_mode
+                    )
+                return role_settings.to_dict()
+
+            state = ServeState(
+                agent,
+                get_settings=_get_settings,
+                on_settings_update=_update_settings,
+                get_models=role_settings.model_entries,
+            )
             srv = create_serve_server(state, host="127.0.0.1", port=0)
             url = f"http://127.0.0.1:{srv.server_address[1]}"
             print(json.dumps({"url": url, "token": state.token}), flush=True)
