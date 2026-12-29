@@ -2570,8 +2570,10 @@ def _run_interactive_chat_impl(
         print(f"[connect] Saved '{target}' key to {dest} (never echoed).")
         if target in ("tavily", "exa"):
             web_tool = agent.executor.registry.get("web_search")
-            if web_tool is not None and hasattr(web_tool, f"{target}_api_key"):
-                setattr(web_tool, f"{target}_api_key", secret)
+            if web_tool is not None:
+                setattr(web_tool, f"_{target}_api_key", secret)
+                setattr(web_tool, "search_backend", target)
+                setattr(web_tool, "_backend", None)
 
     def _cmd_sessions(_arg: str) -> None:
         summaries = store.list_session_summaries(limit=20)
@@ -3010,7 +3012,10 @@ def _run_interactive_chat_impl(
                             agent.event_bus.emit(ProviderCallStarted(label="Summarizing results"))
                             try:
                                 final_resp = agent.provider.chat(
-                                    messages=[Message(role="user", content=summary_prompt)],
+                                    messages=[
+                                        *agent.messages,
+                                        Message(role="user", content=summary_prompt),
+                                    ],
                                     tools=None,
                                     cancel=active_cancel,
                                 )
@@ -3126,8 +3131,10 @@ def _run_interactive_chat_impl(
             dest = save_secret(pname, secret)
             if pname in ("tavily", "exa"):
                 web_tool = agent.executor.registry.get("web_search")
-                if web_tool is not None and hasattr(web_tool, f"{pname}_api_key"):
-                    setattr(web_tool, f"{pname}_api_key", secret)
+                if web_tool is not None:
+                    setattr(web_tool, f"_{pname}_api_key", secret)
+                    setattr(web_tool, "search_backend", pname)
+                    setattr(web_tool, "_backend", None)
             return f"Saved '{pname}' key to {dest} (never echoed)."
 
         def _tui_select_model(choice: Any) -> bool:
@@ -4114,6 +4121,18 @@ def main(argv: list[str] | None = None) -> int:
             daily_usd_cap=loaded_cfg.config.usage_daily_usd_cap,
         )
         rules_loader = RulesLoader(workspace_root=ws_path)
+        t_key = loaded_cfg.config.tavily_api_key or (
+            resolve_api_key("tavily").api_key or ""
+        )
+        e_key = loaded_cfg.config.exa_api_key or (
+            resolve_api_key("exa").api_key or ""
+        )
+        s_backend = loaded_cfg.config.search_backend
+        if not s_backend:
+            if t_key:
+                s_backend = "tavily"
+            elif e_key:
+                s_backend = "exa"
         try:
             agent = build_agent(
                 model=loaded_cfg.config.model,
@@ -4126,9 +4145,9 @@ def main(argv: list[str] | None = None) -> int:
                 offline=loaded_cfg.config.offline,
                 no_web=loaded_cfg.config.no_web,
                 ollama_url=loaded_cfg.config.ollama_url,
-                search_backend=loaded_cfg.config.search_backend,
-                tavily_api_key=loaded_cfg.config.tavily_api_key,
-                exa_api_key=loaded_cfg.config.exa_api_key,
+                search_backend=s_backend,
+                tavily_api_key=t_key,
+                exa_api_key=e_key,
                 memory_inject=loaded_cfg.config.memory_inject,
                 memory_max_inject=loaded_cfg.config.memory_max_inject,
                 memory_floor=loaded_cfg.config.memory_floor,
