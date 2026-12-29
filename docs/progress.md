@@ -230,12 +230,13 @@ Goal: let users who opt in use a cloud model only for planning and review while 
 
 ---
 
-## Optional Phase 9: Auth, Full-Screen TUI, Copilot-Style VS Code & Per-Role Models (16 sessions)
+## Optional Phase 9: Optional API Keys (No Login), OpenCode-Style TUI, Copilot-Style VS Code & Per-Role Models (18 sessions)
 Plan spec: `docs/plan/BUTTER_Part9_Phase9_Optional.md` (optional post-v1.1.0 roadmap; does not block Phase 8).
-- [ ] **Sessions 9.1–9.3 (Block A — Auth & Setup):** OS keychain + restricted file fallback, `butter auth list`, `/connect`, `/models`, first-run wizard
-- [ ] **Sessions 9.4–9.6 (Block B — Full-Screen TUI):** Event-bus-only full-screen TUI, command palette, mode/model status bar, inline diffs
-- [ ] **Sessions 9.7–9.11 (Block C — `butter serve` & VS Code):** Localhost token-protected `butter serve`, sidebar chat panel with inline diffs & approve/reject buttons, file/selection context, optional native model picker
-- [ ] **Sessions 9.12–9.16 (Block D — Modes & Per-Role Models):** `Ask | Plan | Act` modes, separate provider/model per role (`ask`, `planner`, `worker`, `reviewer`), CLI & VS Code settings screens synced via `settings_changed`
+- [x] **Sessions 9.1–9.3 (Block A — Optional Keys & Auto-Start):** OS keychain + restricted `credentials.toml` fallback, `butter auth list`, `/connect`, first-run wizard, `Ollama -> llama-server` auto-start
+- [x] **Sessions 9.4–9.6 (Block B — Full-Screen TUI):** Event-bus-only `prompt_toolkit` full-screen TUI, collapsible Thinking/Tool blocks with `run_command` snippet, `Ctrl+P` palette, status bar, inline diffs
+- [x] **Sessions 9.7–9.11 (Block C — `butter serve` & VS Code):** Localhost token-protected `butter serve`, sidebar chat panel with inline diffs & approve/reject buttons, file/selection context, optional native `vscode.lm` model picker
+- [x] **Sessions 9.12–9.16 (Block D — Modes & Per-Role Models):** `Ask | Plan | Act` modes, separate provider/model per role (`ask`, `planner`, `worker`, `reviewer`), `/role` & `/settings` synced via `settings_changed`
+- [x] **Sessions 9.17–9.18 (Block E — Small-Model & CLI Reliability):** `edit_file` `insert_line` support + retry hint, empty-fence/narration nudge, multi-line slash-command paste dispatch
 
 ### Phase 8 Exit Gate: DEFERRED: starts only after Session 6.14
 - [ ] Five-file refactor runs end to end (plan, approve, 7B executes, review, final report naming each actor).
