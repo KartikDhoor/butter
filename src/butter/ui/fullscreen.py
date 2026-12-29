@@ -373,11 +373,15 @@ class TranscriptStore:
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"    {ln}\n"))
-                    is_copied = self._copied_idx == idx and time.monotonic() < self._copied_until
-                    btn_lbl = " [Copied!] " if is_copied else " [Copy] "
-                    btn_cls = "class:perm-btn-yes" if is_copied else "class:copy-btn"
-                    frags.append((btn_cls, btn_lbl, _make_copy_tool(idx, entry)))
-                    frags.append(("", "\n\n"))
+                    if entry.kind == "tool":
+                        is_copied = (
+                            self._copied_idx == idx and time.monotonic() < self._copied_until
+                        )
+                        btn_lbl = " [Copied!] " if is_copied else " [Copy] "
+                        btn_cls = "class:perm-btn-yes" if is_copied else "class:copy-btn"
+                        frags.append((btn_cls, btn_lbl, _make_copy_tool(idx, entry)))
+                        frags.append(("", "\n"))
+                    frags.append(("", "\n"))
                 elif entry.kind == "notice":
                     frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:

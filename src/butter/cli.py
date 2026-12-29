@@ -2843,6 +2843,8 @@ def _run_interactive_chat_impl(
                     plan_msg = plan_buf.getvalue().strip() or (plan_outcome.message or "")
                     steps: list[str] = []
                     if plan_outcome.status in ("failed", "not-planned"):
+                        import re
+
                         from butter.core import Message
 
                         plan_resp = agent.provider.chat(
@@ -2850,8 +2852,9 @@ def _run_interactive_chat_impl(
                                 Message(
                                     role="user",
                                     content=(
-                                        "Write a brief numbered step-by-step plan "
-                                        f"(max 5 steps, one line per step) for: {text}"
+                                        "Output ONLY 3 to 5 short numbered action steps "
+                                        "(format: '1. <action>'), one line each, NO code blocks "
+                                        f"and NO prose, for: {text}"
                                     ),
                                 )
                             ],
@@ -2860,17 +2863,22 @@ def _run_interactive_chat_impl(
                         )
                         local_plan = (plan_resp.message.content or "").strip()
                         if local_plan:
-                            agent.event_bus.emit(
-                                ContextNotice(message=f"[local plan]\n{local_plan}")
-                            )
                             for ln in local_plan.splitlines():
-                                cleaned = ln.strip().lstrip("0123456789.-) ").strip()
-                                if cleaned:
-                                    steps.append(cleaned)
+                                m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                                if m:
+                                    cleaned = m.group(1).strip().strip("*")
+                                    if cleaned:
+                                        steps.append(cleaned)
+                            steps = steps[:5]
                     elif plan_msg:
                         agent.event_bus.emit(ContextNotice(message=plan_msg))
 
                     if steps:
+                        agent.event_bus.emit(
+                            ContextNotice(
+                                message=f"[plan] {len(steps)} steps queued (see Plan sidebar)."
+                            )
+                        )
                         statuses = ["pending"] * len(steps)
                         for idx, step_text in enumerate(steps):
                             if active_cancel.is_set():
@@ -2882,7 +2890,8 @@ def _run_interactive_chat_impl(
                                 )
                             )
                             agent.run(
-                                f"Step {idx + 1}/{len(steps)}: {step_text}\nOverall goal: {text}",
+                                f"Execute Step {idx + 1}/{len(steps)} now using tools: "
+                                f"{step_text}\nOverall goal: {text}",
                                 cancel_event=active_cancel,
                             )
                             if active_cancel.is_set():
@@ -2891,6 +2900,11 @@ def _run_interactive_chat_impl(
                             agent.event_bus.emit(
                                 PlanUpdated(
                                     steps=tuple(zip(statuses, steps, strict=True))
+                                )
+                            )
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=f"[plan] Step {idx + 1}/{len(steps)} completed."
                                 )
                             )
                     else:
