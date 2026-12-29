@@ -339,7 +339,7 @@ class TranscriptStore:
 
                         return _on_click
 
-                    frags.append((style, f"{marker} {entry.title}", _make_toggle(idx)))
+                    frags.append((style, f"{marker} {entry.title}\n", _make_toggle(idx)))
 
                     def _make_copy_tool(e: TranscriptEntry) -> Callable[[Any], None]:
                         def _on_copy(mouse_event: Any) -> None:
@@ -352,13 +352,11 @@ class TranscriptStore:
 
                         return _on_copy
 
-                    frags.append(("", "  "))
-                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_tool(entry)))
-                    frags.append(("", "\n"))
                     if not entry.collapsed and entry.body:
                         for ln in entry.body.splitlines():
                             frags.append(("class:body-dim", f"    {ln}\n"))
-                    frags.append(("", "\n"))
+                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_tool(entry)))
+                    frags.append(("", "\n\n"))
                 elif entry.kind == "notice":
                     frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:
@@ -372,14 +370,12 @@ class TranscriptStore:
 
                         return _on_copy
 
-                    frags.append(("class:assistant-label", "Butter:"))
-                    frags.append(("", "  "))
-                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_ai(entry)))
-                    frags.append(("", "\n"))
+                    frags.append(("class:assistant-label", "Butter:\n"))
                     frags.append(("", f"{entry.body}\n"))
                     if entry.title and entry.title != "Butter":
-                        frags.append(("class:muted", f"{entry.title}\n"))
-                    frags.append(("", "\n"))
+                        frags.append(("class:muted", f"{entry.title}  "))
+                    frags.append(("class:copy-btn", " [Copy] ", _make_copy_ai(entry)))
+                    frags.append(("", "\n\n"))
             if self.busy:
                 elapsed = ""
                 if self._busy_started_at is not None:
