@@ -2850,11 +2850,30 @@ def _run_interactive_chat_impl(
 
                     steps: list[str] = []
                     if research_mode and not is_planned:
-                        steps = [
-                            f"Inspect workspace files & memory for: {text}",
-                            f"Check relevant details/docs for: {text}",
-                            f"Synthesize findings for: {text}",
-                        ]
+                        plan_resp = agent.provider.chat(
+                            messages=[
+                                Message(
+                                    role="user",
+                                    content=(
+                                        "List 1 to 4 specific things to search or inspect "
+                                        "(format: '1. <query>', one line each, NO prose) "
+                                        f"to research: {text}"
+                                    ),
+                                )
+                            ],
+                            tools=None,
+                            cancel=active_cancel,
+                        )
+                        raw_q = (plan_resp.message.content or "").strip()
+                        for ln in raw_q.splitlines():
+                            m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                            if m:
+                                cleaned = m.group(1).strip().strip("*")
+                                if cleaned:
+                                    steps.append(cleaned)
+                        steps = steps[:4]
+                        if not steps:
+                            steps = [f"Search workspace and web for: {text}"]
                     else:
                         plan_buf = StringIO()
                         prev_p_out = sys.stdout
@@ -2930,25 +2949,37 @@ def _run_interactive_chat_impl(
                                 )
                             )
                         if not active_cancel.is_set():
+                            found_urls: list[str] = []
+                            for msg_item in agent.messages:
+                                for u in re.findall(
+                                    r"https?://[^\s)>\]\"']+", str(msg_item.content or "")
+                                ):
+                                    if u not in found_urls:
+                                        found_urls.append(u)
+                            summary_prompt = (
+                                "In one concise combined answer, synthesize everything found "
+                                f"across the {len(steps)} steps for: {text}"
+                                if research_mode
+                                else (
+                                    "In one concise summary, report everything done "
+                                    f"and verified across {len(steps)} steps for: {text}"
+                                )
+                            )
                             final_resp = agent.provider.chat(
-                                messages=[
-                                    Message(
-                                        role="user",
-                                        content=(
-                                            "In one concise summary, report everything done "
-                                            f"and verified across {len(steps)} steps for: {text}"
-                                        ),
-                                    )
-                                ],
+                                messages=[Message(role="user", content=summary_prompt)],
                                 tools=None,
                                 cancel=active_cancel,
                             )
+                            final_text = (final_resp.message.content or "").strip() or "Done."
+                            if research_mode and found_urls:
+                                links_block = "\n".join(f"- {u}" for u in found_urls[:10])
+                                final_text = f"{final_text}\n\nSources:\n{links_block}"
                             agent.event_bus.emit(
                                 TaskFinished(
                                     reason="done",
                                     turns=len(steps),
                                     tool_calls_count=total_tools,
-                                    text=(final_resp.message.content or "").strip() or "Done.",
+                                    text=final_text,
                                 )
                             )
                     else:
