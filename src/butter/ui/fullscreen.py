@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -104,10 +105,13 @@ class TranscriptStore:
         self.busy_label: str = ""
         self.pending_permission: PermissionNeeded | None = None
         self._active_thinking_idx: int | None = None
+        self._task_started_at: float | None = None
+        self._busy_started_at: float | None = None
         self._lock = threading.Lock()
 
     def add_user(self, text: str) -> None:
         with self._lock:
+            self._task_started_at = time.monotonic()
             self.entries.append(
                 TranscriptEntry(kind="user", title="You", body=text, collapsed=False)
             )
@@ -123,6 +127,7 @@ class TranscriptStore:
             if isinstance(event, ProviderCallStarted):
                 self.busy = True
                 self.busy_label = event.label
+                self._busy_started_at = time.monotonic()
                 self._active_thinking_idx = None
             elif isinstance(event, ThinkingDelta):
                 if self._active_thinking_idx is None:
@@ -185,11 +190,19 @@ class TranscriptStore:
             elif isinstance(event, TaskFinished):
                 self.busy = False
                 self.busy_label = ""
+                elapsed_txt = ""
+                if self._task_started_at is not None:
+                    elapsed_s = max(0.0, time.monotonic() - self._task_started_at)
+                    elapsed_txt = f"{elapsed_s:.1f}s"
+                    self._task_started_at = None
                 if event.text:
+                    meta_parts = [p for p in (elapsed_txt, f"{event.turns} turn(s)") if p]
+                    if event.tool_calls_count:
+                        meta_parts.append(f"{event.tool_calls_count} tool(s)")
                     self.entries.append(
                         TranscriptEntry(
                             kind="assistant",
-                            title="Butter",
+                            title=" · ".join(meta_parts),
                             body=event.text,
                             collapsed=False,
                         )
@@ -247,9 +260,22 @@ class TranscriptStore:
                     frags.append(("class:notice", f"[notice] {entry.body}\n\n"))
                 else:
                     frags.append(("class:assistant-label", "Butter:\n"))
-                    frags.append(("", f"{entry.body}\n\n"))
+                    frags.append(("", f"{entry.body}\n"))
+                    if entry.title and entry.title != "Butter":
+                        frags.append(("class:muted", f"{entry.title}\n"))
+                    frags.append(("", "\n"))
             if self.busy:
-                frags.append(("class:busy", f"... {self.busy_label or 'Working'} ...\n"))
+                elapsed = ""
+                if self._busy_started_at is not None:
+                    elapsed = f" ({time.monotonic() - self._busy_started_at:.1f}s)"
+                frames = "|/-\\"
+                frame_idx = int(time.monotonic() * 5) % len(frames)
+                frags.append(
+                    (
+                        "class:busy",
+                        f"{frames[frame_idx]} {self.busy_label or 'Thinking'}...{elapsed}\n",
+                    )
+                )
             return frags
 
     def render_permission_formatted(self) -> StyleAndTextTuples:
@@ -493,7 +519,22 @@ def run_fullscreen_tui(
         full_screen=True,
         mouse_support=False,
     )
+    stop_ticker = threading.Event()
+
+    def _on_bus_redraw(_event: Event) -> None:
+        app.invalidate()
+
+    unsub_redraw = event_bus.subscribe(_on_bus_redraw)
+
+    def _busy_ticker() -> None:
+        while not stop_ticker.wait(0.2):
+            if store.busy:
+                app.invalidate()
+
+    threading.Thread(target=_busy_ticker, daemon=True).start()
     try:
         app.run()
     finally:
+        stop_ticker.set()
+        unsub_redraw()
         unsub()

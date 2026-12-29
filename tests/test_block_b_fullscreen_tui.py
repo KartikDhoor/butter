@@ -50,6 +50,8 @@ def test_transcript_store_collapses_thinking_and_shows_command_snippet() -> None
     assert "[+] Thinking" in rendered
     assert "[+] run_command (ok): Hello, world!" in rendered
     assert "Exit code: 0" not in rendered
+    assert "1 turn(s)" in rendered
+    assert "1 tool(s)" in rendered
 
     # Toggle Thinking & Tools expanded
     assert store.toggle_kind("thinking") is True
