@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import textwrap
 import threading
 import time
 from collections.abc import Callable
@@ -23,7 +24,6 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.layout.margins import ScrollbarMargin
 from prompt_toolkit.mouse_events import MouseEventType
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
@@ -422,6 +422,64 @@ class FullScreenStatus:
         ]
 
 
+def _wrap_and_slice_lines(
+    frags: StyleAndTextTuples,
+    *,
+    max_width: int,
+    view_height: int,
+    scroll_state: dict[str, Any],
+) -> StyleAndTextTuples:
+    """Hard-wrap styled fragments to ``max_width`` and slice to the active scroll viewport."""
+    width = max(20, max_width)
+    lines: list[list[Any]] = [[]]
+    col = 0
+    for frag in frags:
+        style = frag[0]
+        text = frag[1]
+        handler = frag[2] if len(frag) > 2 else None
+        parts = text.split("\n")
+        for p_idx, part in enumerate(parts):
+            if part:
+                wrapped = textwrap.wrap(
+                    part,
+                    width=width - col if col < width else width,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                    drop_whitespace=False,
+                )
+                if not wrapped:
+                    wrapped = [part]
+                for w_idx, chunk in enumerate(wrapped):
+                    if w_idx > 0:
+                        lines.append([])
+                        col = 0
+                    item: Any = (style, chunk, handler) if handler is not None else (style, chunk)
+                    lines[-1].append(item)
+                    col += len(chunk)
+            if p_idx < len(parts) - 1:
+                lines.append([])
+                col = 0
+    if lines and not lines[-1]:
+        lines.pop()
+
+    vh = max(3, view_height)
+    max_scroll = max(0, len(lines) - vh)
+    scroll_state["max_scroll"] = max_scroll
+    if scroll_state.get("follow", True):
+        start = max_scroll
+        scroll_state["offset"] = max_scroll
+    else:
+        start = max(0, min(int(scroll_state.get("offset", 0)), max_scroll))
+        scroll_state["offset"] = start
+
+    visible = lines[start : start + vh]
+    out: StyleAndTextTuples = []
+    for row in visible:
+        out.extend(row)
+        out.append(("", "\n"))
+    return out
+
+
 def run_fullscreen_tui(
     *,
     event_bus: EventBus,
@@ -472,19 +530,6 @@ def run_fullscreen_tui(
         _trigger_new_session()
 
     scroll_state: dict[str, Any] = {"follow": True, "offset": 0, "max_scroll": 0}
-
-    def _get_vertical_scroll(win: Any) -> int:
-        info = getattr(win, "render_info", None)
-        if info is None:
-            return 0
-        max_scroll = max(0, int(info.content_height) - int(info.window_height))
-        scroll_state["max_scroll"] = max_scroll
-        if scroll_state["follow"]:
-            scroll_state["offset"] = max_scroll
-            return max_scroll
-        clamped = max(0, min(int(scroll_state["offset"]), max_scroll))
-        scroll_state["offset"] = clamped
-        return clamped
 
     def _scroll_by(delta: int) -> None:
         max_s = int(scroll_state["max_scroll"])
@@ -621,11 +666,25 @@ def run_fullscreen_tui(
                 return None
             return super().mouse_handler(mouse_event)
 
+    def _render_viewport() -> StyleAndTextTuples:
+        try:
+            size = app.output.get_size()
+            cols, rows = int(size.columns), int(size.rows)
+        except Exception:
+            cols, rows = 100, 30
+        max_w = max(24, cols - 26 - 6)
+        extra_h = 8 if store.pending_permission is not None else 0
+        view_h = max(4, rows - 7 - extra_h)
+        return _wrap_and_slice_lines(
+            store.render_formatted(),
+            max_width=max_w,
+            view_height=view_h,
+            scroll_state=scroll_state,
+        )
+
     transcript_window = Window(
-        content=_ScrollableTranscriptControl(store.render_formatted),
-        wrap_lines=True,
-        right_margins=[ScrollbarMargin(display_arrows=False)],
-        get_vertical_scroll=_get_vertical_scroll,
+        content=_ScrollableTranscriptControl(_render_viewport),
+        wrap_lines=False,
     )
 
     main_column = HSplit(

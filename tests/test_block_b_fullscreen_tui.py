@@ -21,6 +21,7 @@ from butter.ui.events import (
 from butter.ui.fullscreen import (
     FullScreenStatus,
     TranscriptStore,
+    _wrap_and_slice_lines,
     filter_palette_commands,
 )
 
@@ -108,3 +109,24 @@ def test_transcript_store_load_history_replaces_view() -> None:
     assert "old" not in rendered
     assert "prev question" in rendered
     assert "prev answer" in rendered
+
+
+def test_wrap_and_slice_lines_wraps_width_and_follows_bottom() -> None:
+    frags = [("", "x" * 60 + "\n" + "\n".join(f"line {i}" for i in range(10)))]
+    state = {"follow": True, "offset": 0, "max_scroll": 0}
+    out = _wrap_and_slice_lines(frags, max_width=25, view_height=4, scroll_state=state)
+    text = "".join(f[1] for f in out)
+    # Wrapped 60-char line + 10 lines -> bottom 4 lines shown
+    assert "line 9" in text
+    assert "line 0" not in text
+    for ln in text.splitlines():
+        assert len(ln) <= 25
+
+    # Scrolling up shows earlier lines
+    state["follow"] = False
+    state["offset"] = 0
+    top = "".join(
+        f[1] for f in _wrap_and_slice_lines(frags, max_width=25, view_height=4, scroll_state=state)
+    )
+    assert "x" * 25 in top
+    assert "line 9" not in top
