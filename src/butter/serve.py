@@ -216,6 +216,20 @@ class ServeState:
                 if mapped in ("ask", "plan", "trusted", "locked"):
                     self.agent.executor.policy.mode = mapped  # type: ignore[assignment]
                     updated["mode"] = raw_mode
+        if "model" in patch and str(patch["model"]).strip():
+            new_model = str(patch["model"]).strip()
+            new_prov = str(
+                patch.get("provider") or getattr(self.agent.provider, "name", "ollama")
+            ).strip().lower()
+            cur_prov = str(getattr(self.agent.provider, "name", "ollama")).strip().lower()
+            if new_prov == cur_prov and hasattr(self.agent.provider, "model"):
+                self.agent.provider.model = new_model
+            else:
+                from butter.cli import build_provider
+
+                self.agent.provider = build_provider(new_prov, model=new_model)
+            updated["provider"] = new_prov
+            updated["model"] = new_model
         self.agent.event_bus.emit(SettingsChanged(settings=updated))
         return updated
 

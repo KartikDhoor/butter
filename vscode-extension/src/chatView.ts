@@ -31,7 +31,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml();
 
-    if (!this.client && this.onEnsureServer) {
+    if (this.client) {
+      void this.client.getModels().then((modelsRes) => {
+        this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
+      });
+    } else if (this.onEnsureServer) {
       this.onEnsureServer();
     }
 
@@ -60,6 +64,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         await this.client.updateSettings({ mode: msg.mode });
       } else if (msg.type === "setPermission" && typeof msg.permission === "string") {
         await this.client.updateSettings({ permission: msg.permission });
+      } else if (
+        msg.type === "setModel" &&
+        typeof msg.provider === "string" &&
+        typeof msg.model === "string"
+      ) {
+        const res = await this.client.updateSettings({
+          provider: msg.provider,
+          model: msg.model,
+        });
+        webviewView.webview.postMessage({
+          type: "notice",
+          message: `Switched to ${res.provider ?? msg.provider}:${res.model ?? msg.model}`,
+        });
       } else if (msg.type === "saveKey" && typeof msg.provider === "string" && typeof msg.secret === "string") {
         const res = await this.client.saveKey(msg.provider, msg.secret);
         webviewView.webview.postMessage({ type: "notice", message: String(res.message ?? "Key saved.") });
@@ -241,7 +258,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <option value="full">Full</option>
           <option value="locked">Locked</option>
         </select>
-        <select id="modelPick" title="Model" style="max-width: 130px;"></select>
+        <select id="modelPick" title="Model" style="max-width: 150px;">
+          <option value="ollama:qwen2.5-coder:7b">ollama:qwen2.5-coder:7b</option>
+          <option value="ollama:qwen2.5-coder:3b">ollama:qwen2.5-coder:3b</option>
+        </select>
       </div>
       <button class="send-btn" id="send">&crarr;</button>
     </div>
@@ -300,6 +320,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('permLevel').onchange = (e) => {
       vscode.postMessage({ type: 'setPermission', permission: e.target.value });
+    };
+    modelPick.onchange = () => {
+      const val = modelPick.value || '';
+      const idx = val.indexOf(':');
+      if (idx > 0) {
+        vscode.postMessage({
+          type: 'setModel',
+          provider: val.slice(0, idx),
+          model: val.slice(idx + 1),
+        });
+      }
     };
 
     window.addEventListener('message', (ev) => {
