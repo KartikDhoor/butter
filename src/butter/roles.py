@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -10,6 +11,10 @@ from typing import Any, Literal
 import tomli_w
 
 from butter.permissions import PermissionMode
+
+CLOUD_PROVIDERS = frozenset({"gemini", "deepseek", "openai"})
+KNOWN_PROVIDERS = frozenset({"ollama", "llama_cpp", "llama-server", *CLOUD_PROVIDERS})
+_MODE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 
 InteractionMode = Literal["ask", "plan", "act"]
 RoleName = Literal["ask", "planner", "worker", "reviewer"]
@@ -133,3 +138,212 @@ def save_role_settings(settings: RoleSettings, config_path: Path) -> Path:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_bytes(tomli_w.dumps(existing).encode("utf-8"))
     return config_path
+
+
+@dataclass
+class CustomMode:
+    """Named multi-role orchestration mode (Planner -> Worker -> Reviewer)."""
+
+    id: str
+    label: str
+    planner: RoleEndpoint
+    worker: RoleEndpoint
+    reviewer: RoleEndpoint
+    max_worker_retries: int = 2
+    max_steps: int = 20
+    preset: bool = False
+
+    @property
+    def has_cloud(self) -> bool:
+        return any(
+            ep.provider.lower() in CLOUD_PROVIDERS
+            for ep in (self.planner, self.worker, self.reviewer)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "planner": asdict(self.planner),
+            "worker": asdict(self.worker),
+            "reviewer": asdict(self.reviewer),
+            "max_worker_retries": self.max_worker_retries,
+            "max_steps": self.max_steps,
+            "preset": self.preset,
+            "has_cloud": self.has_cloud,
+        }
+
+
+BUILTIN_PRESET_MODES: tuple[CustomMode, ...] = (
+    CustomMode(
+        id="local-duo",
+        label="Local: 7b plans, 3b builds, 7b reviews",
+        planner=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
+        reviewer=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        preset=True,
+    ),
+    CustomMode(
+        id="hybrid-cloud-plan",
+        label="Hybrid: DeepSeek plans, 3b builds, 7b reviews",
+        planner=RoleEndpoint("deepseek", "deepseek-chat"),
+        worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
+        reviewer=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        preset=True,
+    ),
+)
+
+
+def validate_mode_id(mode_id: str) -> str:
+    cleaned = mode_id.strip().lower()
+    if not _MODE_ID_RE.match(cleaned):
+        raise ValueError("Mode id must be 1-64 lowercase chars (a-z, 0-9, '-', '_').")
+    return cleaned
+
+
+def _parse_role_endpoint(raw: Any, default: RoleEndpoint) -> RoleEndpoint:
+    if not isinstance(raw, dict):
+        return default
+    prov = str(raw.get("provider") or default.provider).strip().lower()
+    mod = str(raw.get("model") or default.model).strip()
+    return RoleEndpoint(provider=prov, model=mod)
+
+
+def _read_modes_toml(path: Path) -> dict[str, CustomMode]:
+    if not path.is_file():
+        return {}
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    raw_modes = data.get("modes")
+    if not isinstance(raw_modes, dict):
+        return {}
+    out: dict[str, CustomMode] = {}
+    for mid, cfg in raw_modes.items():
+        if not isinstance(cfg, dict):
+            continue
+        try:
+            slug = validate_mode_id(str(mid))
+        except ValueError:
+            continue
+        out[slug] = CustomMode(
+            id=slug,
+            label=str(cfg.get("label") or slug),
+            planner=_parse_role_endpoint(
+                cfg.get("planner"), RoleEndpoint("ollama", "qwen2.5-coder:7b")
+            ),
+            worker=_parse_role_endpoint(
+                cfg.get("worker"), RoleEndpoint("ollama", "qwen2.5-coder:3b")
+            ),
+            reviewer=_parse_role_endpoint(
+                cfg.get("reviewer"), RoleEndpoint("ollama", "qwen2.5-coder:7b")
+            ),
+            max_worker_retries=max(0, int(cfg.get("max_worker_retries", 2))),
+            max_steps=max(1, min(50, int(cfg.get("max_steps", 20)))),
+            preset=False,
+        )
+    return out
+
+
+def load_custom_modes(
+    workspace_root: Path | None,
+    global_modes_path: Path | None = None,
+) -> list[CustomMode]:
+    """Load built-in presets, global modes, and workspace modes (workspace wins)."""
+    presets = {m.id: m for m in BUILTIN_PRESET_MODES}
+    gpath = global_modes_path or (Path.home() / ".butter" / "modes.toml")
+    merged: dict[str, CustomMode] = dict(presets)
+    for mid, mode in _read_modes_toml(gpath).items():
+        if mid not in presets:
+            merged[mid] = mode
+    if workspace_root is not None:
+        wpath = workspace_root / ".butter" / "modes.toml"
+        for mid, mode in _read_modes_toml(wpath).items():
+            if mid not in presets:
+                merged[mid] = mode
+    return list(merged.values())
+
+
+def save_custom_mode(mode: CustomMode, config_path: Path) -> Path:
+    """Persist a user custom mode to TOML (presets cannot be overwritten)."""
+    slug = validate_mode_id(mode.id)
+    if any(p.id == slug for p in BUILTIN_PRESET_MODES):
+        raise ValueError(f"Preset '{slug}' is read-only. Duplicate it with a new id.")
+    existing: dict[str, Any] = {}
+    if config_path.is_file():
+        try:
+            with config_path.open("rb") as fh:
+                loaded = tomllib.load(fh)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, tomllib.TOMLDecodeError):
+            existing = {}
+    modes_tbl = dict(existing.get("modes") or {})
+    modes_tbl[slug] = {
+        "label": mode.label.strip() or slug,
+        "planner": asdict(mode.planner),
+        "worker": asdict(mode.worker),
+        "reviewer": asdict(mode.reviewer),
+        "max_worker_retries": int(mode.max_worker_retries),
+        "max_steps": int(mode.max_steps),
+    }
+    existing["modes"] = modes_tbl
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_bytes(tomli_w.dumps(existing).encode("utf-8"))
+    return config_path
+
+
+def delete_custom_mode(mode_id: str, config_path: Path) -> bool:
+    """Delete a user custom mode from TOML (presets cannot be deleted)."""
+    slug = validate_mode_id(mode_id)
+    if any(p.id == slug for p in BUILTIN_PRESET_MODES):
+        raise ValueError(f"Preset '{slug}' cannot be deleted.")
+    if not config_path.is_file():
+        return False
+    try:
+        with config_path.open("rb") as fh:
+            existing = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    modes_tbl = dict(existing.get("modes") or {})
+    if slug not in modes_tbl:
+        return False
+    del modes_tbl[slug]
+    existing["modes"] = modes_tbl
+    config_path.write_bytes(tomli_w.dumps(existing).encode("utf-8"))
+    return True
+
+
+def validate_custom_mode(
+    mode: CustomMode, installed_ollama: set[str] | None = None
+) -> dict[str, Any]:
+    """Validate providers, model names, and warn about local model swapping."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    for role_name, ep in (
+        ("planner", mode.planner),
+        ("worker", mode.worker),
+        ("reviewer", mode.reviewer),
+    ):
+        prov = ep.provider.strip().lower()
+        if prov not in KNOWN_PROVIDERS:
+            errors.append(f"{role_name}: unknown provider '{ep.provider}'.")
+        if not ep.model.strip():
+            errors.append(f"{role_name}: model cannot be empty.")
+        elif prov == "ollama" and installed_ollama is not None and ep.model not in installed_ollama:
+            warnings.append(
+                f"{role_name}: '{ep.model}' not found in local Ollama "
+                f"(run 'ollama pull {ep.model}')."
+            )
+    local_models = {
+        ep.model
+        for ep in (mode.planner, mode.worker, mode.reviewer)
+        if ep.provider.lower() == "ollama" and ep.model
+    }
+    if len(local_models) > 1:
+        warnings.append(
+            "Multiple local Ollama models configured; Ollama may swap models between stages."
+        )
+    return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}

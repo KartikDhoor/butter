@@ -62,7 +62,7 @@ export class ButterServeClient {
   constructor(private readonly handshake: ServeHandshake) {}
 
   requestJson(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     body?: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
@@ -104,8 +104,11 @@ export class ButterServeClient {
     });
   }
 
-  sendTask(prompt: string): Promise<Record<string, unknown>> {
-    return this.requestJson("POST", "/task", { prompt });
+  sendTask(
+    prompt: string,
+    attachments?: Array<{ path: string }>
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/task", attachments && attachments.length > 0 ? { prompt, attachments } : { prompt });
   }
 
   sendPermission(id: string, choice: "y" | "n" | "a" | "x"): Promise<Record<string, unknown>> {
@@ -132,6 +135,76 @@ export class ButterServeClient {
     return this.requestJson("POST", "/command", { command });
   }
 
+  getRules(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/rules");
+  }
+
+  getRule(name: string): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", `/rules/${encodeURIComponent(name)}`);
+  }
+
+  createRule(rule: { name: string; text: string; enabled: boolean; priority: number }): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/rules", rule);
+  }
+
+  updateRule(
+    name: string,
+    rule: { text: string; enabled: boolean; priority: number }
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson("PUT", `/rules/${encodeURIComponent(name)}`, rule);
+  }
+
+  toggleRule(name: string, enabled: boolean): Promise<Record<string, unknown>> {
+    return this.requestJson("PATCH", `/rules/${encodeURIComponent(name)}`, { enabled });
+  }
+
+  deleteRule(name: string): Promise<Record<string, unknown>> {
+    return this.requestJson("DELETE", `/rules/${encodeURIComponent(name)}`);
+  }
+
+  getFiles(query: string, limit = 50): Promise<Record<string, unknown>> {
+    return this.requestJson(
+      "GET",
+      `/files?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`
+    );
+  }
+
+  getModes(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/modes");
+  }
+
+  createMode(mode: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/modes", mode);
+  }
+
+  updateMode(id: string, mode: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJson("PUT", `/modes/${encodeURIComponent(id)}`, mode);
+  }
+
+  deleteMode(id: string): Promise<Record<string, unknown>> {
+    return this.requestJson("DELETE", `/modes/${encodeURIComponent(id)}`);
+  }
+
+  validateMode(id: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", `/modes/${encodeURIComponent(id)}/validate`, {});
+  }
+
+  getRuns(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/runs");
+  }
+
+  getRunReport(id: string): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", `/runs/${encodeURIComponent(id)}/report`);
+  }
+
+  getActiveRun(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/runs/active");
+  }
+
+  retryTask(): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/retry", {});
+  }
+
   stopTask(): Promise<Record<string, unknown>> {
     return this.requestJson("POST", "/stop", {});
   }
@@ -145,29 +218,57 @@ export class ButterServeClient {
   }
 
   subscribeEvents(onEvent: (ev: ServeEvent) => void, onError?: (err: Error) => void): () => void {
-    const target = new URL("/events", this.handshake.url);
-    const req = http.request(
-      target,
-      {
-        method: "GET",
-        headers: { Authorization: `Bearer ${this.handshake.token}` },
-      },
-      (res) => {
-        let buf = "";
+    let closed = false;
+    let activeReq: http.ClientRequest | undefined;
+    let lastEventId = "";
+    let backoffMs = 250;
+
+    const connect = (): void => {
+      if (closed) return;
+      const target = new URL("/events", this.handshake.url);
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${this.handshake.token}`,
+      };
+      if (lastEventId) {
+        headers["Last-Event-ID"] = lastEventId;
+      }
+      let buf = "";
+      activeReq = http.request(target, { method: "GET", headers }, (res) => {
+        backoffMs = 250;
         res.setEncoding("utf8");
         res.on("data", (chunk: string) => {
+          const idMatches = chunk.match(/^id:\s*(\d+)/gm);
+          if (idMatches && idMatches.length > 0) {
+            lastEventId = idMatches[idMatches.length - 1].replace(/^id:\s*/, "").trim();
+          }
           const parsed = parseSseChunk(buf + chunk);
           buf = parsed.rest;
           for (const ev of parsed.events) {
             onEvent(ev);
           }
         });
-      }
-    );
-    if (onError) {
-      req.on("error", onError);
-    }
-    req.end();
-    return () => req.destroy();
+        res.on("end", () => {
+          if (!closed) {
+            setTimeout(connect, backoffMs);
+            backoffMs = Math.min(5000, backoffMs * 2);
+          }
+        });
+      });
+      activeReq.on("error", (err: Error) => {
+        if (onError) {
+          onError(err);
+        }
+        if (!closed) {
+          setTimeout(connect, backoffMs);
+          backoffMs = Math.min(5000, backoffMs * 2);
+        }
+      });
+      activeReq.end();
+    };
+    connect();
+    return () => {
+      closed = true;
+      activeReq?.destroy();
+    };
   }
 }

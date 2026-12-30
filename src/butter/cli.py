@@ -1068,11 +1068,80 @@ def handle_rules_command(
     rules_loader: RulesLoader,
     touched_paths: list[str] | tuple[str, ...] = (),
     output: TextIO | None = None,
+    arg: str = "",
 ) -> bool:
-    """Display active rules, sources, token sizes, and any dropped rules."""
+    """Display or manage per-workspace rules."""
+    from butter.rules.loader import (
+        delete_workspace_rule,
+        get_workspace_rule,
+        list_workspace_rules,
+        toggle_workspace_rule,
+        write_workspace_rule,
+    )
+
     out = output if output is not None else sys.stdout
-    _, report = rules_loader.render(touched_paths=touched_paths)
-    out.write(format_rules_report(report) + "\n")
+    raw = arg.strip()
+    ws = rules_loader.workspace_root
+    if not raw or raw in ("list", "show"):
+        if raw == "list" and ws is not None:
+            rows = list_workspace_rules(ws)
+            if not rows:
+                out.write("[rules] No workspace rules in .butter/rules/.\n")
+            else:
+                for item in rows:
+                    state = "on" if item.get("enabled", True) else "off"
+                    out.write(
+                        f"  - {item['name']} [{state}] prio={item.get('priority', 50)} "
+                        f"({item.get('tokens', 0)} tok)\n"
+                    )
+            out.flush()
+            return True
+        _, report = rules_loader.render(touched_paths=touched_paths)
+        out.write(format_rules_report(report) + "\n")
+        out.flush()
+        return True
+
+    if ws is None:
+        out.write("[rules] No workspace root configured.\n")
+        out.flush()
+        return True
+
+    parts = raw.split(None, 2)
+    sub = parts[0].lower()
+    target = parts[1] if len(parts) > 1 else ""
+    rest = parts[2] if len(parts) > 2 else ""
+
+    try:
+        if sub in ("on", "off") and target:
+            updated = toggle_workspace_rule(ws, target, sub == "on")
+            out.write(f"[rules] '{updated['name']}' is now {sub}.\n")
+        elif sub == "rm" and target:
+            ok = delete_workspace_rule(ws, target)
+            out.write(
+                f"[rules] Deleted '{target}'.\n"
+                if ok
+                else f"[rules] Rule '{target}' not found.\n"
+            )
+        elif sub == "add" and target:
+            if not rest:
+                out.write("[rules] Usage: /rules add <name> <rule text>\n")
+            else:
+                created = write_workspace_rule(ws, target, rest, overwrite=False)
+                out.write(f"[rules] Created '{created['name']}' ({created['tokens']} tok).\n")
+        elif sub == "edit" and target:
+            if not rest:
+                cur = get_workspace_rule(ws, target)
+                out.write(f"[rules] {cur['name']}:\n{cur.get('text', '')}\n")
+            else:
+                saved = write_workspace_rule(ws, target, rest, overwrite=True)
+                out.write(f"[rules] Updated '{saved['name']}' ({saved['tokens']} tok).\n")
+        else:
+            out.write(
+                "[rules] Usage: /rules [list|show|add <name> <text>|edit <name> <text>|"
+                "on <name>|off <name>|rm <name>]\n"
+            )
+    except Exception as exc:
+        out.write(f"[rules] Error: {exc}\n")
     out.flush()
     return True
 
@@ -2056,8 +2125,26 @@ def _run_interactive_chat_impl(
                 f"({len(excluded_mcp)} excluded). Use /tools select to choose."
             )
 
-    def _cmd_rules(_arg: str) -> None:
-        handle_rules_command(active_rules)
+    def _cmd_rules(arg: str) -> None:
+        handle_rules_command(active_rules, arg=arg)
+
+    def _cmd_skills(_arg: str) -> None:
+        from butter.skills.loader import load_skills, select_skills_for_prompt
+
+        skills = load_skills(agent.workspace_root)
+        if not skills:
+            print("[skills] No skills found in .butter/skills/ or ~/.butter/skills/.")
+            return
+        win = int(getattr(agent.config, "context_window_tokens", 8192) or 8192)
+        meta, _ = select_skills_for_prompt(
+            skills, " ".join(s.name for s in skills), window_tokens=win, max_skills=len(skills)
+        )
+        print(f"[skills] {len(skills)} skill(s) (window={win} tok):")
+        meta_map = {m["name"]: m for m in meta}
+        for sk in skills:
+            info = meta_map.get(sk.name)
+            tier_str = f"{info['tier']}, {info['tokens']} tok" if info else "over-budget"
+            print(f"  - [{sk.source}] {sk.name} ({tier_str}) triggers={list(sk.triggers)}")
 
     def _cmd_editor(_arg: str) -> None:
         handle_editor_command(active_rules, agent.workspace_root)
@@ -2662,6 +2749,12 @@ def _run_interactive_chat_impl(
         "/tools", "/tools [select]", "List active tools or select MCP tools", _cmd_tools
     )
     slash_registry.register("/rules", "/rules", "Show active rules and token budget", _cmd_rules)
+    slash_registry.register(
+        "/skills",
+        "/skills [show]",
+        "Show context-adaptive skills and active tiers",
+        _cmd_skills,
+    )
     slash_registry.register(
         "/editor",
         "/editor",
@@ -4308,7 +4401,10 @@ def main(argv: list[str] | None = None) -> int:
                     role_settings.apply_patch(sub_patch)
                 if "mode" in patch:
                     raw_mode = str(patch["mode"]).strip().lower()
-                    if raw_mode in ("chat", "plan", "research"):
+                    from butter.roles import load_custom_modes
+
+                    custom_ids = {m.id for m in load_custom_modes(agent.workspace_root)}
+                    if raw_mode in ("chat", "plan", "research") or raw_mode in custom_ids:
                         work_mode = raw_mode
                         _sync_serve_policy()
                     elif raw_mode in ("ask", "act"):
@@ -4384,7 +4480,216 @@ def main(argv: list[str] | None = None) -> int:
                 finally:
                     unsub_chg()
 
+            def _serve_run_custom_mode(
+                mode: Any, prompt: str, cancel_ev: threading.Event
+            ) -> None:
+                import time
+
+                from butter.core import Message
+                from butter.permissions import WorkspaceGuard, is_sensitive_path
+                from butter.planner.consent import has_consent
+                from butter.ui.events import (
+                    ProviderCallFinished,
+                    ProviderCallStarted,
+                    TaskFinished,
+                )
+                from butter.ui.fullscreen import PlanUpdated
+
+                orig_provider = agent.provider
+                run_id = time.strftime("%Y%m%d_%H%M%S")
+                run_dir = agent.workspace_root / ".butter" / "runs" / run_id
+                run_dir.mkdir(parents=True, exist_ok=True)
+                guard = WorkspaceGuard(agent.workspace_root)
+
+                if mode.has_cloud:
+                    for ep in (mode.planner, mode.worker, mode.reviewer):
+                        is_cloud = ep.provider in ("gemini", "deepseek", "openai")
+                        if is_cloud and not has_consent(
+                            agent.workspace_root, ep.provider, ep.model
+                        ):
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=(
+                                        f"[consent] Cloud provider '{ep.provider}' used by "
+                                        f"'{mode.label}'. Grant consent in CLI or switch to local."
+                                    )
+                                )
+                            )
+
+                def _switch_role(ep: Any) -> None:
+                    cur_p = str(getattr(agent.provider, "name", "")).lower()
+                    cur_m = str(getattr(agent.provider, "model", ""))
+                    if cur_p == ep.provider.lower() and cur_m == ep.model:
+                        return
+                    agent.provider = build_provider(ep.provider, model=ep.model)
+
+                try:
+                    _switch_role(mode.planner)
+                    agent.event_bus.emit(
+                        ProviderCallStarted(
+                            label=f"Planner ({mode.planner.provider}:{mode.planner.model})"
+                        )
+                    )
+                    plan_json: dict[str, Any] = {}
+                    try:
+                        schema_hint = (
+                            "Return ONLY valid JSON matching:\n"
+                            '{"goal": "...", "steps": [{"id": 1, "file": "path/to/file.py", '
+                            '"action": "create|edit|run", "changes": "...", '
+                            '"signatures": ["def ..."], "edge_cases": ["..."], '
+                            '"verify": "python -m pytest -q", "depends_on": []}]}\n'
+                            f"Max {mode.max_steps} steps. One file per step. Task: {prompt}"
+                        )
+                        for attempt in range(2):
+                            resp = agent.provider.chat(
+                                messages=[Message(role="user", content=schema_hint)],
+                                tools=None,
+                                cancel=cancel_ev,
+                            )
+                            raw_txt = (resp.message.content or "").strip()
+                            if raw_txt.startswith("```"):
+                                raw_txt = raw_txt.strip("`").lstrip("json").strip()
+                            try:
+                                parsed = json.loads(raw_txt)
+                                if isinstance(parsed, dict) and isinstance(
+                                    parsed.get("steps"), list
+                                ):
+                                    plan_json = parsed
+                                    break
+                            except Exception as exc:
+                                schema_hint = (
+                                    f"Previous JSON failed ({exc}). Return ONLY valid JSON.\n"
+                                    + schema_hint
+                                )
+                    finally:
+                        agent.event_bus.emit(ProviderCallFinished())
+
+                    raw_steps = plan_json.get("steps") or []
+                    valid_steps: list[dict[str, Any]] = []
+                    for i, st in enumerate(raw_steps[: mode.max_steps], 1):
+                        if not isinstance(st, dict):
+                            continue
+                        fpath = str(st.get("file") or "").strip()
+                        if fpath:
+                            try:
+                                resolved = guard.resolve_inside(fpath)
+                            except Exception:
+                                continue
+                            if is_sensitive_path(str(resolved)):
+                                continue
+                        valid_steps.append(
+                            {
+                                "id": int(st.get("id", i)),
+                                "file": fpath,
+                                "action": str(st.get("action") or "edit"),
+                                "changes": str(st.get("changes") or ""),
+                                "signatures": list(st.get("signatures") or []),
+                                "edge_cases": list(st.get("edge_cases") or []),
+                                "verify": str(st.get("verify") or ""),
+                                "depends_on": list(st.get("depends_on") or []),
+                            }
+                        )
+                    if not valid_steps:
+                        _serve_run_task_inner_fallback(prompt, cancel_ev)
+                        return
+
+                    (run_dir / "plan.json").write_text(
+                        json.dumps(
+                            {"goal": plan_json.get("goal", prompt), "steps": valid_steps},
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                    labels = [
+                        f"{s['file'] or s['action']}: {s['changes'][:60]}" for s in valid_steps
+                    ]
+                    statuses = ["pending"] * len(valid_steps)
+                    agent.event_bus.emit(
+                        ContextNotice(
+                            message=(
+                                f"[{mode.label}] {len(valid_steps)} steps "
+                                f"(Planner: {mode.planner.model}, Worker: {mode.worker.model})"
+                            )
+                        )
+                    )
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                    )
+
+                    _switch_role(mode.worker)
+                    step_records: list[dict[str, Any]] = []
+                    total_tools = 0
+                    for idx, st in enumerate(valid_steps):
+                        if cancel_ev.is_set():
+                            break
+                        statuses[idx] = "active"
+                        agent.event_bus.emit(
+                            PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                        )
+                        w_prompt = (
+                            f"Step {idx + 1}/{len(valid_steps)} for '{st['file']}': "
+                            f"{st['changes']}\n"
+                            f"Signatures: {st['signatures']}\n"
+                            f"Edge cases: {st['edge_cases']}\n"
+                            f"Verify command: {st['verify']}\n"
+                            "Use workspace tools directly to inspect, edit, and verify."
+                        )
+                        step_res = agent.run(w_prompt, cancel_event=cancel_ev)
+                        total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                        reason = str(getattr(step_res, "reason", "done") or "done")
+                        statuses[idx] = (
+                            "done" if reason in ("done", "completed", "ok") else "failed"
+                        )
+                        step_records.append({"step": st, "status": statuses[idx], "reason": reason})
+                        agent.event_bus.emit(
+                            PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                        )
+
+                    _switch_role(mode.reviewer)
+                    agent.event_bus.emit(
+                        ProviderCallStarted(
+                            label=f"Reviewer ({mode.reviewer.provider}:{mode.reviewer.model})"
+                        )
+                    )
+                    try:
+                        rev_prompt = (
+                            f"Write a concise structured review report for goal: {prompt}\n"
+                            f"Step records: {json.dumps(step_records)}\n"
+                            "Include: Summary, Plan vs Result, Per-file Changes, Tests, "
+                            "Open Issues."
+                        )
+                        rev_resp = agent.provider.chat(
+                            messages=[Message(role="user", content=rev_prompt)],
+                            tools=None,
+                            cancel=cancel_ev,
+                        )
+                    finally:
+                        agent.event_bus.emit(ProviderCallFinished())
+                    report_text = (rev_resp.message.content or "").strip() or "Completed."
+                    (run_dir / "report.md").write_text(report_text, encoding="utf-8")
+                    agent.event_bus.emit(
+                        TaskFinished(
+                            reason="done",
+                            turns=len(valid_steps),
+                            tool_calls_count=total_tools,
+                            text=report_text,
+                        )
+                    )
+                finally:
+                    agent.provider = orig_provider
+
+            def _serve_run_task_inner_fallback(
+                prompt: str, cancel_ev: threading.Event
+            ) -> None:
+                agent.run(prompt, cancel_event=cancel_ev)
+
             def _serve_run_task_inner(prompt: str, cancel_ev: threading.Event) -> None:
+                from butter.roles import load_custom_modes
+
+                custom_map = {m.id: m for m in load_custom_modes(agent.workspace_root)}
+                if work_mode in custom_map:
+                    _serve_run_custom_mode(custom_map[work_mode], prompt, cancel_ev)
+                    return
                 is_planned = work_mode == "plan"
                 is_research = work_mode == "research"
                 if not (is_planned or is_research):

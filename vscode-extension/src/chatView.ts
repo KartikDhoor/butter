@@ -27,8 +27,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     try {
       const modelsRes = await client.getModels();
       this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
+      const modesRes = await client.getModes();
+      this.view?.webview.postMessage({ type: "modes", modes: modesRes.modes ?? [] });
     } catch {
-      // Ignore initial model fetch errors
+      // Ignore initial model/mode fetch errors
     }
     if (this.pendingPrompt) {
       const p = this.pendingPrompt;
@@ -60,9 +62,37 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (msg.type === "sendTask" && typeof msg.prompt === "string") {
-        await this.client.sendTask(msg.prompt);
+        const atts = Array.isArray(msg.attachments)
+          ? (msg.attachments as Array<{ path: string }>)
+          : undefined;
+        await this.client.sendTask(msg.prompt, atts);
+      } else if (msg.type === "listFiles" && typeof msg.query === "string") {
+        try {
+          const res = await this.client.getFiles(msg.query, 8);
+          webviewView.webview.postMessage({ type: "files", files: res.files ?? [] });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "files", files: [], error: String(err) });
+        }
       } else if (msg.type === "stopTask") {
         await this.client.stopTask();
+      } else if (msg.type === "retryTask") {
+        await this.client.retryTask();
+      } else if (msg.type === "openDiff") {
+        await vscode.commands.executeCommand("butter.diffLatestBackup");
+      } else if (msg.type === "listRuns") {
+        try {
+          const res = await this.client.getRuns();
+          webviewView.webview.postMessage({ type: "runs", runs: res.runs ?? [] });
+        } catch {
+          webviewView.webview.postMessage({ type: "runs", runs: [] });
+        }
+      } else if (msg.type === "loadRunReport" && typeof msg.id === "string") {
+        try {
+          const res = await this.client.getRunReport(msg.id);
+          webviewView.webview.postMessage({ type: "runReport", id: res.id, report: res.report });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: `Report unavailable: ${String(err)}` });
+        }
       } else if (msg.type === "newSession") {
         await this.client.newSession();
       } else if (
@@ -116,11 +146,92 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         } catch (err) {
           webviewView.webview.postMessage({ type: "notice", message: `Failed to load session: ${String(err)}` });
         }
+      } else if (msg.type === "listModes") {
+        try {
+          const res = await this.client.getModes();
+          webviewView.webview.postMessage({ type: "modes", modes: res.modes ?? [] });
+        } catch {
+          // Ignore
+        }
+      } else if (msg.type === "saveMode" && typeof msg.mode === "object" && msg.mode !== null) {
+        try {
+          const m = msg.mode as Record<string, unknown>;
+          const res = msg.isNew
+            ? await this.client.createMode(m)
+            : await this.client.updateMode(String(m.id ?? ""), m);
+          if (res.error) {
+            webviewView.webview.postMessage({ type: "notice", message: `Mode error: ${String(res.error)}` });
+          } else {
+            const list = await this.client.getModes();
+            webviewView.webview.postMessage({ type: "modes", modes: list.modes ?? [] });
+          }
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: `Mode save failed: ${String(err)}` });
+        }
+      } else if (msg.type === "deleteMode" && typeof msg.id === "string") {
+        try {
+          await this.client.deleteMode(msg.id);
+          const list = await this.client.getModes();
+          webviewView.webview.postMessage({ type: "modes", modes: list.modes ?? [] });
+        } catch {
+          // Ignore
+        }
       } else if (msg.type === "runCmd" && typeof msg.command === "string") {
         try {
           await this.client.runCommand(msg.command);
         } catch (err) {
           webviewView.webview.postMessage({ type: "notice", message: `Command failed: ${String(err)}` });
+        }
+      } else if (msg.type === "listRules") {
+        try {
+          const res = await this.client.getRules();
+          webviewView.webview.postMessage({ type: "rules", data: res });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "rulesError", error: String(err) });
+        }
+      } else if (msg.type === "getRule" && typeof msg.name === "string") {
+        try {
+          const res = await this.client.getRule(msg.name);
+          webviewView.webview.postMessage({ type: "ruleLoaded", rule: res.rule });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "rulesError", error: String(err) });
+        }
+      } else if (
+        msg.type === "saveRule" &&
+        typeof msg.name === "string" &&
+        typeof msg.text === "string"
+      ) {
+        try {
+          const isNew = Boolean(msg.isNew);
+          const priority = typeof msg.priority === "number" ? msg.priority : 50;
+          const enabled = typeof msg.enabled === "boolean" ? msg.enabled : true;
+          const res = isNew
+            ? await this.client.createRule({ name: msg.name, text: msg.text, enabled, priority })
+            : await this.client.updateRule(msg.name, { text: msg.text, enabled, priority });
+          if (res.error) {
+            webviewView.webview.postMessage({ type: "rulesError", error: String(res.error) });
+          } else {
+            const list = await this.client.getRules();
+            webviewView.webview.postMessage({ type: "rules", data: list });
+          }
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "rulesError", error: String(err) });
+        }
+      } else if (msg.type === "toggleRule" && typeof msg.name === "string") {
+        try {
+          await this.client.toggleRule(msg.name, Boolean(msg.enabled));
+          const list = await this.client.getRules();
+          webviewView.webview.postMessage({ type: "rules", data: list });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "rulesError", error: String(err) });
+        }
+      } else if (msg.type === "deleteRule" && typeof msg.name === "string") {
+        try {
+          await this.client.deleteRule(msg.name);
+          const list = await this.client.getRules();
+          webviewView.webview.postMessage({ type: "rules", data: list });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "rulesError", error: String(err) });
         }
       }
     });
@@ -171,17 +282,39 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .icon-btn svg { width: 14px; height: 14px; display: block; }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #settingsPanel, #historyPanel, #cmdPanel {
+  #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel {
     display: none;
     padding: 10px;
     border-bottom: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editorWidget-background);
     gap: 6px;
     flex-direction: column;
-    max-height: 220px;
+    max-height: 280px;
     overflow-y: auto;
   }
-  #settingsPanel.open, #historyPanel.open, #cmdPanel.open { display: flex; }
+  #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open { display: flex; }
+  .rule-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 6px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 5px;
+    background: var(--vscode-editor-background);
+    font-size: 12px;
+  }
+  .rule-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
+  .rule-editor { display: none; flex-direction: column; gap: 5px; padding-top: 4px; border-top: 1px solid var(--vscode-panel-border); }
+  .rule-editor.open { display: flex; }
+  .rule-editor input, .rule-editor textarea {
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
   .hist-item {
     display: flex;
     flex-direction: column;
@@ -198,6 +331,54 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .hist-item:hover { background: var(--vscode-list-hoverBackground); }
   .hist-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
+  .diff-card {
+    flex-shrink: 0;
+    border: 1px solid var(--vscode-panel-border);
+    border-left: 3px solid #34d399;
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--vscode-editor-background);
+    font-size: 12px;
+  }
+  .diff-counts { font-size: 11px; margin-left: 6px; }
+  .diff-add { color: #34d399; }
+  .diff-del { color: #f87171; }
+  .ctx-pill {
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--vscode-panel-border);
+    background: transparent;
+  }
+  .ctx-pill.warn { border-color: #fbbf24; color: #fbbf24; }
+  .ctx-popover {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 4px);
+    right: 0;
+    width: 240px;
+    padding: 8px;
+    background: var(--vscode-editorWidget-background);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    font-size: 11px;
+    z-index: 65;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .ctx-popover.open { display: block; }
+  .stage-bar {
+    display: none;
+    padding: 4px 10px;
+    font-size: 11px;
+    color: #60a5fa;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border-top: 1px solid var(--vscode-panel-border);
+  }
+  .stage-bar.open { display: flex; }
   .plan-box {
     flex-shrink: 0;
     display: flex;
@@ -380,12 +561,50 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     cursor: pointer;
     font-weight: 600;
   }
+  .composer-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+  .chip button {
+    background: transparent;
+    color: inherit;
+    border: none;
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 12px;
+  }
+  .at-menu {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 4px;
+    z-index: 60;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .at-menu.open { display: block; }
 </style>
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-title"><span class="badge">B</span> Butter</div>
     <div style="display:flex;align-items:center;gap:2px;">
+      <button class="icon-btn" id="rulesBtn" title="Workspace Rules">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8v11H4z"/><path d="M6 5.5h4M6 8h4M6 10.5h2.5"/></svg>
+      </button>
       <button class="icon-btn" id="cmdBtn" title="Commands (/undo, /compact, /context, /doctor)">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4l4 4-4 4"/><path d="M8.5 12H13"/></svg>
       </button>
@@ -409,8 +628,37 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <button class="hist-item" data-cmd="doctor">Diagnostics <span class="hist-meta">/doctor</span></button>
   </div>
   <div id="historyPanel">
-    <strong>Chat History</strong>
+    <div class="row" style="justify-content:space-between;">
+      <strong>History</strong>
+      <div class="row">
+        <button class="btn btn-no" id="tabChats" style="padding:2px 6px;font-size:11px;">Chats</button>
+        <button class="btn btn-no" id="tabRuns" style="padding:2px 6px;font-size:11px;">Runs</button>
+      </div>
+    </div>
     <div id="historyList">Loading...</div>
+  </div>
+  <div id="rulesPanel">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong>Workspace Rules (.butter/rules)</strong>
+      <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+    </div>
+    <div id="rulesError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
+    <div id="rulesList">Loading...</div>
+    <div id="rulesFooter" class="rule-meta"></div>
+    <div id="ruleEditor" class="rule-editor">
+      <div class="row">
+        <input id="ruleNameInput" type="text" placeholder="rule-name (a-z0-9-_)" style="flex:1;" />
+        <input id="rulePrioInput" type="number" min="0" max="100" value="50" title="Priority (0-100)" style="width:60px;" />
+      </div>
+      <textarea id="ruleTextInput" rows="4" placeholder="Rule markdown instructions..."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span id="ruleTokCount" class="rule-meta">0 est. tokens</span>
+        <div class="row">
+          <button class="btn btn-no" id="cancelRuleBtn" style="padding:3px 8px;">Cancel</button>
+          <button class="btn btn-yes" id="saveRuleBtn" style="padding:3px 8px;">Save</button>
+        </div>
+      </div>
+    </div>
   </div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
@@ -429,12 +677,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <button class="btn btn-copy" id="refreshModelsBtn">Refresh Models</button>
     </div>
   </div>
-  <div id="log"></div>
-  <div id="busyBar" style="display:none; padding: 0 10px 4px; font-size: 12px; color: #60a5fa;">
-    Thinking... <button class="btn btn-stop" id="stopBtn">Stop</button>
+  <div id="log" role="log" aria-live="polite"></div>
+  <div id="busyBar" class="stage-bar">
+    <span id="stageText">Thinking...</span>
+    <button class="btn btn-stop" id="stopBtn" style="padding:2px 8px;font-size:11px;">Stop</button>
   </div>
   <div class="input-wrap">
-    <textarea id="prompt" placeholder="Ask Butter... (Enter to send, Shift+Enter newline)"></textarea>
+    <div id="ctxPopover" class="ctx-popover"></div>
+    <div id="atMenu" class="at-menu" role="listbox" aria-label="Workspace files"></div>
+    <div id="chipsBar" class="composer-chips"></div>
+    <textarea id="prompt" placeholder="Ask Butter... (@ to attach files, Enter to send)"></textarea>
     <div class="controls">
       <div class="controls-left">
         <select id="workMode" title="Work Mode">
@@ -453,6 +705,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <div class="model-menu" id="modelMenu"></div>
         </div>
       </div>
+      <button type="button" class="ctx-pill" id="ctxMeter" title="Context usage breakdown">0%</button>
       <button class="send-btn" id="send">&crarr;</button>
     </div>
   </div>
@@ -461,10 +714,26 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const log = document.getElementById('log');
     const promptEl = document.getElementById('prompt');
     const busyBar = document.getElementById('busyBar');
+    const stageText = document.getElementById('stageText');
+    const ctxMeter = document.getElementById('ctxMeter');
+    const ctxPopover = document.getElementById('ctxPopover');
+    let toolStarts = new Map();
+    let lastToolReq = null;
     const settingsPanel = document.getElementById('settingsPanel');
     const historyPanel = document.getElementById('historyPanel');
     const historyList = document.getElementById('historyList');
     const cmdPanel = document.getElementById('cmdPanel');
+    const rulesPanel = document.getElementById('rulesPanel');
+    const rulesList = document.getElementById('rulesList');
+    const rulesFooter = document.getElementById('rulesFooter');
+    const rulesError = document.getElementById('rulesError');
+    const ruleEditor = document.getElementById('ruleEditor');
+    const ruleNameInput = document.getElementById('ruleNameInput');
+    const rulePrioInput = document.getElementById('rulePrioInput');
+    const ruleTextInput = document.getElementById('ruleTextInput');
+    const ruleTokCount = document.getElementById('ruleTokCount');
+    let ruleIsNew = true;
+    let rulesBudgetLimit = 1500;
     let activePlanBox = null;
     let planActive = false;
     let planCopyParts = [];
@@ -473,11 +742,38 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
     const statusLine = document.getElementById('statusLine');
+    const atMenu = document.getElementById('atMenu');
+    const chipsBar = document.getElementById('chipsBar');
+    let attachedFiles = [];
+    let atMatches = [];
+    let atIndex = 0;
+    let atTimer = null;
     let currentModelKey = 'ollama:qwen2.5-coder:7b';
+
+    function renderChips() {
+      chipsBar.innerHTML = '';
+      for (const f of attachedFiles) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        const kb = f.size ? ' (' + (f.size / 1024).toFixed(1) + ' KB)' : '';
+        chip.textContent = f.path.split('/').pop() + kb;
+        chip.title = f.path;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.onclick = () => {
+          attachedFiles = attachedFiles.filter((x) => x.path !== f.path);
+          renderChips();
+        };
+        chip.appendChild(rm);
+        chipsBar.appendChild(chip);
+      }
+    }
 
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
+      atMenu.classList.remove('open');
       planCopyParts = [];
       isPlanRun = false;
       activePlanBox = null;
@@ -486,21 +782,129 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.textContent = p;
       log.appendChild(div);
       log.scrollTop = log.scrollHeight;
-      busyBar.style.display = 'block';
-      vscode.postMessage({ type: 'sendTask', prompt: p });
+      busyBar.classList.add('open');
+      stageText.textContent = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
+      const atts = attachedFiles.map((f) => ({ path: f.path }));
+      vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
       promptEl.value = '';
+      attachedFiles = [];
+      renderChips();
     }
+
+    function insertAtSelection(item) {
+      const val = promptEl.value;
+      const pos = promptEl.selectionStart || val.length;
+      const before = val.slice(0, pos);
+      const after = val.slice(pos);
+      const m = before.match(/(^|\s)@([^\s@]*)$/);
+      if (m) {
+        const start = pos - m[2].length - 1;
+        promptEl.value = val.slice(0, start) + '@' + item.path + ' ' + after;
+      }
+      if (item.attachable !== false && !attachedFiles.some((x) => x.path === item.path)) {
+        attachedFiles.push(item);
+        renderChips();
+      }
+      atMenu.classList.remove('open');
+      promptEl.focus();
+    }
+
+    promptEl.addEventListener('input', () => {
+      const pos = promptEl.selectionStart || 0;
+      const before = promptEl.value.slice(0, pos);
+      const m = before.match(/(^|\s)@([^\s@]*)$/);
+      if (!m) {
+        atMenu.classList.remove('open');
+        return;
+      }
+      const q = m[2];
+      clearTimeout(atTimer);
+      atTimer = setTimeout(() => {
+        vscode.postMessage({ type: 'listFiles', query: q });
+      }, 120);
+    });
 
     document.getElementById('send').onclick = sendPrompt;
     promptEl.addEventListener('keydown', (e) => {
+      if (atMenu.classList.contains('open') && atMatches.length > 0) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          atIndex = (atIndex + 1) % atMatches.length;
+          renderAtMenu();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          atIndex = (atIndex - 1 + atMatches.length) % atMatches.length;
+          renderAtMenu();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          insertAtSelection(atMatches[atIndex]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          atMenu.classList.remove('open');
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         sendPrompt();
       }
     });
+
+    function renderAtMenu() {
+      atMenu.innerHTML = '';
+      if (atMatches.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'rule-meta';
+        empty.style.padding = '4px 6px';
+        empty.textContent = 'No matching files';
+        atMenu.appendChild(empty);
+        return;
+      }
+      atMatches.forEach((item, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'model-opt' + (i === atIndex ? ' active' : '');
+        btn.setAttribute('role', 'option');
+        const nm = document.createElement('span');
+        nm.className = 'model-opt-name';
+        nm.textContent = item.path;
+        btn.appendChild(nm);
+        if (!item.attachable) {
+          const dt = document.createElement('span');
+          dt.className = 'model-opt-detail';
+          dt.textContent = 'too large/binary';
+          btn.appendChild(dt);
+        }
+        btn.onclick = () => insertAtSelection(item);
+        atMenu.appendChild(btn);
+      });
+    }
     document.getElementById('stopBtn').onclick = () => {
       vscode.postMessage({ type: 'stopTask' });
-      busyBar.style.display = 'none';
+      busyBar.classList.remove('open');
+    };
+    ctxMeter.onclick = (e) => {
+      e.stopPropagation();
+      ctxPopover.classList.toggle('open');
+    };
+    document.addEventListener('click', (e) => {
+      if (!ctxPopover.contains(e.target) && e.target !== ctxMeter) {
+        ctxPopover.classList.remove('open');
+      }
+    });
+    document.getElementById('tabChats').onclick = () => {
+      historyList.textContent = 'Loading...';
+      vscode.postMessage({ type: 'listSessions' });
+    };
+    document.getElementById('tabRuns').onclick = () => {
+      historyList.textContent = 'Loading...';
+      vscode.postMessage({ type: 'listRuns' });
     };
     document.getElementById('newBtn').onclick = () => {
       log.innerHTML = '';
@@ -513,11 +917,50 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     document.getElementById('settingsBtn').onclick = () => {
       historyPanel.classList.remove('open');
       cmdPanel.classList.remove('open');
+      rulesPanel.classList.remove('open');
       settingsPanel.classList.toggle('open');
+    };
+    document.getElementById('rulesBtn').onclick = () => {
+      historyPanel.classList.remove('open');
+      cmdPanel.classList.remove('open');
+      settingsPanel.classList.remove('open');
+      rulesPanel.classList.toggle('open');
+      if (rulesPanel.classList.contains('open')) {
+        rulesError.style.display = 'none';
+        rulesList.textContent = 'Loading...';
+        vscode.postMessage({ type: 'listRules' });
+      }
+    };
+    document.getElementById('newRuleBtn').onclick = () => {
+      ruleIsNew = true;
+      ruleNameInput.value = '';
+      ruleNameInput.disabled = false;
+      rulePrioInput.value = '50';
+      ruleTextInput.value = '';
+      ruleTokCount.textContent = '0 est. tokens';
+      ruleEditor.classList.add('open');
+    };
+    document.getElementById('cancelRuleBtn').onclick = () => {
+      ruleEditor.classList.remove('open');
+    };
+    ruleTextInput.oninput = () => {
+      const est = Math.ceil((ruleTextInput.value || '').length / 3.5);
+      const warn = est > rulesBudgetLimit ? ' (over budget!)' : '';
+      ruleTokCount.textContent = est + ' est. tokens' + warn;
+    };
+    document.getElementById('saveRuleBtn').onclick = () => {
+      const name = ruleNameInput.value.trim();
+      const text = ruleTextInput.value;
+      const priority = parseInt(rulePrioInput.value || '50', 10) || 50;
+      if (!name) return;
+      rulesError.style.display = 'none';
+      vscode.postMessage({ type: 'saveRule', isNew: ruleIsNew, name, text, priority, enabled: true });
+      ruleEditor.classList.remove('open');
     };
     document.getElementById('cmdBtn').onclick = () => {
       historyPanel.classList.remove('open');
       settingsPanel.classList.remove('open');
+      rulesPanel.classList.remove('open');
       cmdPanel.classList.toggle('open');
     };
     for (const btn of cmdPanel.querySelectorAll('[data-cmd]')) {
@@ -577,7 +1020,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (m.type === 'status') {
         statusLine.textContent = m.text || '';
         statusLine.className = m.isError ? 'status-line err' : 'status-line';
-        if (m.isError) busyBar.style.display = 'none';
+        if (m.isError) busyBar.classList.remove('open');
         if ((m.text || '').indexOf('Connected') === 0) {
           vscode.postMessage({ type: 'setMode', mode: document.getElementById('workMode').value });
           vscode.postMessage({ type: 'setPermission', permission: document.getElementById('permLevel').value });
@@ -589,6 +1032,136 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         div.className = 'notice';
         div.textContent = m.message;
         log.appendChild(div);
+        return;
+      }
+      if (m.type === 'modes' && Array.isArray(m.modes)) {
+        const wm = document.getElementById('workMode');
+        const prev = wm.value;
+        wm.innerHTML = '';
+        for (const [val, lbl] of [['chat', 'Chat'], ['plan', 'Plan'], ['research', 'Research']]) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = lbl;
+          wm.appendChild(opt);
+        }
+        if (m.modes.length > 0) {
+          const grp = document.createElement('optgroup');
+          grp.label = 'Custom Modes';
+          for (const cm of m.modes) {
+            const opt = document.createElement('option');
+            opt.value = cm.id;
+            opt.textContent = cm.label + (cm.has_cloud ? ' [cloud]' : '');
+            grp.appendChild(opt);
+          }
+          wm.appendChild(grp);
+        }
+        if (prev && Array.from(wm.options).some((o) => o.value === prev)) {
+          wm.value = prev;
+        }
+        return;
+      }
+      if (m.type === 'files') {
+        if (m.error) {
+          atMenu.classList.remove('open');
+          return;
+        }
+        atMatches = Array.isArray(m.files) ? m.files : [];
+        atIndex = 0;
+        renderAtMenu();
+        atMenu.classList.add('open');
+        return;
+      }
+      if (m.type === 'rulesError') {
+        rulesError.textContent = m.error || 'Rules error';
+        rulesError.style.display = 'block';
+        return;
+      }
+      if (m.type === 'ruleLoaded' && m.rule) {
+        ruleIsNew = false;
+        ruleNameInput.value = m.rule.name || '';
+        ruleNameInput.disabled = true;
+        rulePrioInput.value = String(m.rule.priority ?? 50);
+        ruleTextInput.value = m.rule.text || '';
+        const est = Math.ceil((ruleTextInput.value || '').length / 3.5);
+        ruleTokCount.textContent = est + ' est. tokens';
+        ruleEditor.classList.add('open');
+        return;
+      }
+      if (m.type === 'rules' && m.data) {
+        const rows = Array.isArray(m.data.rules) ? m.data.rules : [];
+        rulesBudgetLimit = m.data.budget_tokens || 1500;
+        rulesList.innerHTML = '';
+        if (rows.length === 0) {
+          rulesList.textContent = 'No workspace rules yet.';
+        } else {
+          for (const r of rows) {
+            const row = document.createElement('div');
+            row.className = 'rule-row';
+            const left = document.createElement('label');
+            left.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1;min-width:0;cursor:pointer;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = Boolean(r.enabled);
+            cb.onchange = () => vscode.postMessage({ type: 'toggleRule', name: r.name, enabled: cb.checked });
+            const info = document.createElement('span');
+            info.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            info.textContent = r.name + ' (' + (r.tokens || 0) + ' tok, p' + (r.priority ?? 50) + ')';
+            left.appendChild(cb);
+            left.appendChild(info);
+            const acts = document.createElement('div');
+            acts.className = 'row';
+            const ed = document.createElement('button');
+            ed.className = 'btn btn-no';
+            ed.style.padding = '2px 6px';
+            ed.textContent = 'Edit';
+            ed.onclick = () => vscode.postMessage({ type: 'getRule', name: r.name });
+            const rm = document.createElement('button');
+            rm.className = 'btn btn-no';
+            rm.style.padding = '2px 6px';
+            rm.textContent = 'Del';
+            rm.onclick = () => vscode.postMessage({ type: 'deleteRule', name: r.name });
+            acts.appendChild(ed);
+            acts.appendChild(rm);
+            row.appendChild(left);
+            row.appendChild(acts);
+            rulesList.appendChild(row);
+          }
+        }
+        const appliedCount = Array.isArray(m.data.rules_applied) ? m.data.rules_applied.length : 0;
+        rulesFooter.textContent = 'Applied: ' + appliedCount + ' of ' + rows.length + ' rules (' + (m.data.total_tokens || 0) + ' / ' + rulesBudgetLimit + ' tok)';
+        return;
+      }
+      if (m.type === 'runs' && Array.isArray(m.runs)) {
+        historyList.innerHTML = '';
+        if (m.runs.length === 0) {
+          historyList.textContent = 'No saved runs yet.';
+          return;
+        }
+        for (const r of m.runs) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hist-item';
+          const title = document.createElement('div');
+          title.textContent = r.goal || r.id;
+          const meta = document.createElement('div');
+          meta.className = 'hist-meta';
+          meta.textContent = r.id + ' · ' + (r.status || 'done');
+          btn.appendChild(title);
+          btn.appendChild(meta);
+          btn.onclick = () => {
+            historyPanel.classList.remove('open');
+            if (r.has_report) vscode.postMessage({ type: 'loadRunReport', id: r.id });
+          };
+          historyList.appendChild(btn);
+        }
+        return;
+      }
+      if (m.type === 'runReport') {
+        const wrap = document.createElement('div');
+        wrap.className = 'ai-msg';
+        wrap.textContent = m.report || '';
+        log.appendChild(wrap);
+        log.scrollTop = log.scrollHeight;
         return;
       }
       if (m.type === 'sessions' && Array.isArray(m.sessions)) {
@@ -695,8 +1268,54 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         div.className = 'notice';
         div.textContent = m.data.message;
         log.appendChild(div);
-      } else if (m.event === 'provider_started') {
-        busyBar.style.display = 'block';
+      }
+      if (m.event === 'context_budget' && m.data) {
+        const used = m.data.used_tokens || 0;
+        const win = m.data.window_tokens || 8192;
+        const pct = win > 0 ? Math.round((used / win) * 100) : 0;
+        const trimmed = Array.isArray(m.data.trimmed) ? m.data.trimmed : [];
+        ctxMeter.textContent = (used / 1000).toFixed(1) + 'k/' + (win / 1000).toFixed(1) + 'k (' + pct + '%)' + (trimmed.length ? ' !' : '');
+        ctxMeter.className = trimmed.length ? 'ctx-pill warn' : 'ctx-pill';
+        const bd = m.data.breakdown || {};
+        ctxPopover.innerHTML = '<strong>Context Breakdown</strong><br>'
+          + 'System: ' + (bd.system || 0) + ' tok<br>'
+          + 'Rules: ' + (bd.rules || 0) + ' tok<br>'
+          + 'Skills: ' + (bd.skills || 0) + ' tok<br>'
+          + 'Files: ' + (bd.files || 0) + ' tok<br>'
+          + 'History: ' + (bd.history || 0) + ' tok'
+          + (trimmed.length ? '<br><span style="color:#fbbf24;">Trimmed: ' + trimmed.map((t) => t.detail).join(', ') + '</span>' : '');
+        return;
+      }
+      if (m.event === 'file_changed' && m.data) {
+        const card = document.createElement('div');
+        card.className = 'diff-card';
+        const hdr = document.createElement('div');
+        hdr.innerHTML = '<strong></strong><span class="diff-counts"><span class="diff-add">+' + (m.data.added || 0) + '</span> <span class="diff-del">-' + (m.data.removed || 0) + '</span></span>';
+        hdr.querySelector('strong').textContent = m.data.path || 'file';
+        const pre = document.createElement('pre');
+        pre.textContent = String(m.data.diff_preview || '').slice(0, 600);
+        const acts = document.createElement('div');
+        acts.className = 'perm-actions';
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn btn-no';
+        openBtn.textContent = 'Open diff in editor';
+        openBtn.onclick = () => vscode.postMessage({ type: 'openDiff' });
+        acts.appendChild(openBtn);
+        card.appendChild(hdr);
+        card.appendChild(pre);
+        card.appendChild(acts);
+        log.appendChild(card);
+        log.scrollTop = log.scrollHeight;
+        return;
+      }
+      if (m.event === 'provider_started') {
+        busyBar.classList.add('open');
+        stageText.textContent = (m.data.label || 'Working') + ' · ' + (modelPickBtn.title || '');
+      } else if (m.event === 'tool_requested') {
+        lastToolReq = m.data;
+        toolStarts.set(m.data.name, Date.now());
+        busyBar.classList.add('open');
+        stageText.textContent = 'Running ' + (m.data.name || 'tool') + '...';
       } else if (m.event === 'permission_needed') {
         const box = document.createElement('div');
         box.className = 'perm';
@@ -717,13 +1336,28 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (m.event === 'tool_finished') {
         const det = document.createElement('details');
         det.innerHTML = '<summary></summary><pre></pre>';
+        const tStart = toolStarts.get(m.data.name);
+        const dur = tStart ? ' · ' + ((Date.now() - tStart) / 1000).toFixed(1) + 's' : '';
         const outText = String(m.data.output || '');
+        const argPath = lastToolReq && lastToolReq.arguments && lastToolReq.arguments.path ? ' ' + lastToolReq.arguments.path : '';
         const firstLine = outText.split('\\n').find((l) => l.trim()) || '';
-        const preview = firstLine.length > 55 ? firstLine.slice(0, 55) + '...' : firstLine;
-        const title = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)') + (preview ? ' — ' + preview : '');
+        const preview = firstLine.length > 50 ? firstLine.slice(0, 50) + '...' : firstLine;
+        const title = m.data.name + argPath + (m.data.ok ? ' (ok' + dur + ')' : ' (failed' + dur + ')') + (preview ? ' — ' + preview : '');
         det.querySelector('summary').textContent = title;
         det.querySelector('summary').style.color = m.data.ok ? '#34d399' : '#f87171';
-        det.querySelector('pre').textContent = outText || '(no output)';
+        const shortOut = outText.length > 1200 ? outText.slice(0, 1200) + '\\n... (truncated)' : outText;
+        const preEl = det.querySelector('pre');
+        preEl.textContent = shortOut || '(no output)';
+        if (outText.length > 1200) {
+          const moreBtn = document.createElement('button');
+          moreBtn.className = 'btn btn-copy';
+          moreBtn.textContent = 'Show more';
+          moreBtn.onclick = () => {
+            preEl.textContent = outText;
+            moreBtn.remove();
+          };
+          det.appendChild(moreBtn);
+        }
         log.appendChild(det);
         if (isPlanRun) {
           planCopyParts.push('[' + title + ']\\n' + outText);
@@ -759,7 +1393,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           planActive = false;
         }
         if (!planActive) {
-          busyBar.style.display = 'none';
+          busyBar.classList.remove('open');
         }
         if (m.data.text) {
           if (isPlanRun) {
@@ -773,6 +1407,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             const copyText = isPlanRun && planCopyParts.length > 0
               ? planCopyParts.join('\\n\\n---\\n\\n')
               : m.data.text;
+            const bar = document.createElement('div');
+            bar.className = 'row';
             const cp = document.createElement('button');
             cp.className = 'btn btn-copy';
             cp.textContent = isPlanRun ? 'Copy All' : 'Copy';
@@ -781,7 +1417,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
               cp.textContent = 'Copied!';
               setTimeout(() => { cp.textContent = isPlanRun ? 'Copy All' : 'Copy'; }, 2000);
             };
-            log.appendChild(cp);
+            const retryBtn = document.createElement('button');
+            retryBtn.className = 'btn btn-copy';
+            retryBtn.textContent = 'Retry';
+            retryBtn.onclick = () => {
+              busyBar.classList.add('open');
+              vscode.postMessage({ type: 'retryTask' });
+            };
+            bar.appendChild(cp);
+            bar.appendChild(retryBtn);
+            log.appendChild(bar);
           }
         }
       }

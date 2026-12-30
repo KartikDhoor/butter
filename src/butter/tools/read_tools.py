@@ -118,7 +118,13 @@ class ListFilesTool(Tool):
             return ToolResult(ok=False, output=f"Directory not found: '{raw_path}'")
 
         if not target_path.is_dir():
-            return ToolResult(ok=False, output=f"Path is a file, not a directory: '{raw_path}'")
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"Path is a file, not a directory: '{raw_path}'. "
+                    f"Recovery: call read_file(path='{raw_path}') instead."
+                ),
+            )
 
         entries: list[str] = []
         target_root = target_path
@@ -224,7 +230,13 @@ class ReadFileTool(Tool):
             return ToolResult(ok=False, output=f"File not found: '{raw_path}'")
 
         if target_path.is_dir():
-            return ToolResult(ok=False, output=f"Path is a directory, not a file: '{raw_path}'")
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"Path is a directory, not a file: '{raw_path}'. "
+                    f"Recovery: call list_files(path='{raw_path}') instead."
+                ),
+            )
 
         if _is_binary_file(target_path):
             return ToolResult(

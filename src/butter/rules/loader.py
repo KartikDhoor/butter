@@ -6,14 +6,18 @@ Implements Part 2 Section 8 & Part 3 Section 12 (Session 3.2).
 from __future__ import annotations
 
 import fnmatch
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from butter.agent.prompts import estimate_tokens
+from butter.permissions.guard import WorkspaceGuard
 
 DEFAULT_RULES_BUDGET_TOKENS = 1500
+MAX_RULE_BYTES = 20 * 1024
+_RULE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 BUILTIN_DEFAULTS_DIR = Path(__file__).resolve().parent / "defaults"
 
 _SOURCE_ORDER: dict[str, int] = {
@@ -249,10 +253,16 @@ class RulesLoader:
         ]
 
         project_dir = (self.workspace_root / ".butter" / "rules") if self.workspace_root else None
+        project_single = (
+            (self.workspace_root / ".butter" / "rules.md") if self.workspace_root else None
+        )
         has_project_rules = bool(
-            project_dir is not None
-            and project_dir.is_dir()
-            and any(p.is_file() for p in project_dir.glob("*.md"))
+            (
+                project_dir is not None
+                and project_dir.is_dir()
+                and any(p.is_file() for p in project_dir.glob("*.md"))
+            )
+            or (project_single is not None and project_single.is_file())
         )
 
         for source, directory in dir_sources:
@@ -301,6 +311,11 @@ class RulesLoader:
             if agents_md.is_file():
                 discovered.append(self._load_rule_file(agents_md, "compat"))
 
+        if project_single is not None and project_single.is_file():
+            try:
+                discovered.append(self._load_rule_file(project_single, source="project"))
+            except (OSError, UnicodeDecodeError):
+                pass
         discovered.extend(self._session_rules)
         discovered.sort(
             key=lambda r: (
@@ -422,3 +437,151 @@ def format_rules_report(report: RulesReport) -> str:
         lines.append(f"Compat: loaded {joined} (no .butter/rules/ found).")
 
     return "\n".join(lines)
+
+
+def compute_rules_budget(window_tokens: int) -> int:
+    """Return 10% of the active model window, capped at 1,500 tokens."""
+    if window_tokens <= 0:
+        return DEFAULT_RULES_BUDGET_TOKENS
+    return min(DEFAULT_RULES_BUDGET_TOKENS, max(128, int(window_tokens * 0.10)))
+
+
+def validate_rule_name(name: str) -> str:
+    """Validate a workspace rule slug (no path separators or traversal)."""
+    cleaned = name.strip()
+    if not _RULE_NAME_RE.match(cleaned):
+        raise ValueError(
+            "Invalid rule name. Use 1-64 lowercase letters, digits, '-' or '_' "
+            "starting with a letter or digit."
+        )
+    return cleaned
+
+
+def _format_rule_markdown(name: str, text: str, *, enabled: bool, priority: int) -> str:
+    prio = max(0, min(100, int(priority)))
+    en = "true" if enabled else "false"
+    body = text.rstrip()
+    return f"---\nname: {name}\nenabled: {en}\npriority: {prio}\n---\n\n{body}\n"
+
+
+def _resolve_rule_path(workspace_root: Path, name: str) -> Path:
+    slug = validate_rule_name(name)
+    guard = WorkspaceGuard(workspace_root)
+    single = workspace_root / ".butter" / "rules.md"
+    if slug == "rules" and single.is_file():
+        return guard.resolve_inside(".butter/rules.md")
+    return guard.resolve_inside(f".butter/rules/{slug}.md")
+
+
+def _read_workspace_rule_entry(guard: WorkspaceGuard, path: Path) -> dict[str, Any]:
+    rel = path.relative_to(guard.root).as_posix()
+    try:
+        guard.resolve_inside(rel)
+    except Exception as exc:
+        return {
+            "name": path.stem,
+            "enabled": False,
+            "priority": 50,
+            "tokens": 0,
+            "path": rel,
+            "error": str(exc),
+        }
+    try:
+        raw = path.read_text(encoding="utf-8")
+        meta, body = parse_front_matter(raw)
+        name = str(meta.get("name") or path.stem)
+        raw_prio = meta.get("priority", 50)
+        priority = int(raw_prio) if isinstance(raw_prio, int) else 50
+        enabled = bool(meta.get("enabled", True))
+        return {
+            "name": name,
+            "enabled": enabled,
+            "priority": max(0, min(100, priority)),
+            "tokens": estimate_tokens(body),
+            "path": rel,
+            "text": body,
+        }
+    except Exception as exc:
+        return {
+            "name": path.stem,
+            "enabled": False,
+            "priority": 50,
+            "tokens": 0,
+            "path": rel,
+            "error": str(exc),
+        }
+
+
+def list_workspace_rules(workspace_root: Path) -> list[dict[str, Any]]:
+    """List only rules defined inside `<workspace>/.butter/rules/` or `.butter/rules.md`."""
+    guard = WorkspaceGuard(workspace_root)
+    candidates: list[Path] = []
+    rules_dir = workspace_root / ".butter" / "rules"
+    if rules_dir.is_dir():
+        candidates.extend(
+            sorted(
+                (p for p in rules_dir.glob("*.md") if p.is_file()),
+                key=lambda p: p.name.lower(),
+            )
+        )
+    single = workspace_root / ".butter" / "rules.md"
+    if single.is_file():
+        candidates.append(single)
+    entries = [_read_workspace_rule_entry(guard, p) for p in candidates]
+    entries.sort(key=lambda r: (-int(r.get("priority", 50)), str(r.get("name", ""))))
+    return entries
+
+
+def get_workspace_rule(workspace_root: Path, name: str) -> dict[str, Any]:
+    """Read one workspace rule by name (including full body text)."""
+    guard = WorkspaceGuard(workspace_root)
+    target = _resolve_rule_path(workspace_root, name)
+    if not target.is_file():
+        raise FileNotFoundError(f"Rule '{name}' not found in workspace.")
+    return _read_workspace_rule_entry(guard, target)
+
+
+def write_workspace_rule(
+    workspace_root: Path,
+    name: str,
+    text: str,
+    *,
+    enabled: bool = True,
+    priority: int = 50,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Create or update a per-workspace rule inside `<workspace>/.butter/rules/`."""
+    slug = validate_rule_name(name)
+    if len(text.encode("utf-8")) > MAX_RULE_BYTES:
+        raise ValueError(f"Rule text exceeds {MAX_RULE_BYTES // 1024} KB limit.")
+    target = _resolve_rule_path(workspace_root, slug)
+    if target.exists() and not overwrite:
+        raise FileExistsError(f"Rule '{slug}' already exists.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        _format_rule_markdown(slug, text, enabled=enabled, priority=priority),
+        encoding="utf-8",
+    )
+    return get_workspace_rule(workspace_root, slug)
+
+
+def toggle_workspace_rule(workspace_root: Path, name: str, enabled: bool) -> dict[str, Any]:
+    """Enable or disable a workspace rule without changing its body."""
+    entry = get_workspace_rule(workspace_root, name)
+    return write_workspace_rule(
+        workspace_root,
+        entry["name"],
+        str(entry.get("text", "")),
+        enabled=bool(enabled),
+        priority=int(entry.get("priority", 50)),
+        overwrite=True,
+    )
+
+
+def delete_workspace_rule(workspace_root: Path, name: str) -> bool:
+    """Delete a workspace rule file inside `.butter/rules/`."""
+    target = _resolve_rule_path(workspace_root, name)
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True

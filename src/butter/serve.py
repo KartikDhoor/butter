@@ -117,9 +117,506 @@ class ServeState:
         self._pending_permissions: dict[str, PermissionNeeded] = {}
         self._task_running = False
         self._cancel_event: threading.Event | None = None
+        self._files_cache: tuple[float, list[dict[str, Any]]] | None = None
+        self._event_seq = 0
+        self._event_buffer: list[tuple[int, str, dict[str, Any]]] = []
+        self._active_run: dict[str, Any] | None = None
+        self._last_prompt: str = ""
         self._unsub = agent.event_bus.subscribe(self._on_event)
         self._prev_prompt_fn = agent.executor.prompt_fn
         agent.executor.prompt_fn = self._prompt_via_event_bus
+
+    def _workspace_root(self) -> Any:
+        return getattr(self.agent, "workspace_root", None)
+
+    def _rules_budget_tokens(self) -> int:
+        from butter.rules.loader import compute_rules_budget
+
+        cfg = getattr(self.agent, "config", None)
+        win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+        return compute_rules_budget(win)
+
+    def emit_context_budget(self) -> dict[str, Any]:
+        from butter.agent.budget import compute_context_budget
+
+        cfg = getattr(self.agent, "config", None)
+        win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+        rules_info = self.list_rules()
+        used_total = int(rules_info.get("total_tokens", 0))
+        system_tok = 0
+        skills_tok = 0
+        files_tok = 0
+        history_tok = 0
+        if hasattr(self.agent, "_visible_tools") and hasattr(self.agent, "token_estimator"):
+            rep = compute_context_budget(self.agent, window_tokens=win)
+            zone_map = {z.name.lower(): int(z.used_tokens) for z in rep.zones}
+            used_total = int(rep.total_used_tokens)
+            system_tok = zone_map.get("system", 0)
+            skills_tok = zone_map.get("skills", 0)
+            files_tok = zone_map.get("files", 0)
+            history_tok = zone_map.get("history", zone_map.get("messages", 0))
+        trimmed: list[dict[str, str]] = []
+        for rname in rules_info.get("rules_dropped", []):
+            trimmed.append({"section": "rules", "detail": f"Dropped rule '{rname}' (budget)"})
+        payload: dict[str, Any] = {
+            "used_tokens": used_total,
+            "window_tokens": win,
+            "breakdown": {
+                "system": system_tok,
+                "rules": int(rules_info.get("total_tokens", 0)),
+                "skills": skills_tok,
+                "files": files_tok,
+                "history": history_tok,
+            },
+            "trimmed": trimmed,
+        }
+        with self._lock:
+            subs = list(self._subscribers)
+        for q in subs:
+            q.put(("context_budget", payload))
+        return payload
+
+    def list_rules(self) -> dict[str, Any]:
+        from butter.rules.loader import list_workspace_rules
+
+        ws = self._workspace_root()
+        if ws is None:
+            return {
+                "rules": [],
+                "rules_applied": [],
+                "rules_dropped": [],
+                "total_tokens": 0,
+                "budget_tokens": 1500,
+            }
+        budget = self._rules_budget_tokens()
+        entries = list_workspace_rules(ws)
+        applied: list[str] = []
+        dropped: list[str] = []
+        used = 0
+        for item in entries:
+            if item.get("error") or not item.get("enabled", True):
+                dropped.append(str(item.get("name", "")))
+                continue
+            tok = int(item.get("tokens", 0))
+            if used + tok <= budget:
+                used += tok
+                applied.append(str(item.get("name", "")))
+            else:
+                dropped.append(str(item.get("name", "")))
+        for item in entries:
+            item.pop("text", None)
+        return {
+            "rules": entries,
+            "rules_applied": applied,
+            "rules_dropped": dropped,
+            "total_tokens": used,
+            "budget_tokens": budget,
+        }
+
+    def get_rule(self, name: str) -> dict[str, Any]:
+        from butter.rules.loader import get_workspace_rule
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise FileNotFoundError("No workspace.")
+        return get_workspace_rule(ws, name)
+
+    def create_rule(self, body: dict[str, Any]) -> dict[str, Any]:
+        from butter.rules.loader import write_workspace_rule
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise ValueError("No workspace.")
+        rule = write_workspace_rule(
+            ws,
+            str(body.get("name", "")),
+            str(body.get("text", "")),
+            enabled=bool(body.get("enabled", True)),
+            priority=int(body.get("priority", 50)),
+            overwrite=False,
+        )
+        self.emit_context_budget()
+        return rule
+
+    def update_rule(self, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        from butter.rules.loader import write_workspace_rule
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise ValueError("No workspace.")
+        rule = write_workspace_rule(
+            ws,
+            name,
+            str(body.get("text", "")),
+            enabled=bool(body.get("enabled", True)),
+            priority=int(body.get("priority", 50)),
+            overwrite=True,
+        )
+        self.emit_context_budget()
+        return rule
+
+    def toggle_rule(self, name: str, enabled: bool) -> dict[str, Any]:
+        from butter.rules.loader import toggle_workspace_rule
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise ValueError("No workspace.")
+        rule = toggle_workspace_rule(ws, name, enabled)
+        self.emit_context_budget()
+        return rule
+
+    def delete_rule(self, name: str) -> bool:
+        from butter.rules.loader import delete_workspace_rule
+
+        ws = self._workspace_root()
+        if ws is None:
+            return False
+        ok = delete_workspace_rule(ws, name)
+        if ok:
+            self.emit_context_budget()
+        return ok
+
+    def list_modes(self) -> list[dict[str, Any]]:
+        from butter.roles import load_custom_modes
+
+        return [m.to_dict() for m in load_custom_modes(self._workspace_root())]
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        from pathlib import Path
+
+        ws = self._workspace_root()
+        if ws is None:
+            return []
+        runs_dir = Path(ws) / ".butter" / "runs"
+        if not runs_dir.is_dir():
+            return []
+        out: list[dict[str, Any]] = []
+        for rdir in sorted(runs_dir.iterdir(), key=lambda p: p.name, reverse=True)[:20]:
+            if not rdir.is_dir():
+                continue
+            has_report = (rdir / "report.md").is_file()
+            goal = rdir.name
+            plan_file = rdir / "plan.json"
+            if plan_file.is_file():
+                try:
+                    pdata = json.loads(plan_file.read_text(encoding="utf-8"))
+                    goal = str(pdata.get("goal") or rdir.name)[:80]
+                except Exception:
+                    pass
+            out.append(
+                {
+                    "id": rdir.name,
+                    "goal": goal,
+                    "has_report": has_report,
+                    "status": "completed" if has_report else "incomplete",
+                }
+            )
+        return out
+
+    def get_run_report(self, run_id: str) -> dict[str, Any]:
+        from pathlib import Path
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise FileNotFoundError("No workspace.")
+        clean_id = run_id.strip().replace("/", "").replace("\\", "")
+        rpath = Path(ws) / ".butter" / "runs" / clean_id / "report.md"
+        if not rpath.is_file():
+            raise FileNotFoundError(f"Report not found for run '{clean_id}'.")
+        return {"id": clean_id, "report": rpath.read_text(encoding="utf-8")}
+
+    def get_active_run(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "running": self._task_running,
+                "active_run": self._active_run,
+                "last_seq": self._event_seq,
+            }
+
+    def list_skills(self) -> list[dict[str, Any]]:
+        from butter.agent.prompts import estimate_tokens
+        from butter.skills.loader import load_skills
+
+        cfg = getattr(self.agent, "config", None)
+        win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+        tier = "compact" if win <= 8192 else ("mixed" if win < 32768 else "full")
+        out: list[dict[str, Any]] = []
+        for sk in load_skills(self._workspace_root()):
+            out.append(
+                {
+                    "name": sk.name,
+                    "description": sk.description,
+                    "triggers": list(sk.triggers),
+                    "source": sk.source,
+                    "tier": tier,
+                    "compact_tokens": estimate_tokens(sk.compact),
+                    "full_tokens": estimate_tokens(sk.full),
+                }
+            )
+        return out
+
+    def _mode_from_body(self, mode_id: str, body: dict[str, Any]) -> Any:
+        from butter.roles import CustomMode, RoleEndpoint, validate_mode_id
+
+        slug = validate_mode_id(mode_id)
+
+        def _ep(key: str, default_prov: str, default_mod: str) -> RoleEndpoint:
+            raw = body.get(key)
+            if isinstance(raw, dict):
+                return RoleEndpoint(
+                    provider=str(raw.get("provider") or default_prov).strip().lower(),
+                    model=str(raw.get("model") or default_mod).strip(),
+                )
+            return RoleEndpoint(default_prov, default_mod)
+
+        return CustomMode(
+            id=slug,
+            label=str(body.get("label") or slug).strip(),
+            planner=_ep("planner", "ollama", "qwen2.5-coder:7b"),
+            worker=_ep("worker", "ollama", "qwen2.5-coder:3b"),
+            reviewer=_ep("reviewer", "ollama", "qwen2.5-coder:7b"),
+            max_worker_retries=max(0, int(body.get("max_worker_retries", 2))),
+            max_steps=max(1, min(50, int(body.get("max_steps", 20)))),
+            preset=False,
+        )
+
+    def create_mode(self, body: dict[str, Any]) -> dict[str, Any]:
+        from pathlib import Path
+
+        from butter.roles import load_custom_modes, save_custom_mode
+
+        ws = self._workspace_root()
+        mode_id = str(body.get("id") or body.get("label") or "").strip().lower().replace(" ", "-")
+        existing = {m.id for m in load_custom_modes(ws)}
+        if mode_id in existing:
+            raise FileExistsError(f"Mode '{mode_id}' already exists.")
+        mode = self._mode_from_body(mode_id, body)
+        target = (
+            (Path(ws) / ".butter" / "modes.toml")
+            if ws is not None
+            else (Path.home() / ".butter" / "modes.toml")
+        )
+        save_custom_mode(mode, target)
+        out: dict[str, Any] = mode.to_dict()
+        return out
+
+    def update_mode(self, mode_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        from pathlib import Path
+
+        from butter.roles import save_custom_mode
+
+        ws = self._workspace_root()
+        mode = self._mode_from_body(mode_id, body)
+        target = (
+            (Path(ws) / ".butter" / "modes.toml")
+            if ws is not None
+            else (Path.home() / ".butter" / "modes.toml")
+        )
+        save_custom_mode(mode, target)
+        out: dict[str, Any] = mode.to_dict()
+        return out
+
+    def delete_mode(self, mode_id: str) -> bool:
+        from pathlib import Path
+
+        from butter.roles import delete_custom_mode
+
+        ws = self._workspace_root()
+        deleted = False
+        if ws is not None:
+            deleted = delete_custom_mode(mode_id, Path(ws) / ".butter" / "modes.toml")
+        if not deleted:
+            deleted = delete_custom_mode(mode_id, Path.home() / ".butter" / "modes.toml")
+        return deleted
+
+    def validate_mode(self, mode_id: str) -> dict[str, Any]:
+        from butter.providers.discovery import list_ollama_models
+        from butter.roles import load_custom_modes, validate_custom_mode
+
+        modes = {m.id: m for m in load_custom_modes(self._workspace_root())}
+        if mode_id not in modes:
+            raise FileNotFoundError(f"Mode '{mode_id}' not found.")
+        cfg = getattr(self.agent, "config", None)
+        ollama_url = str(getattr(cfg, "ollama_url", "http://127.0.0.1:11434"))
+        installed = {m.model for m in list_ollama_models(ollama_url, timeout_s=0.4)}
+        return validate_custom_mode(modes[mode_id], installed_ollama=installed)
+
+    def list_workspace_files(self, query: str = "", limit: int = 50) -> list[dict[str, Any]]:
+        import fnmatch
+        import os
+        import time
+        from pathlib import Path
+
+        from butter.permissions import WorkspaceGuard, is_sensitive_path
+
+        ws = self._workspace_root()
+        if ws is None:
+            return []
+        cap = max(1, min(200, int(limit)))
+        now = time.monotonic()
+        if self._files_cache is not None and (now - self._files_cache[0]) < 5.0:
+            all_files = self._files_cache[1]
+        else:
+            guard = WorkspaceGuard(ws)
+            ignore_dirs = {
+                ".git",
+                ".butter",
+                "node_modules",
+                ".venv",
+                "venv",
+                "dist",
+                "build",
+                "__pycache__",
+                ".next",
+                "target",
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+            }
+            gitignore_pats: list[str] = []
+            gi_file = Path(ws) / ".gitignore"
+            if gi_file.is_file():
+                try:
+                    for raw_ln in gi_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        ln = raw_ln.strip()
+                        if ln and not ln.startswith("#") and not ln.startswith("!"):
+                            gitignore_pats.append(ln.rstrip("/"))
+                except OSError:
+                    pass
+
+            collected: list[dict[str, Any]] = []
+            for root_str, dirs, files in os.walk(ws):
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if d not in ignore_dirs
+                    and not any(fnmatch.fnmatch(d, p) for p in gitignore_pats)
+                ]
+                root_p = Path(root_str)
+                for fname in files:
+                    fpath = root_p / fname
+                    try:
+                        rel = fpath.relative_to(ws).as_posix()
+                    except ValueError:
+                        continue
+                    if any(
+                        fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(fname, p)
+                        for p in gitignore_pats
+                    ):
+                        continue
+                    try:
+                        resolved = guard.resolve_inside(rel)
+                    except Exception:
+                        continue
+                    if is_sensitive_path(rel):
+                        continue
+                    try:
+                        st = resolved.stat()
+                    except OSError:
+                        continue
+                    size = int(st.st_size)
+                    attachable = size <= 1_000_000
+                    if attachable and size > 0:
+                        try:
+                            with resolved.open("rb") as fh:
+                                if b"\x00" in fh.read(1024):
+                                    attachable = False
+                        except OSError:
+                            attachable = False
+                    collected.append(
+                        {
+                            "path": rel,
+                            "size": size,
+                            "kind": resolved.suffix.lstrip(".") or "file",
+                            "attachable": attachable,
+                        }
+                    )
+            self._files_cache = (now, collected)
+            all_files = collected
+
+        q = query.strip().lower()
+        if not q:
+            return all_files[:cap]
+
+        def _fuzzy_ok(needle: str, hay: str) -> bool:
+            it = iter(hay)
+            return all(c in it for c in needle)
+
+        scored: list[tuple[int, int, str, dict[str, Any]]] = []
+        for entry in all_files:
+            rel = str(entry["path"])
+            rel_l = rel.lower()
+            name_l = rel_l.rsplit("/", 1)[-1]
+            if name_l == q:
+                rank = 0
+            elif name_l.startswith(q):
+                rank = 1
+            elif q in name_l:
+                rank = 2
+            elif q in rel_l:
+                rank = 3
+            elif _fuzzy_ok(q, rel_l):
+                rank = 4
+            else:
+                continue
+            scored.append((rank, len(rel), rel_l, entry))
+        scored.sort(key=lambda t: (t[0], t[1], t[2]))
+        return [t[3] for t in scored[:cap]]
+
+    def prepare_prompt_with_attachments(
+        self, prompt: str, attachments: list[dict[str, Any]] | None
+    ) -> tuple[str, list[str]]:
+        if not attachments:
+            return prompt, []
+        from butter.permissions import WorkspaceGuard, is_sensitive_path
+        from butter.tools.read_tools import _resolve_tool_path
+
+        ws = self._workspace_root()
+        if ws is None:
+            return prompt, []
+        guard = WorkspaceGuard(ws)
+        cfg = getattr(self.agent, "config", None)
+        win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+        budget_chars = max(1000, int(win * 0.25 * 3.5))
+        per_file_chars = max(500, budget_chars // max(1, len(attachments)))
+        blocks: list[str] = []
+        warnings: list[str] = []
+        for att in attachments:
+            raw_p = str(att.get("path", "")).strip()
+            if not raw_p:
+                continue
+            try:
+                target = _resolve_tool_path(raw_p, guard=guard)
+            except Exception as exc:
+                warnings.append(f"Blocked attachment '{raw_p}': {exc}")
+                continue
+            if is_sensitive_path(str(target)) or not target.is_file():
+                warnings.append(f"Blocked or missing attachment '{raw_p}'.")
+                continue
+            try:
+                text = target.read_text(encoding="utf-8", errors="replace")
+            except OSError as exc:
+                warnings.append(f"Cannot read '{raw_p}': {exc}")
+                continue
+            lines = text.splitlines()
+            total_lines = len(lines)
+            if len(text) > per_file_chars and total_lines > 20:
+                head_n = max(5, min(40, total_lines // 4))
+                tail_n = max(5, min(20, total_lines // 6))
+                omitted = max(0, total_lines - head_n - tail_n)
+                snippet = (
+                    "\n".join(lines[:head_n])
+                    + f"\n[... {omitted} lines omitted ...]\n"
+                    + "\n".join(lines[-tail_n:])
+                )
+                warnings.append(f"Truncated '{raw_p}' ({omitted} lines omitted).")
+            else:
+                snippet = text
+            rel = target.relative_to(guard.root).as_posix()
+            blocks.append(f'<file path="{rel}" lines="1-{total_lines}">\n{snippet}\n</file>')
+        if not blocks:
+            return prompt, warnings
+        return prompt + "\n\n" + "\n\n".join(blocks), warnings
 
     def _prompt_via_event_bus(self, req: NeedsAsk) -> PromptChoice:
         if self._auto_approve_fn is not None and self._auto_approve_fn(req):
@@ -139,6 +636,21 @@ class ServeState:
         self.agent.executor.prompt_fn = self._prev_prompt_fn
         self._unsub()
 
+    def emit_custom_event(self, name: str, payload: dict[str, Any]) -> None:
+        if name == "plan_created":
+            self._active_run = dict(payload)
+        elif name == "report_ready":
+            self._active_run = None
+        with self._lock:
+            self._event_seq += 1
+            seq = self._event_seq
+            self._event_buffer.append((seq, name, payload))
+            if len(self._event_buffer) > 200:
+                self._event_buffer = self._event_buffer[-200:]
+            subs = list(self._subscribers)
+        for q in subs:
+            q.put((name, payload))
+
     def _on_event(self, event: Event) -> None:
         perm_id: str | None = None
         if isinstance(event, PermissionNeeded):
@@ -146,10 +658,23 @@ class ServeState:
             with self._lock:
                 self._pending_permissions[perm_id] = event
         name, payload = serialize_event(event, perm_id=perm_id)
-        with self._lock:
-            subs = list(self._subscribers)
-        for q in subs:
-            q.put((name, payload))
+        if name == "tool_finished" and getattr(event, "result", None) is not None:
+            res = getattr(event, "result")
+            changed = list(getattr(res, "changed_files", ()) or ())
+            if changed:
+                for fp in changed:
+                    self.emit_custom_event(
+                        "file_changed",
+                        {
+                            "path": fp,
+                            "change_type": "edit",
+                            "added": str(getattr(res, "output", "")).count("\n") + 1,
+                            "removed": 0,
+                            "diff_preview": str(getattr(res, "output", ""))[:1200],
+                            "requires_approval": False,
+                        },
+                    )
+        self.emit_custom_event(name, payload)
 
     def subscribe(self) -> Queue[tuple[str, dict[str, Any]]]:
         q: Queue[tuple[str, dict[str, Any]]] = Queue()
@@ -167,6 +692,7 @@ class ServeState:
             if self._task_running:
                 return False
             self._task_running = True
+            self._last_prompt = prompt
             cancel_ev = threading.Event()
             self._cancel_event = cancel_ev
 
@@ -394,6 +920,48 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/sessions":
                 self._send_json(HTTPStatus.OK, {"sessions": state.list_sessions()})
                 return
+            if self.path == "/files" or self.path.startswith("/files?"):
+                from urllib.parse import parse_qs, urlparse
+
+                qs = parse_qs(urlparse(self.path).query)
+                query_str = str(qs.get("q", [""])[0])
+                try:
+                    lim = int(qs.get("limit", ["50"])[0])
+                except ValueError:
+                    lim = 50
+                self._send_json(
+                    HTTPStatus.OK, {"files": state.list_workspace_files(query_str, lim)}
+                )
+                return
+            if self.path == "/rules":
+                self._send_json(HTTPStatus.OK, state.list_rules())
+                return
+            if self.path == "/modes":
+                self._send_json(HTTPStatus.OK, {"modes": state.list_modes()})
+                return
+            if self.path == "/skills":
+                self._send_json(HTTPStatus.OK, {"skills": state.list_skills()})
+                return
+            if self.path == "/runs":
+                self._send_json(HTTPStatus.OK, {"runs": state.list_runs()})
+                return
+            if self.path == "/runs/active":
+                self._send_json(HTTPStatus.OK, state.get_active_run())
+                return
+            if self.path.startswith("/runs/") and self.path.endswith("/report"):
+                rid = self.path[len("/runs/") : -len("/report")].strip("/")
+                try:
+                    self._send_json(HTTPStatus.OK, state.get_run_report(rid))
+                except FileNotFoundError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            if self.path.startswith("/rules/"):
+                rname = self.path[len("/rules/") :].split("?", 1)[0]
+                try:
+                    self._send_json(HTTPStatus.OK, {"rule": state.get_rule(rname)})
+                except (FileNotFoundError, ValueError) as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
             if self.path == "/events":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -401,13 +969,34 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Connection", "keep-alive")
                 self.end_headers()
                 q = state.subscribe()
+                last_id_raw = self.headers.get("Last-Event-ID", "").strip()
+                try:
+                    last_id = int(last_id_raw) if last_id_raw else 0
+                except ValueError:
+                    last_id = 0
                 try:
                     self.wfile.write(b": connected\n\n")
+                    if last_id > 0:
+                        with state._lock:
+                            replay = [
+                                item for item in state._event_buffer if item[0] > last_id
+                            ]
+                        for seq, rname, rpayload in replay:
+                            rmsg = (
+                                f"id: {seq}\nevent: {rname}\n"
+                                f"data: {json.dumps(rpayload)}\n\n"
+                            ).encode("utf-8")
+                            self.wfile.write(rmsg)
                     self.wfile.flush()
                     while True:
                         try:
                             name, payload = q.get(timeout=15.0)
-                            msg = f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode("utf-8")
+                            with state._lock:
+                                cur_seq = state._event_seq
+                            msg = (
+                                f"id: {cur_seq}\nevent: {name}\n"
+                                f"data: {json.dumps(payload)}\n\n"
+                            ).encode("utf-8")
                         except Empty:
                             msg = b": keepalive\n\n"
                         self.wfile.write(msg)
@@ -431,10 +1020,26 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 if not prompt:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "empty prompt"})
                     return
-                if not state.start_task(prompt):
+                raw_atts = body.get("attachments")
+                atts = raw_atts if isinstance(raw_atts, list) else []
+                full_prompt, att_warnings = state.prepare_prompt_with_attachments(prompt, atts)
+                from butter.skills.loader import load_skills, select_skills_for_prompt
+
+                cfg = getattr(state.agent, "config", None)
+                win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+                sk_meta, sk_block = select_skills_for_prompt(
+                    load_skills(state._workspace_root()), prompt, window_tokens=win
+                )
+                if sk_block:
+                    full_prompt = full_prompt + "\n\n" + sk_block
+                    names = ", ".join(f"{s['name']}({s['tier']})" for s in sk_meta)
+                    state.agent.event_bus.emit(ContextNotice(message=f"[skills] {names}"))
+                for w in att_warnings:
+                    state.agent.event_bus.emit(ContextNotice(message=f"[attach] {w}"))
+                if not state.start_task(full_prompt):
                     self._send_json(HTTPStatus.CONFLICT, {"error": "task already running"})
                     return
-                self._send_json(HTTPStatus.ACCEPTED, {"accepted": True})
+                self._send_json(HTTPStatus.ACCEPTED, {"accepted": True, "warnings": att_warnings})
                 return
             if self.path == "/permission":
                 perm_id = str(body.get("id", ""))
@@ -450,6 +1055,15 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/stop":
                 self._send_json(HTTPStatus.OK, {"stopped": state.stop_task()})
+                return
+            if self.path == "/retry":
+                if not state._last_prompt:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "nothing to retry"})
+                    return
+                if not state.start_task(state._last_prompt):
+                    self._send_json(HTTPStatus.CONFLICT, {"error": "task already running"})
+                    return
+                self._send_json(HTTPStatus.ACCEPTED, {"accepted": True})
                 return
             if self.path == "/key":
                 prov = str(body.get("provider", "")).strip()
@@ -483,6 +1097,105 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing command"})
                     return
                 self._send_json(HTTPStatus.OK, state.run_command(cmd))
+                return
+            if self.path == "/rules":
+                try:
+                    self._send_json(HTTPStatus.CREATED, {"rule": state.create_rule(body)})
+                except FileExistsError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path == "/modes":
+                try:
+                    self._send_json(HTTPStatus.CREATED, {"mode": state.create_mode(body)})
+                except FileExistsError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path.startswith("/modes/") and self.path.endswith("/validate"):
+                mid = self.path[len("/modes/") : -len("/validate")].strip("/")
+                try:
+                    self._send_json(HTTPStatus.OK, state.validate_mode(mid))
+                except (FileNotFoundError, ValueError) as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_PUT(self) -> None:  # noqa: N802
+            if not self._authorized():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            body = self._read_json()
+            if body is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+                return
+            if self.path.startswith("/rules/"):
+                rname = self.path[len("/rules/") :].split("?", 1)[0]
+                try:
+                    self._send_json(HTTPStatus.OK, {"rule": state.update_rule(rname, body)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path.startswith("/modes/"):
+                mid = self.path[len("/modes/") :].split("?", 1)[0]
+                try:
+                    self._send_json(HTTPStatus.OK, {"mode": state.update_mode(mid, body)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_PATCH(self) -> None:  # noqa: N802
+            if not self._authorized():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            body = self._read_json()
+            if body is None:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+                return
+            if self.path.startswith("/rules/"):
+                rname = self.path[len("/rules/") :].split("?", 1)[0]
+                if "enabled" not in body:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing enabled"})
+                    return
+                try:
+                    self._send_json(
+                        HTTPStatus.OK, {"rule": state.toggle_rule(rname, bool(body["enabled"]))}
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            if not self._authorized():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            if self.path.startswith("/rules/"):
+                rname = self.path[len("/rules/") :].split("?", 1)[0]
+                try:
+                    ok = state.delete_rule(rname)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                if not ok:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            if self.path.startswith("/modes/"):
+                mid = self.path[len("/modes/") :].split("?", 1)[0]
+                try:
+                    ok = state.delete_mode(mid)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                if not ok:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+                self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
