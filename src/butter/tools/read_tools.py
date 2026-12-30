@@ -49,6 +49,26 @@ def _resolve_tool_path(
     return Path(clean).resolve() if clean else Path.cwd().resolve()
 
 
+def _load_gitignore_patterns(root: Path) -> list[str]:
+    gi = root / ".gitignore"
+    if not gi.is_file():
+        return []
+    pats: list[str] = []
+    try:
+        for raw in gi.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or line.startswith("!"):
+                continue
+            pats.append(line.rstrip("/"))
+    except OSError:
+        return []
+    return pats
+
+
+def _is_gitignored(rel_path: str, name: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(rel_path, p) or fnmatch.fnmatch(name, p) for p in patterns)
+
+
 def _is_binary_file(file_path: Path) -> bool:
     """Detect if a file appears to be binary by checking initial bytes."""
     try:
@@ -128,6 +148,8 @@ class ListFilesTool(Tool):
 
         entries: list[str] = []
         target_root = target_path
+        gi_root = self.guard.root if self.guard is not None else target_root
+        gi_pats = _load_gitignore_patterns(gi_root)
 
         if not recursive:
             try:
@@ -138,6 +160,13 @@ class ListFilesTool(Tool):
                 for entry in sorted_entries:
                     if entry.name in IGNORED_DIRS:
                         continue
+                    rel_gi = (
+                        entry.relative_to(gi_root).as_posix()
+                        if gi_root in entry.parents or entry == gi_root
+                        else entry.name
+                    )
+                    if _is_gitignored(rel_gi, entry.name, gi_pats):
+                        continue
                     suffix = "/" if entry.is_dir() else ""
                     entries.append(f"{entry.name}{suffix}")
             except OSError as exc:
@@ -146,7 +175,18 @@ class ListFilesTool(Tool):
             try:
                 for root_dir, dirs, files in os.walk(target_path):
                     # Filter ignored directories in-place to prevent traversing them
-                    dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+                    dirs[:] = [
+                        d
+                        for d in dirs
+                        if d not in IGNORED_DIRS
+                        and not _is_gitignored(
+                            (Path(root_dir) / d).relative_to(gi_root).as_posix()
+                            if gi_root in (Path(root_dir) / d).parents
+                            else d,
+                            d,
+                            gi_pats,
+                        )
+                    ]
 
                     rel_root = Path(root_dir).relative_to(target_root)
                     current_depth = len(rel_root.parts)
@@ -158,6 +198,10 @@ class ListFilesTool(Tool):
                         entries.append(f"{entry_rel}/")
 
                     for f in sorted(files, key=str.lower):
+                        fp = Path(root_dir) / f
+                        rel_gi = fp.relative_to(gi_root).as_posix() if gi_root in fp.parents else f
+                        if _is_gitignored(rel_gi, f, gi_pats):
+                            continue
                         entry_rel = (rel_root / f).as_posix() if str(rel_root) != "." else f
                         entries.append(entry_rel)
             except OSError as exc:
@@ -372,14 +416,32 @@ class SearchFilesTool(Tool):
             search_root = target_path.parent
         else:
             search_root = target_path
+            gi_root = self.guard.root if self.guard is not None else search_root
+            gi_pats = _load_gitignore_patterns(gi_root)
             for root_dir, dirs, files in os.walk(target_path):
-                dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if d not in IGNORED_DIRS
+                    and not _is_gitignored(
+                        (Path(root_dir) / d).relative_to(gi_root).as_posix()
+                        if gi_root in (Path(root_dir) / d).parents
+                        else d,
+                        d,
+                        gi_pats,
+                    )
+                ]
                 for f in files:
                     if glob_filter and not fnmatch.fnmatch(f, glob_filter):
                         continue
                     file_path = Path(root_dir) / f
                     rel_for_check = file_path.relative_to(search_root).as_posix()
-                    if is_sensitive_path(rel_for_check):
+                    rel_gi = (
+                        file_path.relative_to(gi_root).as_posix()
+                        if gi_root in file_path.parents
+                        else f
+                    )
+                    if is_sensitive_path(rel_for_check) or _is_gitignored(rel_gi, f, gi_pats):
                         continue
                     files_to_search.append(file_path)
 

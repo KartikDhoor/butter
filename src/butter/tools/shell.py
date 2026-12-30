@@ -27,6 +27,37 @@ from butter.tools.base import Tool
 DEFAULT_TIMEOUT_SECONDS = 60
 MAX_TIMEOUT_SECONDS = 300
 TAIL_OUTPUT_CHARS = 6000
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_ESCAPE_RE.sub("", text)
+
+
+def _normalize_powershell_chaining(command: str) -> str:
+    """Convert unquoted ``&&`` to PowerShell 5.1-safe conditional chaining."""
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            out.append(ch)
+            i += 1
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+            out.append(ch)
+            i += 1
+        elif not in_single and not in_double and command[i : i + 2] == "&&":
+            out.append("; if (-not $?) { exit 1 }; ")
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 @dataclass(frozen=True)
@@ -272,12 +303,13 @@ class RunCommandTool(Tool):
 
     def _build_shell_argv(self, command: str) -> list[str]:
         if sys.platform == "win32":
+            normalized = _normalize_powershell_chaining(command)
             return [
                 "powershell.exe",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                command,
+                normalized,
             ]
         return ["bash", "-lc", command]
 
@@ -297,6 +329,7 @@ class RunCommandTool(Tool):
 
         popen_kwargs: dict[str, Any] = {
             "cwd": str(self.guard.root),
+            "stdin": subprocess.DEVNULL,
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,
@@ -312,13 +345,13 @@ class RunCommandTool(Tool):
         except subprocess.TimeoutExpired as exc:
             _kill_process_tree(proc)
             partial = exc.stdout if isinstance(exc.stdout, str) else ""
-            tail = _tail_text(partial.strip())
+            tail = _tail_text(_strip_ansi(partial).strip())
             msg = f"Command timed out after {timeout}s and process tree was killed."
             if tail:
                 msg = f"{msg}\n{tail}"
             return ToolResult(ok=False, output=msg)
 
-        output_tail = _tail_text((stdout_data or "").rstrip())
+        output_tail = _tail_text(_strip_ansi(stdout_data or "").rstrip())
         if output_tail:
             return ToolResult(
                 ok=True,
