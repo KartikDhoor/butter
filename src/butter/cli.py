@@ -4208,10 +4208,59 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
 
         if args.task == "serve":
+            from butter.providers.discovery import (
+                CLOUD_MODEL_CHOICES,
+                list_gguf_models,
+                list_ollama_models,
+            )
             from butter.roles import RoleSettings, map_interaction_to_permission_mode
             from butter.serve import ServeState, create_serve_server
 
             role_settings = RoleSettings()
+
+            def _get_models() -> list[dict[str, str]]:
+                models_dir = Path(args.models_dir) if getattr(args, "models_dir", None) else None
+                choices = [
+                    *list_ollama_models(loaded_cfg.config.ollama_url, timeout_s=0.5),
+                    *list_gguf_models(models_dir),
+                    *CLOUD_MODEL_CHOICES,
+                ]
+                seen: set[tuple[str, str]] = set()
+                out: list[dict[str, str]] = []
+                active_provider = str(
+                    getattr(agent.provider, "name", "")
+                    or loaded_cfg.config.provider
+                    or "ollama"
+                ).lower()
+                active_model = str(
+                    getattr(agent.provider, "model", "")
+                    or loaded_cfg.config.model
+                    or ""
+                )
+                if active_model:
+                    seen.add((active_provider, active_model))
+                    out.append(
+                        {
+                            "id": active_model,
+                            "provider": active_provider,
+                            "source": "active",
+                            "detail": "active",
+                        }
+                    )
+                for choice in choices:
+                    key = (choice.provider.lower(), choice.model)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append(
+                        {
+                            "id": choice.model,
+                            "provider": choice.provider,
+                            "source": choice.source,
+                            "detail": choice.detail,
+                        }
+                    )
+                return out
 
             def _get_settings() -> dict[str, Any]:
                 return role_settings.to_dict()
@@ -4228,7 +4277,7 @@ def main(argv: list[str] | None = None) -> int:
                 agent,
                 get_settings=_get_settings,
                 on_settings_update=_update_settings,
-                get_models=role_settings.model_entries,
+                get_models=_get_models,
             )
             srv = create_serve_server(state, host="127.0.0.1", port=0)
             url = f"http://127.0.0.1:{srv.server_address[1]}"

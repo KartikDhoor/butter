@@ -371,12 +371,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
+        const prev = modelPick.value;
         modelPick.innerHTML = '';
         for (const item of m.models) {
           const opt = document.createElement('option');
           opt.value = item.provider + ':' + item.id;
-          opt.textContent = item.provider + ':' + item.id;
+          opt.textContent = item.detail
+            ? item.provider + ':' + item.id + ' (' + item.detail + ')'
+            : item.provider + ':' + item.id;
           modelPick.appendChild(opt);
+        }
+        if (prev && Array.from(modelPick.options).some((o) => o.value === prev)) {
+          modelPick.value = prev;
         }
         return;
       }
