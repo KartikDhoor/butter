@@ -2849,6 +2849,35 @@ def _run_interactive_chat_impl(
     slash_registry.register(
         "/grants", "/grants [clear]", "Show or clear session grants", _cmd_grants
     )
+
+    def _cmd_modes(arg: str) -> None:
+        from butter.roles import load_custom_modes
+
+        modes = load_custom_modes(agent.workspace_root)
+        target = arg.strip().lower()
+        if target:
+            matches = [m for m in modes if m.id == target]
+            if not matches and target not in ("chat", "plan", "research"):
+                print(f"[modes] Unknown mode '{target}'. Use /modes to list.")
+                return
+            print(f"[modes] Selected '{target}' (use Shift+Tab in TUI or select in VS Code).")
+            return
+        print("[modes] Available orchestration modes:")
+        for m in modes:
+            tag = "preset" if m.preset else "custom"
+            print(
+                f"  - {m.id} ({tag}): {m.label} | "
+                f"plan={m.planner.provider}:{m.planner.model}, "
+                f"search={m.search_backend}, "
+                f"work={m.worker.provider}:{m.worker.model}"
+            )
+
+    slash_registry.register(
+        "/modes",
+        "/modes [id]",
+        "List or switch orchestration modes",
+        _cmd_modes,
+    )
     slash_registry.register("/exit", "/exit", "Exit Butter", _cmd_exit)
     slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
 
@@ -2903,7 +2932,10 @@ def _run_interactive_chat_impl(
 
         def _tui_cycle_mode() -> None:
             nonlocal work_mode
-            order = ("chat", "plan", "research")
+            from butter.roles import load_custom_modes
+
+            custom_ids = [m.id for m in load_custom_modes(agent.workspace_root)]
+            order = ["chat", "plan", "research", *custom_ids]
             cur = work_mode if work_mode in order else "chat"
             work_mode = order[(order.index(cur) + 1) % len(order)]
             _sync_policy_and_planner()
@@ -2922,9 +2954,21 @@ def _run_interactive_chat_impl(
                 active_cancel.set()
 
         def _tui_submit(text: str) -> bool:
-            nonlocal active_cancel
+            nonlocal active_cancel, work_mode
             if text.lower() in ("exit", "quit"):
                 return True
+            if text.strip().lower().startswith("/modes "):
+                from butter.roles import load_custom_modes
+
+                chosen = text.strip().split(None, 1)[1].strip().lower()
+                cids = {m.id for m in load_custom_modes(agent.workspace_root)}
+                if chosen in ("chat", "plan", "research") or chosen in cids:
+                    work_mode = chosen
+                    _sync_policy_and_planner()
+                    agent.event_bus.emit(
+                        ContextNotice(message=f"[modes] Switched work mode to '{chosen}'.")
+                    )
+                    return False
             buf = StringIO()
             prev_out = sys.stdout
             sys.stdout = buf
@@ -2957,6 +3001,21 @@ def _run_interactive_chat_impl(
 
             unsub_chg = agent.event_bus.subscribe(_collect_changed)
             try:
+                from butter.roles import load_custom_modes
+
+                custom_map = {m.id: m for m in load_custom_modes(agent.workspace_root)}
+                if work_mode in custom_map:
+                    cm = custom_map[work_mode]
+                    agent.event_bus.emit(
+                        ContextNotice(
+                            message=(
+                                f"[orchestrate] Running '{cm.label}' "
+                                f"(plan={cm.planner.model}, work={cm.worker.model})"
+                            )
+                        )
+                    )
+                    agent.run(text, cancel_event=active_cancel)
+                    return False
                 is_planned = work_mode == "plan"
                 is_research = work_mode == "research"
                 if is_planned or is_research:

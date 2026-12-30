@@ -464,11 +464,39 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .ai-msg {
     flex-shrink: 0;
     padding: 4px 2px;
-    line-height: 1.45;
-    white-space: pre-wrap;
+    line-height: 1.5;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
+  .ai-msg p { margin: 4px 0; }
+  .ai-msg h1, .ai-msg h2, .ai-msg h3 { margin: 8px 0 4px; font-size: 13px; font-weight: 600; color: var(--vscode-foreground); }
+  .ai-msg ul, .ai-msg ol { margin: 4px 0; padding-left: 18px; }
+  .ai-msg li { margin: 2px 0; }
+  .ai-msg code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11.5px;
+    background: var(--vscode-textCodeBlock-background, rgba(128,128,128,0.18));
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .md-code-wrap {
+    margin: 6px 0;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    background: var(--vscode-editor-background);
+    overflow: hidden;
+  }
+  .md-code-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 3px 8px;
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editorWidget-background);
+  }
+  .md-code-wrap pre { margin: 0; padding: 8px; font-size: 12px; overflow-x: auto; white-space: pre; }
   .notice { flex-shrink: 0; color: #fbbf24; font-size: 12px; overflow-wrap: anywhere; }
   details {
     flex-shrink: 0;
@@ -990,6 +1018,105 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
 
+    function appendInlineMd(parent, raw) {
+      const bt = String.fromCharCode(96);
+      const tokenRe = new RegExp('(' + bt + '[^' + bt + ']+' + bt + '|\\*\\*[^*]+\\*\\*|\\[[^\\]]+\\]\\(https?:\\/\\/[^)]+\\))', 'g');
+      let last = 0;
+      let m;
+      while ((m = tokenRe.exec(raw)) !== null) {
+        if (m.index > last) {
+          parent.appendChild(document.createTextNode(raw.slice(last, m.index)));
+        }
+        const tok = m[0];
+        if (tok.startsWith(bt) && tok.endsWith(bt)) {
+          const c = document.createElement('code');
+          c.textContent = tok.slice(1, -1);
+          parent.appendChild(c);
+        } else if (tok.startsWith('**') && tok.endsWith('**')) {
+          const b = document.createElement('strong');
+          b.textContent = tok.slice(2, -2);
+          parent.appendChild(b);
+        } else if (tok.startsWith('[')) {
+          const mid = tok.indexOf('](');
+          const a = document.createElement('a');
+          a.textContent = tok.slice(1, mid);
+          a.href = tok.slice(mid + 2, -1);
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.style.color = '#60a5fa';
+          parent.appendChild(a);
+        }
+        last = m.index + tok.length;
+      }
+      if (last < raw.length) {
+        parent.appendChild(document.createTextNode(raw.slice(last)));
+      }
+    }
+
+    function renderMarkdownTo(container, text) {
+      container.innerHTML = '';
+      const fence = String.fromCharCode(96).repeat(3);
+      const parts = String(text || '').split(fence);
+      for (let idx = 0; idx < parts.length; idx++) {
+        if (idx % 2 === 1) {
+          const nl = parts[idx].indexOf('\\n');
+          const lang = nl >= 0 ? parts[idx].slice(0, nl).trim() : '';
+          const code = nl >= 0 ? parts[idx].slice(nl + 1) : parts[idx];
+          const box = document.createElement('div');
+          box.className = 'md-code-wrap';
+          const hdr = document.createElement('div');
+          hdr.className = 'md-code-hdr';
+          const lbl = document.createElement('span');
+          lbl.textContent = lang || 'code';
+          const cp = document.createElement('button');
+          cp.className = 'btn btn-copy';
+          cp.style.padding = '1px 6px';
+          cp.style.fontSize = '10px';
+          cp.textContent = 'Copy';
+          cp.onclick = () => {
+            navigator.clipboard.writeText(code);
+            cp.textContent = 'Copied!';
+            setTimeout(() => { cp.textContent = 'Copy'; }, 1500);
+          };
+          hdr.appendChild(lbl);
+          hdr.appendChild(cp);
+          const pre = document.createElement('pre');
+          pre.textContent = code.replace(/\\n$/, '');
+          box.appendChild(hdr);
+          box.appendChild(pre);
+          container.appendChild(box);
+          continue;
+        }
+        const lines = parts[idx].split('\\n');
+        let ul = null;
+        for (const line of lines) {
+          const hMatch = line.match(/^(#{1,3})\\s+(.+)$/);
+          const liMatch = line.match(/^\\s*(?:[-*]|\\d+\\.)\\s+(.+)$/);
+          if (hMatch) {
+            ul = null;
+            const h = document.createElement('h' + hMatch[1].length);
+            appendInlineMd(h, hMatch[2]);
+            container.appendChild(h);
+          } else if (liMatch) {
+            if (!ul) {
+              ul = document.createElement('ul');
+              container.appendChild(ul);
+            }
+            const li = document.createElement('li');
+            appendInlineMd(li, liMatch[1]);
+            ul.appendChild(li);
+          } else if (!line.trim()) {
+            ul = null;
+          } else {
+            ul = null;
+            const p = document.createElement('p');
+            appendInlineMd(p, line);
+            container.appendChild(p);
+          }
+        }
+      }
+    }
+
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
@@ -1476,7 +1603,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (m.type === 'runReport') {
         const wrap = document.createElement('div');
         wrap.className = 'ai-msg';
-        wrap.textContent = m.report || '';
+        renderMarkdownTo(wrap, m.report || '');
         log.appendChild(wrap);
         log.scrollTop = log.scrollHeight;
         return;
@@ -1752,7 +1879,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           if (!planActive) {
             const wrap = document.createElement('div');
             wrap.className = 'ai-msg';
-            wrap.textContent = m.data.text;
+            renderMarkdownTo(wrap, m.data.text);
             log.appendChild(wrap);
             const copyText = isPlanRun && planCopyParts.length > 0
               ? planCopyParts.join('\\n\\n---\\n\\n')

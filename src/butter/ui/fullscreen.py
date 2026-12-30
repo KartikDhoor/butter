@@ -534,9 +534,21 @@ DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
     ),
     PaletteAction(
         "Modes & Safety",
-        "Cycle work mode (Chat / Plan / Research)",
+        "Cycle work mode (Chat / Plan / Research / Custom)",
         "shift+tab",
         "mode",
+    ),
+    PaletteAction(
+        "Modes & Safety",
+        "Orchestration modes (list / switch)",
+        "/modes",
+        "slash:/modes",
+    ),
+    PaletteAction(
+        "Workspace",
+        "Workspace rules (.butter/rules)",
+        "/rules",
+        "slash:/rules",
     ),
     PaletteAction(
         "Modes & Safety",
