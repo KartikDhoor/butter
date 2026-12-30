@@ -6,13 +6,24 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private client?: ButterServeClient;
   private unsubscribe?: () => void;
+  private onEnsureServer?: () => void;
 
-  setClient(client: ButterServeClient): void {
+  setEnsureServer(fn: () => void): void {
+    this.onEnsureServer = fn;
+  }
+
+  async setClient(client: ButterServeClient): Promise<void> {
     this.unsubscribe?.();
     this.client = client;
     this.unsubscribe = client.subscribeEvents((ev: ServeEvent) => {
       this.view?.webview.postMessage({ type: "serveEvent", event: ev.event, data: ev.data });
     });
+    try {
+      const modelsRes = await client.getModels();
+      this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
+    } catch {
+      // Ignore initial model fetch errors
+    }
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -20,16 +31,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml();
 
+    if (!this.client && this.onEnsureServer) {
+      this.onEnsureServer();
+    }
+
     webviewView.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
       if (!this.client) {
+        this.onEnsureServer?.();
         webviewView.webview.postMessage({
-          type: "error",
-          message: "Butter backend is not connected yet. Run 'Butter: Start Server'.",
+          type: "notice",
+          message: "Connecting to Butter server...",
         });
         return;
       }
       if (msg.type === "sendTask" && typeof msg.prompt === "string") {
         await this.client.sendTask(msg.prompt);
+      } else if (msg.type === "stopTask") {
+        await this.client.stopTask();
+      } else if (msg.type === "newSession") {
+        await this.client.newSession();
       } else if (
         msg.type === "permission" &&
         typeof msg.id === "string" &&
@@ -38,6 +58,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         await this.client.sendPermission(msg.id, msg.choice);
       } else if (msg.type === "setMode" && typeof msg.mode === "string") {
         await this.client.updateSettings({ mode: msg.mode });
+      } else if (msg.type === "setPermission" && typeof msg.permission === "string") {
+        await this.client.updateSettings({ permission: msg.permission });
+      } else if (msg.type === "saveKey" && typeof msg.provider === "string" && typeof msg.secret === "string") {
+        const res = await this.client.saveKey(msg.provider, msg.secret);
+        webviewView.webview.postMessage({ type: "notice", message: String(res.message ?? "Key saved.") });
+      } else if (msg.type === "refreshModels") {
+        const res = await this.client.getModels();
+        webviewView.webview.postMessage({ type: "models", models: res.models ?? [] });
       }
     });
   }
@@ -48,60 +76,271 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 <head>
 <meta charset="UTF-8" />
 <style>
-  body { font-family: var(--vscode-font-family); padding: 8px; color: var(--vscode-foreground); }
-  .bar { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
-  #log { max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-  details { border: 1px solid var(--vscode-panel-border); padding: 4px 8px; border-radius: 4px; }
-  .perm { border: 1px solid var(--vscode-editorWarning-foreground); padding: 8px; border-radius: 4px; }
-  pre { white-space: pre-wrap; margin: 4px 0; }
-  .row { display: flex; gap: 4px; margin-top: 8px; }
-  input { flex: 1; padding: 6px; }
-  button { padding: 4px 8px; cursor: pointer; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--vscode-font-family);
+    font-size: 13px;
+    padding: 0;
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    color: var(--vscode-foreground);
+    background: var(--vscode-sideBar-background);
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+  }
+  .topbar-title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .badge { background: #fbbf24; color: #111; font-weight: 700; border-radius: 4px; padding: 1px 6px; font-size: 11px; }
+  .icon-btn {
+    background: transparent;
+    color: var(--vscode-foreground);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 7px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #settingsPanel {
+    display: none;
+    padding: 10px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editorWidget-background);
+    gap: 8px;
+    flex-direction: column;
+  }
+  #settingsPanel.open { display: flex; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  #log {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .user-msg {
+    background: var(--vscode-editor-background);
+    border-left: 3px solid #60a5fa;
+    padding: 6px 8px;
+    border-radius: 4px;
+  }
+  .ai-msg { padding: 4px 2px; line-height: 1.45; white-space: pre-wrap; }
+  .notice { color: #fbbf24; font-size: 12px; }
+  details {
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  summary { cursor: pointer; color: #34d399; }
+  pre { white-space: pre-wrap; margin: 4px 0; font-size: 12px; }
+  .perm {
+    border: 1px solid #fbbf24;
+    border-left: 3px solid #fbbf24;
+    background: var(--vscode-editor-background);
+    padding: 8px;
+    border-radius: 6px;
+  }
+  .perm-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .btn { border: none; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+  .btn-yes { background: #14532d; color: #86efac; }
+  .btn-always { background: #1e3a8a; color: #93c5fd; }
+  .btn-no { background: #7f1d1d; color: #fca5a5; }
+  .btn-stop { background: #7f1d1d; color: #fca5a5; }
+  .btn-copy { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; margin-top: 4px; }
+  .input-wrap {
+    margin: 8px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+    border-radius: 8px;
+    background: var(--vscode-input-background);
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 44px;
+    max-height: 120px;
+    resize: none;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--vscode-input-foreground);
+    font-family: inherit;
+    font-size: 13px;
+  }
+  .controls { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+  select, input[type="password"] {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .send-btn {
+    background: #2563eb;
+    color: #fff;
+    border: none;
+    border-radius: 5px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-weight: 600;
+  }
 </style>
 </head>
 <body>
-  <div class="bar">
-    <strong>Butter</strong>
-    <select id="mode">
-      <option value="ask">Ask</option>
-      <option value="plan">Plan</option>
-      <option value="act">Act</option>
-    </select>
+  <div class="topbar">
+    <div class="topbar-title"><span class="badge">B</span> Butter</div>
+    <div>
+      <button class="icon-btn" id="newBtn" title="New Session (+)">+</button>
+      <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">&#9881;</button>
+    </div>
+  </div>
+  <div id="settingsPanel">
+    <strong>Settings &amp; API Keys (saved once, no login)</strong>
+    <div class="row">
+      <select id="keyProvider">
+        <option value="gemini">gemini</option>
+        <option value="deepseek">deepseek</option>
+        <option value="openai">openai</option>
+        <option value="tavily">tavily</option>
+        <option value="exa">exa</option>
+      </select>
+      <input id="keySecret" type="password" placeholder="Paste API key..." style="flex:1" />
+      <button class="btn btn-always" id="saveKeyBtn">Save</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-copy" id="refreshModelsBtn">Refresh Models</button>
+    </div>
   </div>
   <div id="log"></div>
-  <div class="row">
-    <input id="prompt" placeholder="Ask Butter..." />
-    <button id="send">Send</button>
+  <div id="busyBar" style="display:none; padding: 0 10px 4px; font-size: 12px; color: #60a5fa;">
+    Thinking... <button class="btn btn-stop" id="stopBtn">Stop</button>
+  </div>
+  <div class="input-wrap">
+    <textarea id="prompt" placeholder="Ask Butter... (Enter to send, Shift+Enter newline)"></textarea>
+    <div class="controls">
+      <div class="row">
+        <select id="workMode" title="Work Mode">
+          <option value="chat">Chat</option>
+          <option value="plan">Plan</option>
+          <option value="research">Research</option>
+        </select>
+        <select id="permLevel" title="Permission">
+          <option value="ask">Ask</option>
+          <option value="auto">Auto</option>
+          <option value="full">Full</option>
+          <option value="locked">Locked</option>
+        </select>
+        <select id="modelPick" title="Model" style="max-width: 130px;"></select>
+      </div>
+      <button class="send-btn" id="send">&crarr;</button>
+    </div>
   </div>
   <script>
     const vscode = acquireVsCodeApi();
     const log = document.getElementById('log');
     const promptEl = document.getElementById('prompt');
-    document.getElementById('send').onclick = () => {
+    const busyBar = document.getElementById('busyBar');
+    const settingsPanel = document.getElementById('settingsPanel');
+    const modelPick = document.getElementById('modelPick');
+
+    function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
       const div = document.createElement('div');
-      div.textContent = 'You: ' + p;
+      div.className = 'user-msg';
+      div.textContent = p;
       log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+      busyBar.style.display = 'block';
       vscode.postMessage({ type: 'sendTask', prompt: p });
       promptEl.value = '';
+    }
+
+    document.getElementById('send').onclick = sendPrompt;
+    promptEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendPrompt();
+      }
+    });
+    document.getElementById('stopBtn').onclick = () => {
+      vscode.postMessage({ type: 'stopTask' });
+      busyBar.style.display = 'none';
     };
-    document.getElementById('mode').onchange = (e) => {
+    document.getElementById('newBtn').onclick = () => {
+      log.innerHTML = '';
+      vscode.postMessage({ type: 'newSession' });
+    };
+    document.getElementById('settingsBtn').onclick = () => {
+      settingsPanel.classList.toggle('open');
+    };
+    document.getElementById('saveKeyBtn').onclick = () => {
+      const provider = document.getElementById('keyProvider').value;
+      const secret = document.getElementById('keySecret').value.trim();
+      if (!secret) return;
+      vscode.postMessage({ type: 'saveKey', provider, secret });
+      document.getElementById('keySecret').value = '';
+    };
+    document.getElementById('refreshModelsBtn').onclick = () => {
+      vscode.postMessage({ type: 'refreshModels' });
+    };
+    document.getElementById('workMode').onchange = (e) => {
       vscode.postMessage({ type: 'setMode', mode: e.target.value });
     };
+    document.getElementById('permLevel').onchange = (e) => {
+      vscode.postMessage({ type: 'setPermission', permission: e.target.value });
+    };
+
     window.addEventListener('message', (ev) => {
       const m = ev.data;
+      if (m.type === 'notice') {
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = m.message;
+        log.appendChild(div);
+        return;
+      }
+      if (m.type === 'models' && Array.isArray(m.models)) {
+        modelPick.innerHTML = '';
+        for (const item of m.models) {
+          const opt = document.createElement('option');
+          opt.value = item.provider + ':' + item.id;
+          opt.textContent = item.provider + ':' + item.id;
+          modelPick.appendChild(opt);
+        }
+        return;
+      }
       if (m.type !== 'serveEvent') return;
-      if (m.event === 'permission_needed') {
+      if (m.event === 'provider_started') {
+        busyBar.style.display = 'block';
+      } else if (m.event === 'permission_needed') {
         const box = document.createElement('div');
         box.className = 'perm';
-        box.innerHTML = '<strong>Permission: ' + m.data.tool_name + '</strong><pre></pre>';
+        box.innerHTML = '<strong>Permission: ' + m.data.tool_name + '</strong><pre></pre><div class="perm-actions"></div>';
         box.querySelector('pre').textContent = m.data.preview || '';
-        for (const [c, label] of [['y','Allow Once'],['a','Always'],['n','Deny'],['x','Stop']]) {
+        const acts = box.querySelector('.perm-actions');
+        for (const [c, label, cls] of [
+          ['y','Allow once','btn-yes'],
+          ['a','Always','btn-always'],
+          ['n','Deny','btn-no'],
+          ['x','Stop','btn-stop']
+        ]) {
           const b = document.createElement('button');
+          b.className = 'btn ' + cls;
           b.textContent = label;
           b.onclick = () => { vscode.postMessage({ type: 'permission', id: m.data.id, choice: c }); box.remove(); };
-          box.appendChild(b);
+          acts.appendChild(b);
         }
         log.appendChild(box);
       } else if (m.event === 'tool_finished') {
@@ -110,11 +349,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         det.querySelector('summary').textContent = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)');
         det.querySelector('pre').textContent = m.data.output || '';
         log.appendChild(det);
-      } else if (m.event === 'task_finished' && m.data.text) {
-        const div = document.createElement('div');
-        div.textContent = 'Butter: ' + m.data.text;
-        log.appendChild(div);
+      } else if (m.event === 'task_finished') {
+        busyBar.style.display = 'none';
+        if (m.data.text) {
+          const wrap = document.createElement('div');
+          wrap.className = 'ai-msg';
+          wrap.textContent = m.data.text;
+          const cp = document.createElement('button');
+          cp.className = 'btn btn-copy';
+          cp.textContent = 'Copy';
+          cp.onclick = () => {
+            navigator.clipboard.writeText(m.data.text);
+            cp.textContent = 'Copied!';
+            setTimeout(() => { cp.textContent = 'Copy'; }, 2000);
+          };
+          log.appendChild(wrap);
+          log.appendChild(cp);
+        }
       }
+      log.scrollTop = log.scrollHeight;
     });
   </script>
 </body>

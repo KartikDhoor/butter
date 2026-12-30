@@ -84,17 +84,21 @@ export function activate(context: vscode.ExtensionContext): void {
   let activeClient: ButterServeClient | undefined;
   let serverProc: cp.ChildProcess | undefined;
 
-  const startServerCmd = vscode.commands.registerCommand("butter.startServer", () => {
+  const ensureServerStarted = (): void => {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!folder) {
-      vscode.window.showWarningMessage("Open a workspace folder first.");
       return;
     }
     if (serverProc && !serverProc.killed) {
-      vscode.window.showInformationMessage("Butter server is already running.");
       return;
     }
-    serverProc = cp.spawn("butter", ["serve", "--workspace", folder], { cwd: folder });
+    const candidates = [
+      `${folder}\\.venv\\Scripts\\butter.exe`,
+      "D:\\butter\\.venv\\Scripts\\butter.exe",
+      "butter",
+    ];
+    const bin = candidates.find((p) => p === "butter" || require("node:fs").existsSync(p)) ?? "butter";
+    serverProc = cp.spawn(bin, ["serve", "--workspace", folder], { cwd: folder });
     let buf = "";
     serverProc.stdout?.on("data", (chunk: Buffer) => {
       buf += chunk.toString("utf8");
@@ -102,11 +106,22 @@ export function activate(context: vscode.ExtensionContext): void {
         const hs = parseServeHandshake(line);
         if (hs) {
           activeClient = new ButterServeClient(hs);
-          chatProvider.setClient(activeClient);
-          vscode.window.showInformationMessage(`Butter server connected at ${hs.url}`);
+          void chatProvider.setClient(activeClient);
         }
       }
     });
+  };
+
+  chatProvider.setEnsureServer(ensureServerStarted);
+
+  const startServerCmd = vscode.commands.registerCommand("butter.startServer", () => {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!folder) {
+      vscode.window.showWarningMessage("Open a workspace folder first.");
+      return;
+    }
+    ensureServerStarted();
+    vscode.window.showInformationMessage("Butter server starting...");
   });
 
   registerButterModelPicker(context, () => activeClient);

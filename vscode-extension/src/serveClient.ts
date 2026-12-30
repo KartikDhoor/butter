@@ -120,6 +120,18 @@ export class ButterServeClient {
     return this.requestJson("GET", "/models");
   }
 
+  stopTask(): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/stop", {});
+  }
+
+  newSession(): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/new_session", {});
+  }
+
+  saveKey(provider: string, secret: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/key", { provider, secret });
+  }
+
   subscribeEvents(onEvent: (ev: ServeEvent) => void, onError?: (err: Error) => void): () => void {
     const target = new URL("/events", this.handshake.url);
     const req = http.request(

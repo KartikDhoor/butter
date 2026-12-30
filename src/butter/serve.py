@@ -99,6 +99,7 @@ class ServeState:
         self._subscribers: list[Queue[tuple[str, dict[str, Any]]]] = []
         self._pending_permissions: dict[str, PermissionNeeded] = {}
         self._task_running = False
+        self._cancel_event: threading.Event | None = None
         self._unsub = agent.event_bus.subscribe(self._on_event)
         self._prev_prompt_fn = agent.executor.prompt_fn
         agent.executor.prompt_fn = self._prompt_via_event_bus
@@ -147,16 +148,40 @@ class ServeState:
             if self._task_running:
                 return False
             self._task_running = True
+            cancel_ev = threading.Event()
+            self._cancel_event = cancel_ev
 
         def _worker() -> None:
             try:
-                self.agent.run(prompt)
+                self.agent.run(prompt, cancel_event=cancel_ev)
             finally:
                 with self._lock:
                     self._task_running = False
+                    self._cancel_event = None
 
         threading.Thread(target=_worker, daemon=True).start()
         return True
+
+    def stop_task(self) -> bool:
+        with self._lock:
+            ev = self._cancel_event
+        if ev is None:
+            return False
+        ev.set()
+        return True
+
+    def save_api_key(self, provider: str, secret: str) -> str:
+        from butter.providers.keys import save_secret
+
+        pname = provider.strip().lower()
+        dest = save_secret(pname, secret)
+        if pname in ("tavily", "exa"):
+            web_tool = self.agent.executor.registry.get("web_search")
+            if web_tool is not None:
+                setattr(web_tool, f"_{pname}_api_key", secret)
+                setattr(web_tool, "search_backend", pname)
+                setattr(web_tool, "_backend", None)
+        return f"Saved '{pname}' key to {dest}."
 
     def resolve_permission(self, perm_id: str, choice: str) -> bool:
         if choice not in ("y", "n", "a", "x"):
@@ -197,13 +222,27 @@ class ServeState:
     def list_models(self) -> list[dict[str, Any]]:
         if self._get_models is not None:
             return self._get_models()
-        return [
-            {
-                "id": str(getattr(self.agent.provider, "model", "qwen2.5-coder:3b")),
-                "provider": str(getattr(self.agent.provider, "name", "ollama")),
-                "role": "worker",
-            }
+        from butter.providers.discovery import (
+            CLOUD_MODEL_CHOICES,
+            list_gguf_models,
+            list_ollama_models,
+        )
+
+        ollama_items = list_ollama_models("http://127.0.0.1:11434", timeout_s=0.3)
+        gguf_items = list_gguf_models()
+        items = [*ollama_items, *gguf_items, *CLOUD_MODEL_CHOICES]
+        out = [
+            {"id": m.model, "provider": m.provider, "source": m.source, "detail": m.detail}
+            for m in items
         ]
+        cur_id = str(getattr(self.agent.provider, "model", "qwen2.5-coder:3b"))
+        cur_prov = str(getattr(self.agent.provider, "name", "ollama"))
+        if not any(r["id"] == cur_id and r["provider"] == cur_prov for r in out):
+            out.insert(
+                0,
+                {"id": cur_id, "provider": cur_prov, "source": cur_prov, "detail": "active"},
+            )
+        return out
 
 
 def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
@@ -305,6 +344,22 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/settings":
                 updated = state.update_settings(body)
                 self._send_json(HTTPStatus.OK, updated)
+                return
+            if self.path == "/stop":
+                self._send_json(HTTPStatus.OK, {"stopped": state.stop_task()})
+                return
+            if self.path == "/key":
+                prov = str(body.get("provider", "")).strip()
+                sec = str(body.get("secret", "")).strip()
+                if not prov or not sec:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing provider/secret"})
+                    return
+                msg = state.save_api_key(prov, sec)
+                self._send_json(HTTPStatus.OK, {"ok": True, "message": msg})
+                return
+            if self.path == "/new_session":
+                state.agent.messages = []
+                self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
