@@ -4333,9 +4333,10 @@ def main(argv: list[str] | None = None) -> int:
                         f"to research: {prompt}"
                         if is_research
                         else (
-                            "Output ONLY 3 to 5 short numbered action steps "
-                            "(format: '1. <action>'), one line each, "
-                            f"NO code blocks and NO prose, for: {prompt}"
+                            "Output ONLY 3 to 5 short one-line action steps "
+                            "(format: '1. <short action>'). No code blocks, no prose, "
+                            "no trailing colons. Include running tests if relevant. "
+                            f"Task: {prompt}"
                         )
                     )
                     plan_resp = agent.provider.chat(
@@ -4345,9 +4346,9 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     raw_plan = (plan_resp.message.content or "").strip()
                     for ln in raw_plan.splitlines():
-                        m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                        m = re.match(r"^\s*(?:[-*]\s*)?(?:Step\s*)?\d+[.):]\s+(.+)$", ln, re.I)
                         if m:
-                            cleaned = m.group(1).strip().strip("*")
+                            cleaned = m.group(1).strip().strip("*").rstrip(":").strip()
                             if cleaned:
                                 steps.append(cleaned)
                     steps = steps[: (4 if is_research else 5)]

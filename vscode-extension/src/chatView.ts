@@ -177,9 +177,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .hist-item:hover { background: var(--vscode-list-hoverBackground); }
   .hist-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
-  #planBox {
-    display: none;
-    margin: 6px 8px 0;
+  .plan-box {
+    display: flex;
     padding: 8px 10px;
     border: 1px solid var(--vscode-panel-border);
     border-left: 3px solid #60a5fa;
@@ -189,8 +188,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     gap: 4px;
     flex-direction: column;
   }
-  #planBox.open { display: flex; }
-  .plan-step { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; }
+  .plan-step { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; overflow-wrap: anywhere; }
   .plan-step.pending { color: var(--vscode-descriptionForeground); }
   .plan-step.active { color: #60a5fa; font-weight: 600; }
   .plan-step.done { color: #34d399; }
@@ -362,7 +360,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <strong>Chat History</strong>
     <div id="historyList">Loading...</div>
   </div>
-  <div id="planBox"></div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
     <div class="row">
@@ -415,7 +412,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const settingsPanel = document.getElementById('settingsPanel');
     const historyPanel = document.getElementById('historyPanel');
     const historyList = document.getElementById('historyList');
-    const planBox = document.getElementById('planBox');
+    let activePlanBox = null;
     let planActive = false;
     let planCopyParts = [];
     let isPlanRun = false;
@@ -430,6 +427,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (!p) return;
       planCopyParts = [];
       isPlanRun = false;
+      activePlanBox = null;
       const div = document.createElement('div');
       div.className = 'user-msg';
       div.textContent = p;
@@ -453,8 +451,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('newBtn').onclick = () => {
       log.innerHTML = '';
-      planBox.innerHTML = '';
-      planBox.classList.remove('open');
+      activePlanBox = null;
       planActive = false;
       planCopyParts = [];
       isPlanRun = false;
@@ -515,6 +512,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         statusLine.textContent = m.text || '';
         statusLine.className = m.isError ? 'status-line err' : 'status-line';
         if (m.isError) busyBar.style.display = 'none';
+        if ((m.text || '').indexOf('Connected') === 0) {
+          vscode.postMessage({ type: 'setMode', mode: document.getElementById('workMode').value });
+          vscode.postMessage({ type: 'setPermission', permission: document.getElementById('permLevel').value });
+        }
         return;
       }
       if (m.type === 'notice') {
@@ -594,7 +595,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (m.type !== 'serveEvent') return;
       if (m.event === 'plan_updated' && Array.isArray(m.data.steps)) {
         isPlanRun = true;
-        planBox.innerHTML = '<strong>Plan Tasks</strong>';
+        if (!activePlanBox) {
+          activePlanBox = document.createElement('div');
+          activePlanBox.className = 'plan-box';
+          log.appendChild(activePlanBox);
+        }
+        activePlanBox.innerHTML = '<strong>Plan Tasks</strong>';
         let hasRemaining = false;
         for (const st of m.data.steps) {
           const row = document.createElement('div');
@@ -602,10 +608,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           const icon = st.status === 'done' ? '[✓]' : st.status === 'active' ? '[→]' : '[ ]';
           if (st.status === 'active' || st.status === 'pending') hasRemaining = true;
           row.textContent = icon + ' ' + (st.text || '');
-          planBox.appendChild(row);
+          activePlanBox.appendChild(row);
         }
         planActive = hasRemaining;
-        planBox.classList.add('open');
+        log.scrollTop = log.scrollHeight;
         return;
       }
       if (m.event === 'context_notice' && m.data.message) {
@@ -650,11 +656,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           if (isPlanRun) {
             planCopyParts.push(m.data.text);
           }
-          const wrap = document.createElement('div');
-          wrap.className = 'ai-msg';
-          wrap.textContent = m.data.text;
-          log.appendChild(wrap);
           if (!planActive) {
+            const wrap = document.createElement('div');
+            wrap.className = 'ai-msg';
+            wrap.textContent = m.data.text;
+            log.appendChild(wrap);
             const copyText = isPlanRun && planCopyParts.length > 0
               ? planCopyParts.join('\\n\\n---\\n\\n')
               : m.data.text;
