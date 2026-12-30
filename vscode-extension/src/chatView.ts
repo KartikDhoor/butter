@@ -7,9 +7,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   private client?: ButterServeClient;
   private unsubscribe?: () => void;
   private onEnsureServer?: () => void;
+  private pendingPrompt?: string;
 
   setEnsureServer(fn: () => void): void {
     this.onEnsureServer = fn;
+  }
+
+  postStatus(statusText: string, isError = false): void {
+    this.view?.webview.postMessage({ type: "status", text: statusText, isError });
   }
 
   async setClient(client: ButterServeClient): Promise<void> {
@@ -18,11 +23,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     this.unsubscribe = client.subscribeEvents((ev: ServeEvent) => {
       this.view?.webview.postMessage({ type: "serveEvent", event: ev.event, data: ev.data });
     });
+    this.postStatus("Connected to Butter server");
     try {
       const modelsRes = await client.getModels();
       this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
     } catch {
       // Ignore initial model fetch errors
+    }
+    if (this.pendingPrompt) {
+      const p = this.pendingPrompt;
+      this.pendingPrompt = undefined;
+      await client.sendTask(p);
     }
   }
 
@@ -41,11 +52,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
       if (!this.client) {
+        if (msg.type === "sendTask" && typeof msg.prompt === "string") {
+          this.pendingPrompt = msg.prompt;
+        }
         this.onEnsureServer?.();
-        webviewView.webview.postMessage({
-          type: "notice",
-          message: "Connecting to Butter server...",
-        });
+        this.postStatus("Starting Butter server & checking Ollama...");
         return;
       }
       if (msg.type === "sendTask" && typeof msg.prompt === "string") {
@@ -194,15 +205,24 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-family: inherit;
     font-size: 13px;
   }
-  .controls { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+  .controls { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .controls-left { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
   select, input[type="password"] {
     background: var(--vscode-dropdown-background);
     color: var(--vscode-dropdown-foreground);
     border: 1px solid var(--vscode-dropdown-border, transparent);
     border-radius: 4px;
-    padding: 3px 6px;
+    padding: 3px 5px;
     font-size: 11px;
   }
+  #modelPick { flex: 1; min-width: 0; }
+  .status-line {
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-panel-border);
+  }
+  .status-line.err { color: #f87171; }
   .send-btn {
     background: #2563eb;
     color: #fff;
@@ -222,6 +242,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">&#9881;</button>
     </div>
   </div>
+  <div id="statusLine" class="status-line">Starting Butter server...</div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
     <div class="row">
@@ -246,7 +267,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div class="input-wrap">
     <textarea id="prompt" placeholder="Ask Butter... (Enter to send, Shift+Enter newline)"></textarea>
     <div class="controls">
-      <div class="row">
+      <div class="controls-left">
         <select id="workMode" title="Work Mode">
           <option value="chat">Chat</option>
           <option value="plan">Plan</option>
@@ -258,7 +279,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <option value="full">Full</option>
           <option value="locked">Locked</option>
         </select>
-        <select id="modelPick" title="Model" style="max-width: 150px;">
+        <select id="modelPick" title="Model">
           <option value="ollama:qwen2.5-coder:7b">ollama:qwen2.5-coder:7b</option>
           <option value="ollama:qwen2.5-coder:3b">ollama:qwen2.5-coder:3b</option>
         </select>
@@ -273,6 +294,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const busyBar = document.getElementById('busyBar');
     const settingsPanel = document.getElementById('settingsPanel');
     const modelPick = document.getElementById('modelPick');
+    const statusLine = document.getElementById('statusLine');
 
     function sendPrompt() {
       const p = promptEl.value.trim();
@@ -335,6 +357,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     window.addEventListener('message', (ev) => {
       const m = ev.data;
+      if (m.type === 'status') {
+        statusLine.textContent = m.text || '';
+        statusLine.className = m.isError ? 'status-line err' : 'status-line';
+        if (m.isError) busyBar.style.display = 'none';
+        return;
+      }
       if (m.type === 'notice') {
         const div = document.createElement('div');
         div.className = 'notice';

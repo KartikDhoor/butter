@@ -87,6 +87,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const ensureServerStarted = (): void => {
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!folder) {
+      chatProvider.postStatus("Open a workspace folder first.", true);
       return;
     }
     if (serverProc && !serverProc.killed) {
@@ -98,16 +99,36 @@ export function activate(context: vscode.ExtensionContext): void {
       "butter",
     ];
     const bin = candidates.find((p) => p === "butter" || require("node:fs").existsSync(p)) ?? "butter";
+    chatProvider.postStatus("Starting Butter server & checking Ollama...");
     serverProc = cp.spawn(bin, ["serve", "--workspace", folder], { cwd: folder });
     let buf = "";
     serverProc.stdout?.on("data", (chunk: Buffer) => {
       buf += chunk.toString("utf8");
-      for (const line of buf.split("\n")) {
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
         const hs = parseServeHandshake(line);
         if (hs) {
           activeClient = new ButterServeClient(hs);
           void chatProvider.setClient(activeClient);
+        } else if (line.trim()) {
+          chatProvider.postStatus(line.trim());
         }
+      }
+    });
+    serverProc.stderr?.on("data", (chunk: Buffer) => {
+      const errTxt = chunk.toString("utf8").trim();
+      if (errTxt) {
+        chatProvider.postStatus(errTxt.split("\n")[0], true);
+      }
+    });
+    serverProc.on("error", (err) => {
+      chatProvider.postStatus(`Failed to start Butter: ${err.message}`, true);
+    });
+    serverProc.on("exit", (code) => {
+      serverProc = undefined;
+      if (!activeClient) {
+        chatProvider.postStatus(`Butter server exited (code ${code ?? "?"}).`, true);
       }
     });
   };
