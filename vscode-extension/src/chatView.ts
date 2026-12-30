@@ -1056,7 +1056,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     function appendInlineMd(parent, raw) {
       const bt = String.fromCharCode(96);
-      const tokenRe = new RegExp('(' + bt + '[^' + bt + ']+' + bt + '|\\*\\*[^*]+\\*\\*|\\[[^\\]]+\\]\\(https?:\\/\\/[^)]+\\))', 'g');
+      const bs = String.fromCharCode(92);
+      const tokenRe = new RegExp(
+        '(' + bt + '[^' + bt + ']+' + bt
+        + '|' + bs + '*' + bs + '*[^*]+' + bs + '*' + bs + '*'
+        + '|' + bs + '[[^' + bs + ']]+' + bs + ']' + bs + '(https?://[^)]+' + bs + '))',
+        'g'
+      );
       let last = 0;
       let m;
       while ((m = tokenRe.exec(raw)) !== null) {
