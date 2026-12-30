@@ -78,6 +78,11 @@ def serialize_event(event: Event, perm_id: str | None = None) -> tuple[str, dict
         return "plan_updated", {
             "steps": [{"status": st, "text": txt} for st, txt in event.steps]
         }
+    if type(event).__name__ == "AutoReviewNeeded" and hasattr(event, "files"):
+        return "auto_review_needed", {
+            "files": list(event.files),
+            "task_id": str(getattr(event, "task_id", "")),
+        }
     raw_val = str(asdict(event)) if hasattr(event, "__dataclass_fields__") else str(event)
     return "event", {"raw": raw_val}
 
@@ -94,6 +99,8 @@ class ServeState:
         get_settings: Callable[[], dict[str, Any]] | None = None,
         get_models: Callable[[], list[dict[str, Any]]] | None = None,
         task_runner: Callable[[str, threading.Event], None] | None = None,
+        auto_approve_fn: Callable[[NeedsAsk], bool] | None = None,
+        command_fn: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self.agent = agent
         self.token = token or secrets.token_urlsafe(32)
@@ -101,6 +108,8 @@ class ServeState:
         self._get_settings = get_settings
         self._get_models = get_models
         self._task_runner = task_runner
+        self._auto_approve_fn = auto_approve_fn
+        self._command_fn = command_fn
         self._lock = threading.Lock()
         self._subscribers: list[Queue[tuple[str, dict[str, Any]]]] = []
         self._pending_permissions: dict[str, PermissionNeeded] = {}
@@ -111,6 +120,8 @@ class ServeState:
         agent.executor.prompt_fn = self._prompt_via_event_bus
 
     def _prompt_via_event_bus(self, req: NeedsAsk) -> PromptChoice:
+        if self._auto_approve_fn is not None and self._auto_approve_fn(req):
+            return "y"
         reply_q: Queue[PromptChoice] = Queue()
         self.agent.event_bus.emit(
             PermissionNeeded(
@@ -202,6 +213,11 @@ class ServeState:
         typed_choice: PromptChoice = choice  # type: ignore[assignment]
         req.reply.put(typed_choice)
         return True
+
+    def run_command(self, cmd: str) -> dict[str, Any]:
+        if self._command_fn is None:
+            return {"ok": False, "message": "Commands unavailable."}
+        return self._command_fn(cmd)
 
     def read_settings(self) -> dict[str, Any]:
         if self._get_settings is not None:
@@ -445,6 +461,13 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.OK, state.load_session(sid))
                 except Exception as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            if self.path == "/command":
+                cmd = str(body.get("command", "")).strip()
+                if not cmd:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing command"})
+                    return
+                self._send_json(HTTPStatus.OK, state.run_command(cmd))
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 

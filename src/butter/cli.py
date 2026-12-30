@@ -3068,7 +3068,7 @@ def _run_interactive_chat_impl(
         prev_prompt_fn = agent.executor.prompt_fn
 
         def _tui_prompt_fn(req: NeedsAsk) -> PromptChoice:
-            if perm_level == "full" and req.risk.value in ("write", "exec"):
+            if perm_level in ("auto", "full") and req.risk.value in ("write", "exec"):
                 return "y"
             reply_q: Queue[PromptChoice] = Queue()
             agent.event_bus.emit(
@@ -4302,7 +4302,67 @@ def main(argv: list[str] | None = None) -> int:
                         _sync_serve_policy()
                 return _get_settings()
 
+            def _auto_approve(req: Any) -> bool:
+                return perm_level in ("auto", "full") and req.risk.value in ("write", "exec")
+
+            def _run_serve_command(cmd: str) -> dict[str, Any]:
+                from io import StringIO
+
+                from butter.tools.backups import BackupStore
+
+                c = cmd.strip().lower()
+                buf = StringIO()
+                prev_out = sys.stdout
+                sys.stdout = buf
+                try:
+                    if c == "undo":
+                        bstore = BackupStore(agent.workspace_root / ".butter" / "backups")
+                        handle_undo_command(bstore, input_fn=lambda _p: "y")
+                    elif c == "compact":
+                        res_c = compact_messages(
+                            agent, window_tokens=agent.config.context_window_tokens, force=True
+                        )
+                        if res_c.compacted:
+                            print(f"[context] {res_c.notice} ({res_c.method})")
+                        else:
+                            print("[context] Nothing to compact yet.")
+                    elif c == "context":
+                        handle_context_command(
+                            agent, window_tokens=agent.config.context_window_tokens
+                        )
+                    elif c == "doctor":
+                        handle_doctor_command(agent)
+                    else:
+                        return {"ok": False, "message": f"Unknown command: {cmd}"}
+                finally:
+                    sys.stdout = prev_out
+                msg = buf.getvalue().strip() or f"Ran {c}."
+                agent.event_bus.emit(ContextNotice(message=msg))
+                return {"ok": True, "message": msg}
+
             def _serve_run_task(prompt: str, cancel_ev: threading.Event) -> None:
+                from butter.ui.events import ToolFinished
+                from butter.ui.fullscreen import AutoReviewNeeded
+
+                changed_in_turn: list[str] = []
+
+                def _collect_chg(ev: Any) -> None:
+                    if isinstance(ev, ToolFinished) and ev.result.changed_files:
+                        for fp in ev.result.changed_files:
+                            if fp not in changed_in_turn:
+                                changed_in_turn.append(fp)
+
+                unsub_chg = agent.event_bus.subscribe(_collect_chg)
+                try:
+                    _serve_run_task_inner(prompt, cancel_ev)
+                    if perm_level == "auto" and changed_in_turn and not cancel_ev.is_set():
+                        agent.event_bus.emit(
+                            AutoReviewNeeded(files=tuple(changed_in_turn), task_id="")
+                        )
+                finally:
+                    unsub_chg()
+
+            def _serve_run_task_inner(prompt: str, cancel_ev: threading.Event) -> None:
                 is_planned = work_mode == "plan"
                 is_research = work_mode == "research"
                 if not (is_planned or is_research):
@@ -4459,6 +4519,8 @@ def main(argv: list[str] | None = None) -> int:
                 on_settings_update=_update_settings,
                 get_models=_get_models,
                 task_runner=_serve_run_task,
+                auto_approve_fn=_auto_approve,
+                command_fn=_run_serve_command,
             )
             srv = create_serve_server(state, host="127.0.0.1", port=0)
             url = f"http://127.0.0.1:{srv.server_address[1]}"

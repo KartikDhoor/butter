@@ -104,6 +104,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           id: res.id,
           messages: res.messages ?? [],
         });
+      } else if (msg.type === "runCmd" && typeof msg.command === "string") {
+        await this.client.runCommand(msg.command);
       }
     });
   }
@@ -150,7 +152,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-size: 13px;
   }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #settingsPanel, #historyPanel {
+  #settingsPanel, #historyPanel, #cmdPanel {
     display: none;
     padding: 10px;
     border-bottom: 1px solid var(--vscode-panel-border);
@@ -160,7 +162,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     max-height: 220px;
     overflow-y: auto;
   }
-  #settingsPanel.open, #historyPanel.open { display: flex; }
+  #settingsPanel.open, #historyPanel.open, #cmdPanel.open { display: flex; }
   .hist-item {
     display: flex;
     flex-direction: column;
@@ -350,12 +352,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div class="topbar">
     <div class="topbar-title"><span class="badge">B</span> Butter</div>
     <div>
+      <button class="icon-btn" id="cmdBtn" title="Commands (/undo, /compact, /context, /doctor)">&#8984;</button>
       <button class="icon-btn" id="historyBtn" title="Chat History">&#128339;</button>
       <button class="icon-btn" id="newBtn" title="New Session (+)">+</button>
       <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">&#9881;</button>
     </div>
   </div>
   <div id="statusLine" class="status-line">Starting Butter server...</div>
+  <div id="cmdPanel">
+    <strong>Commands</strong>
+    <button class="hist-item" data-cmd="undo">Undo last edit <span class="hist-meta">/undo</span></button>
+    <button class="hist-item" data-cmd="compact">Compact history <span class="hist-meta">/compact</span></button>
+    <button class="hist-item" data-cmd="context">Context budget <span class="hist-meta">/context</span></button>
+    <button class="hist-item" data-cmd="doctor">Diagnostics <span class="hist-meta">/doctor</span></button>
+  </div>
   <div id="historyPanel">
     <strong>Chat History</strong>
     <div id="historyList">Loading...</div>
@@ -412,6 +422,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const settingsPanel = document.getElementById('settingsPanel');
     const historyPanel = document.getElementById('historyPanel');
     const historyList = document.getElementById('historyList');
+    const cmdPanel = document.getElementById('cmdPanel');
     let activePlanBox = null;
     let planActive = false;
     let planCopyParts = [];
@@ -459,10 +470,23 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('settingsBtn').onclick = () => {
       historyPanel.classList.remove('open');
+      cmdPanel.classList.remove('open');
       settingsPanel.classList.toggle('open');
     };
+    document.getElementById('cmdBtn').onclick = () => {
+      historyPanel.classList.remove('open');
+      settingsPanel.classList.remove('open');
+      cmdPanel.classList.toggle('open');
+    };
+    for (const btn of cmdPanel.querySelectorAll('[data-cmd]')) {
+      btn.onclick = () => {
+        cmdPanel.classList.remove('open');
+        vscode.postMessage({ type: 'runCmd', command: btn.dataset.cmd });
+      };
+    }
     document.getElementById('historyBtn').onclick = () => {
       settingsPanel.classList.remove('open');
+      cmdPanel.classList.remove('open');
       historyPanel.classList.toggle('open');
       if (historyPanel.classList.contains('open')) {
         historyList.textContent = 'Loading...';
@@ -648,6 +672,32 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (isPlanRun) {
           planCopyParts.push('[' + title + ']\\n' + (m.data.output || ''));
         }
+      } else if (m.event === 'auto_review_needed' && Array.isArray(m.data.files)) {
+        const box = document.createElement('div');
+        box.className = 'perm';
+        const title = document.createElement('strong');
+        title.textContent = 'Auto Review (' + m.data.files.length + ' file(s) changed)';
+        const pre = document.createElement('pre');
+        pre.textContent = m.data.files.join('\\n');
+        const acts = document.createElement('div');
+        acts.className = 'perm-actions';
+        const keepBtn = document.createElement('button');
+        keepBtn.className = 'btn btn-yes';
+        keepBtn.textContent = 'Keep';
+        keepBtn.onclick = () => { box.remove(); };
+        const undoBtn = document.createElement('button');
+        undoBtn.className = 'btn btn-no';
+        undoBtn.textContent = 'Undo';
+        undoBtn.onclick = () => {
+          box.remove();
+          vscode.postMessage({ type: 'runCmd', command: 'undo' });
+        };
+        acts.appendChild(keepBtn);
+        acts.appendChild(undoBtn);
+        box.appendChild(title);
+        box.appendChild(pre);
+        box.appendChild(acts);
+        log.appendChild(box);
       } else if (m.event === 'task_finished') {
         if (!planActive) {
           busyBar.style.display = 'none';

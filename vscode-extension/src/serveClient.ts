@@ -128,6 +128,10 @@ export class ButterServeClient {
     return this.requestJson("POST", "/load_session", { id });
   }
 
+  runCommand(command: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/command", { command });
+  }
+
   stopTask(): Promise<Record<string, unknown>> {
     return this.requestJson("POST", "/stop", {});
   }
