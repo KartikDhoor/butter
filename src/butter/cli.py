@@ -3248,52 +3248,80 @@ def _run_interactive_chat_impl(
                             agent.event_bus.emit(ProviderCallFinished())
 
                     if steps:
+                        from butter.ui.events import ToolFinished
+
                         label = "research" if is_research else "plan"
+                        all_steps = [*steps, "Final overview & tool summary"]
                         agent.event_bus.emit(
                             ContextNotice(
-                                message=f"[{label}] {len(steps)} steps queued (see Plan sidebar)."
+                                message=(
+                                    f"[{label}] {len(all_steps)} steps queued (see Plan sidebar)."
+                                )
                             )
                         )
-                        statuses = ["pending"] * len(steps)
+                        statuses = ["pending"] * len(all_steps)
                         total_tools = 0
-                        for idx, step_text in enumerate(steps):
-                            if active_cancel.is_set():
-                                break
-                            statuses[idx] = "active"
-                            agent.event_bus.emit(
-                                PlanUpdated(
-                                    steps=tuple(zip(statuses, steps, strict=True))
+                        tui_tool_logs: list[str] = []
+                        tui_step_notes: list[str] = []
+
+                        def _tui_log_tool(ev: Any) -> None:
+                            if isinstance(ev, ToolFinished):
+                                st_tag = "ok" if ev.result.ok else "failed"
+                                first_ln = (
+                                    str(ev.result.output or "").strip().splitlines()
+                                    or ["(no output)"]
+                                )[0][:140]
+                                tui_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
+
+                        unsub_tl = agent.event_bus.subscribe(_tui_log_tool)
+                        try:
+                            for idx, step_text in enumerate(steps):
+                                if active_cancel.is_set():
+                                    break
+                                statuses[idx] = "active"
+                                agent.event_bus.emit(
+                                    PlanUpdated(
+                                        steps=tuple(zip(statuses, all_steps, strict=True))
+                                    )
                                 )
-                            )
-                            step_res = agent.run(
-                                f"Execute Step {idx + 1}/{len(steps)} now: "
-                                f"{step_text}\nOverall goal: {text}",
-                                cancel_event=active_cancel,
-                            )
-                            total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
-                            if active_cancel.is_set():
-                                break
-                            statuses[idx] = "done"
-                            agent.event_bus.emit(
-                                PlanUpdated(
-                                    steps=tuple(zip(statuses, steps, strict=True))
+                                step_res = agent.run(
+                                    f"Execute Step {idx + 1}/{len(steps)} now: "
+                                    f"{step_text}\nOverall goal: {text}",
+                                    cancel_event=active_cancel,
                                 )
-                            )
-                            agent.event_bus.emit(
-                                ContextNotice(
-                                    message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                                total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                                tui_step_notes.append(f"- Step {idx + 1}: {step_text}")
+                                if active_cancel.is_set():
+                                    break
+                                statuses[idx] = "done"
+                                agent.event_bus.emit(
+                                    PlanUpdated(
+                                        steps=tuple(zip(statuses, all_steps, strict=True))
+                                    )
                                 )
-                            )
+                                agent.event_bus.emit(
+                                    ContextNotice(
+                                        message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                                    )
+                                )
+                        finally:
+                            unsub_tl()
                         if active_cancel.is_set():
                             agent.event_bus.emit(
                                 TaskFinished(
                                     reason="cancelled",
-                                    turns=len(steps),
+                                    turns=len(all_steps),
                                     tool_calls_count=total_tools,
                                     text="Stopped by user.",
                                 )
                             )
                         else:
+                            statuses[-1] = "active"
+                            agent.event_bus.emit(
+                                PlanUpdated(
+                                    steps=tuple(zip(statuses, all_steps, strict=True))
+                                )
+                            )
                             found_urls: list[str] = []
                             for msg_item in agent.messages:
                                 for u in re.findall(
@@ -3301,35 +3329,48 @@ def _run_interactive_chat_impl(
                                 ):
                                     if u not in found_urls:
                                         found_urls.append(u)
-                            summary_prompt = (
-                                "In one concise combined answer, synthesize everything found "
-                                f"across the {len(steps)} steps for: {text}"
-                                if is_research
-                                else (
-                                    "In one concise summary, report everything done "
-                                    f"and verified across {len(steps)} steps for: {text}"
-                                )
+                            tools_md = (
+                                "\n".join(tui_tool_logs[:20])
+                                if tui_tool_logs
+                                else "- (no tool calls)"
                             )
-                            agent.event_bus.emit(ProviderCallStarted(label="Summarizing results"))
+                            summary_prompt = (
+                                f"Write a concise Markdown overview for goal: {text}\n"
+                                f"Steps:\n" + "\n".join(tui_step_notes) + "\n"
+                                f"Tools & outputs:\n{tools_md}\n"
+                                "Summarize what was done/found and key results."
+                            )
+                            agent.event_bus.emit(
+                                ProviderCallStarted(label="Final overview & tool summary")
+                            )
+                            final_text = ""
                             try:
                                 final_resp = agent.provider.chat(
-                                    messages=[
-                                        *agent.messages,
-                                        Message(role="user", content=summary_prompt),
-                                    ],
+                                    messages=[Message(role="user", content=summary_prompt)],
                                     tools=None,
                                     cancel=active_cancel,
                                 )
+                                final_text = (final_resp.message.content or "").strip()
+                            except Exception:
+                                final_text = ""
                             finally:
                                 agent.event_bus.emit(ProviderCallFinished())
-                            final_text = (final_resp.message.content or "").strip() or "Done."
+                            if not final_text:
+                                final_text = "Completed:\n" + "\n".join(tui_step_notes)
+                            final_text = f"{final_text}\n\n### Tools & Outputs\n{tools_md}"
                             if is_research and found_urls:
                                 links_block = "\n".join(f"- {u}" for u in found_urls[:10])
-                                final_text = f"{final_text}\n\nSources:\n{links_block}"
+                                final_text = f"{final_text}\n\n### Sources\n{links_block}"
+                            statuses[-1] = "done"
+                            agent.event_bus.emit(
+                                PlanUpdated(
+                                    steps=tuple(zip(statuses, all_steps, strict=True))
+                                )
+                            )
                             agent.event_bus.emit(
                                 TaskFinished(
                                     reason="done",
-                                    turns=len(steps),
+                                    turns=len(all_steps),
                                     tool_calls_count=total_tools,
                                     text=final_text,
                                 )
@@ -4845,9 +4886,10 @@ def main(argv: list[str] | None = None) -> int:
                         encoding="utf-8",
                     )
                     labels = [
-                        f"{s['file'] or s['action']}: {s['changes'][:60]}" for s in valid_steps
+                        *[f"{s['file'] or s['action']}: {s['changes'][:60]}" for s in valid_steps],
+                        "Final overview & tool summary",
                     ]
-                    statuses = ["pending"] * len(valid_steps)
+                    statuses = ["pending"] * len(labels)
                     agent.event_bus.emit(
                         ContextNotice(
                             message=(
@@ -4922,49 +4964,78 @@ def main(argv: list[str] | None = None) -> int:
                     _switch_role(mode.worker)
                     step_records: list[dict[str, Any]] = []
                     total_tools = 0
-                    for idx, st in enumerate(valid_steps):
-                        if cancel_ev.is_set():
-                            break
-                        statuses[idx] = "active"
-                        agent.event_bus.emit(
-                            PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
-                        )
-                        res_ctx = (
-                            f"\nResearch notes:\n{research_notes}\n"
-                            if research_notes
-                            else ""
-                        )
-                        w_prompt = (
-                            f"Step {idx + 1}/{len(valid_steps)} for '{st['file']}': "
-                            f"{st['changes']}\n"
-                            f"Signatures: {st['signatures']}\n"
-                            f"Edge cases: {st['edge_cases']}\n"
-                            f"Verify command: {st['verify']}\n"
-                            f"{res_ctx}"
-                            "Work ONLY on this step/file using workspace tools directly."
-                        )
-                        step_res = agent.run(w_prompt, cancel_event=cancel_ev)
-                        total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
-                        reason = str(getattr(step_res, "reason", "done") or "done")
-                        statuses[idx] = (
-                            "done" if reason in ("done", "completed", "ok") else "failed"
-                        )
-                        step_records.append({"step": st, "status": statuses[idx], "reason": reason})
-                        agent.event_bus.emit(
-                            PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
-                        )
+                    mode_tool_logs: list[str] = []
 
+                    def _mode_log_tool(ev: Any) -> None:
+                        from butter.ui.events import ToolFinished
+
+                        if isinstance(ev, ToolFinished):
+                            st_tag = "ok" if ev.result.ok else "failed"
+                            first_ln = (
+                                str(ev.result.output or "").strip().splitlines()
+                                or ["(no output)"]
+                            )[0][:140]
+                            mode_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
+
+                    unsub_mtl = agent.event_bus.subscribe(_mode_log_tool)
+                    try:
+                        for idx, st in enumerate(valid_steps):
+                            if cancel_ev.is_set():
+                                break
+                            statuses[idx] = "active"
+                            agent.event_bus.emit(
+                                PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                            )
+                            res_ctx = (
+                                f"\nResearch notes:\n{research_notes}\n"
+                                if research_notes
+                                else ""
+                            )
+                            w_prompt = (
+                                f"Step {idx + 1}/{len(valid_steps)} for '{st['file']}': "
+                                f"{st['changes']}\n"
+                                f"Signatures: {st['signatures']}\n"
+                                f"Edge cases: {st['edge_cases']}\n"
+                                f"Verify command: {st['verify']}\n"
+                                f"{res_ctx}"
+                                "Work ONLY on this step/file using workspace tools directly."
+                            )
+                            step_res = agent.run(w_prompt, cancel_event=cancel_ev)
+                            total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                            reason = str(getattr(step_res, "reason", "done") or "done")
+                            statuses[idx] = (
+                                "done" if reason in ("done", "completed", "ok") else "failed"
+                            )
+                            step_records.append(
+                                {"step": st, "status": statuses[idx], "reason": reason}
+                            )
+                            agent.event_bus.emit(
+                                PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                            )
+                    finally:
+                        unsub_mtl()
+
+                    statuses[-1] = "active"
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                    )
                     agent.event_bus.emit(
                         ProviderCallStarted(
                             label=f"Reviewer ({mode.reviewer.provider}:{mode.reviewer.model})"
                         )
                     )
-                    report_text = "Completed."
+                    tools_md = (
+                        "\n".join(mode_tool_logs[:25])
+                        if mode_tool_logs
+                        else "- (no tool calls)"
+                    )
+                    report_text = ""
                     try:
                         _switch_role(mode.reviewer)
                         rev_prompt = (
-                            f"Write a concise structured review report for goal: {prompt}\n"
+                            f"Write a concise Markdown review overview for goal: {prompt}\n"
                             f"Step records: {json.dumps(step_records)}\n"
+                            f"Tools & outputs:\n{tools_md}\n"
                             "Include: Summary, Plan vs Result, Per-file Changes, Tests, "
                             "Open Issues."
                         )
@@ -4973,7 +5044,7 @@ def main(argv: list[str] | None = None) -> int:
                             tools=None,
                             cancel=cancel_ev,
                         )
-                        report_text = (rev_resp.message.content or "").strip() or "Completed."
+                        report_text = (rev_resp.message.content or "").strip()
                     except Exception as exc:
                         report_text = (
                             f"Completed {len(step_records)} steps "
@@ -4981,11 +5052,18 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     finally:
                         agent.event_bus.emit(ProviderCallFinished())
+                    if not report_text:
+                        report_text = f"Completed {len(step_records)} steps."
+                    report_text = f"{report_text}\n\n### Tools & Outputs\n{tools_md}"
+                    statuses[-1] = "done"
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
+                    )
                     (run_dir / "report.md").write_text(report_text, encoding="utf-8")
                     agent.event_bus.emit(
                         TaskFinished(
                             reason="done",
-                            turns=len(valid_steps),
+                            turns=len(labels),
                             tool_calls_count=total_tools,
                             text=report_text,
                         )
@@ -5062,134 +5140,169 @@ def main(argv: list[str] | None = None) -> int:
                     agent.run(prompt, cancel_event=cancel_ev)
                     return
 
+                all_steps = [*steps, "Final overview & tool summary"]
                 agent.event_bus.emit(
-                    ContextNotice(message=f"[{label}] {len(steps)} steps queued.")
+                    ContextNotice(message=f"[{label}] {len(all_steps)} steps queued.")
                 )
-                statuses = ["pending"] * len(steps)
+                statuses = ["pending"] * len(all_steps)
                 agent.event_bus.emit(
-                    PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                    PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                 )
                 total_tools = 0
                 completed_notes: list[str] = []
-                for idx, step_text in enumerate(steps):
-                    if cancel_ev.is_set():
-                        break
-                    statuses[idx] = "active"
-                    agent.event_bus.emit(
-                        PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
-                    )
-                    prior_ctx = (
-                        "\nPrevious steps completed:\n" + "\n".join(completed_notes[-4:])
-                        if completed_notes
-                        else ""
-                    )
-                    step_prompt = (
-                        f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
-                        f"Overall goal: {prompt}{prior_ctx}\n"
-                        "Important: Do NOT ask the user for details or say you need more info; "
-                        "use tools (list_files, read_file, write_file, edit_file, run_command) "
-                        "directly to inspect files, run checks, and complete this step."
-                    )
-                    try:
-                        step_res = agent.run(
-                            step_prompt,
-                            cancel_event=cancel_ev,
-                        )
-                    except Exception as exc:
-                        statuses[idx] = "failed"
+                serve_tool_logs: list[str] = []
+
+                def _serve_log_tool(ev: Any) -> None:
+                    from butter.ui.events import ToolFinished
+
+                    if isinstance(ev, ToolFinished):
+                        st_tag = "ok" if ev.result.ok else "failed"
+                        first_ln = (
+                            str(ev.result.output or "").strip().splitlines()
+                            or ["(no output)"]
+                        )[0][:140]
+                        serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
+
+                unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
+                try:
+                    for idx, step_text in enumerate(steps):
+                        if cancel_ev.is_set():
+                            break
+                        statuses[idx] = "active"
                         agent.event_bus.emit(
-                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                            PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                         )
-                        agent.event_bus.emit(
-                            ContextNotice(
-                                message=f"[{label}] Step {idx + 1}/{len(steps)} failed: {exc}"
+                        prior_ctx = (
+                            "\nPrevious steps completed:\n" + "\n".join(completed_notes[-4:])
+                            if completed_notes
+                            else ""
+                        )
+                        step_prompt = (
+                            f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
+                            f"Overall goal: {prompt}{prior_ctx}\n"
+                            "Important: Do NOT ask the user for details or say you need more "
+                            "info; use tools (list_files, read_file, write_file, edit_file, "
+                            "run_command) directly to inspect files, run checks, and finish."
+                        )
+                        try:
+                            step_res = agent.run(
+                                step_prompt,
+                                cancel_event=cancel_ev,
                             )
-                        )
-                        agent.event_bus.emit(
-                            TaskFinished(
-                                reason="error",
-                                turns=idx + 1,
-                                tool_calls_count=total_tools,
-                                text=f"Stopped at Step {idx + 1}/{len(steps)}: {exc}",
+                        except Exception as exc:
+                            statuses[idx] = "failed"
+                            agent.event_bus.emit(
+                                PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                             )
-                        )
-                        return
-                    total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
-                    step_reason = str(getattr(step_res, "reason", "done") or "done")
-                    step_summary = ""
-                    if agent.messages:
-                        last_msg = agent.messages[-1]
-                        if getattr(last_msg, "role", "") == "assistant":
-                            step_summary = str(getattr(last_msg, "content", "") or "").strip()
-                    short_sum = (
-                        step_summary.splitlines()[0][:140]
-                        if step_summary
-                        else step_reason
-                    )
-                    completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
-                    if cancel_ev.is_set():
-                        break
-                    if step_reason not in ("done", "completed", "ok"):
-                        statuses[idx] = "failed"
-                        agent.event_bus.emit(
-                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
-                        )
-                        agent.event_bus.emit(
-                            ContextNotice(
-                                message=(
-                                    f"[{label}] Step {idx + 1}/{len(steps)} stopped "
-                                    f"({step_reason})."
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=(
+                                        f"[{label}] Step {idx + 1}/{len(steps)} failed: {exc}"
+                                    )
                                 )
                             )
-                        )
-                    else:
-                        statuses[idx] = "done"
-                        agent.event_bus.emit(
-                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
-                        )
-                        agent.event_bus.emit(
-                            ContextNotice(
-                                message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                            agent.event_bus.emit(
+                                TaskFinished(
+                                    reason="error",
+                                    turns=idx + 1,
+                                    tool_calls_count=total_tools,
+                                    text=f"Stopped at Step {idx + 1}/{len(steps)}: {exc}",
+                                )
                             )
+                            return
+                        total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                        step_reason = str(getattr(step_res, "reason", "done") or "done")
+                        step_summary = ""
+                        if agent.messages:
+                            last_msg = agent.messages[-1]
+                            if getattr(last_msg, "role", "") == "assistant":
+                                step_summary = str(getattr(last_msg, "content", "") or "").strip()
+                        short_sum = (
+                            step_summary.splitlines()[0][:140]
+                            if step_summary
+                            else step_reason
                         )
+                        completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
+                        if cancel_ev.is_set():
+                            break
+                        if step_reason not in ("done", "completed", "ok"):
+                            statuses[idx] = "failed"
+                            agent.event_bus.emit(
+                                PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
+                            )
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=(
+                                        f"[{label}] Step {idx + 1}/{len(steps)} stopped "
+                                        f"({step_reason})."
+                                    )
+                                )
+                            )
+                        else:
+                            statuses[idx] = "done"
+                            agent.event_bus.emit(
+                                PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
+                            )
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                                )
+                            )
+                finally:
+                    unsub_stl()
 
                 if cancel_ev.is_set():
                     agent.event_bus.emit(
                         TaskFinished(
                             reason="cancelled",
-                            turns=len(steps),
+                            turns=len(all_steps),
                             tool_calls_count=total_tools,
                             text="Stopped by user.",
                         )
                     )
                     return
 
-                summary_prompt = (
-                    "In one concise combined answer, synthesize everything found "
-                    f"across the {len(steps)} steps for: {prompt}"
-                    if is_research
-                    else (
-                        "In one concise summary, report everything done "
-                        f"and verified across the {len(steps)} steps for: {prompt}"
-                    )
+                statuses[-1] = "active"
+                agent.event_bus.emit(
+                    PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                 )
-                agent.event_bus.emit(ProviderCallStarted(label="Summarizing results"))
+                tools_md = (
+                    "\n".join(serve_tool_logs[:25])
+                    if serve_tool_logs
+                    else "- (no tool calls)"
+                )
+                summary_prompt = (
+                    f"Write a concise Markdown overview for goal: {prompt}\n"
+                    f"Completed steps:\n" + "\n".join(completed_notes) + "\n"
+                    f"Tools & outputs:\n{tools_md}\n"
+                    "Summarize what was done/found, files changed, and test/command results."
+                )
+                agent.event_bus.emit(
+                    ProviderCallStarted(label="Final overview & tool summary")
+                )
+                final_text = ""
                 try:
                     final_resp = agent.provider.chat(
-                        messages=[
-                            *agent.messages,
-                            Message(role="user", content=summary_prompt),
-                        ],
+                        messages=[Message(role="user", content=summary_prompt)],
                         tools=None,
                         cancel=cancel_ev,
                     )
+                    final_text = (final_resp.message.content or "").strip()
+                except Exception:
+                    final_text = ""
                 finally:
                     agent.event_bus.emit(ProviderCallFinished())
-                final_text = (final_resp.message.content or "").strip() or "Done."
+                if not final_text:
+                    final_text = "Completed:\n" + "\n".join(completed_notes)
+                final_text = f"{final_text}\n\n### Tools & Outputs\n{tools_md}"
+                statuses[-1] = "done"
+                agent.event_bus.emit(
+                    PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
+                )
                 agent.event_bus.emit(
                     TaskFinished(
                         reason="done",
-                        turns=len(steps),
+                        turns=len(all_steps),
                         tool_calls_count=total_tools,
                         text=final_text,
                     )
