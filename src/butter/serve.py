@@ -101,6 +101,7 @@ class ServeState:
         task_runner: Callable[[str, threading.Event], None] | None = None,
         auto_approve_fn: Callable[[NeedsAsk], bool] | None = None,
         command_fn: Callable[[str], dict[str, Any]] | None = None,
+        on_new_session: Callable[[], None] | None = None,
     ) -> None:
         self.agent = agent
         self.token = token or secrets.token_urlsafe(32)
@@ -110,6 +111,7 @@ class ServeState:
         self._task_runner = task_runner
         self._auto_approve_fn = auto_approve_fn
         self._command_fn = command_fn
+        self._on_new_session = on_new_session
         self._lock = threading.Lock()
         self._subscribers: list[Queue[tuple[str, dict[str, Any]]]] = []
         self._pending_permissions: dict[str, PermissionNeeded] = {}
@@ -459,7 +461,10 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, {"ok": True, "message": msg})
                 return
             if self.path == "/new_session":
-                state.agent.messages = []
+                if state._on_new_session is not None:
+                    state._on_new_session()
+                else:
+                    state.agent.messages = []
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             if self.path == "/load_session":

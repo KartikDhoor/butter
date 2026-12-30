@@ -4216,6 +4216,28 @@ def main(argv: list[str] | None = None) -> int:
             from butter.roles import RoleSettings, map_interaction_to_permission_mode
             from butter.serve import ServeState, create_serve_server
 
+            serve_store = SessionStore(workspace=agent.workspace_root)
+            serve_session_id = serve_store.create_session_id()
+            serve_live = LiveSession(
+                serve_store,
+                serve_session_id,
+                provider=str(getattr(agent.provider, "name", provider_name)),
+                model=str(getattr(agent.provider, "model", None) or loaded_cfg.config.model),
+            )
+            agent.on_message = serve_live.persist
+
+            def _serve_new_session() -> None:
+                nonlocal serve_live, serve_session_id
+                serve_session_id = serve_store.create_session_id()
+                agent.messages = []
+                serve_live = LiveSession(
+                    serve_store,
+                    serve_session_id,
+                    provider=str(getattr(agent.provider, "name", provider_name)),
+                    model=str(getattr(agent.provider, "model", None) or loaded_cfg.config.model),
+                )
+                agent.on_message = serve_live.persist
+
             role_settings = RoleSettings()
             work_mode = "chat"
             perm_level = "ask"
@@ -4561,6 +4583,7 @@ def main(argv: list[str] | None = None) -> int:
                 task_runner=_serve_run_task,
                 auto_approve_fn=_auto_approve,
                 command_fn=_run_serve_command,
+                on_new_session=_serve_new_session,
             )
             srv = create_serve_server(state, host="127.0.0.1", port=0)
             url = f"http://127.0.0.1:{srv.server_address[1]}"

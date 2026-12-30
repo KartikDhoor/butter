@@ -163,10 +163,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     color: var(--vscode-foreground);
     border: 1px solid transparent;
     border-radius: 4px;
-    padding: 3px 7px;
+    padding: 4px 6px;
     cursor: pointer;
-    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
+  .icon-btn svg { width: 14px; height: 14px; display: block; }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
   #settingsPanel, #historyPanel, #cmdPanel {
     display: none;
@@ -267,7 +270,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .btn-always { background: var(--vscode-button-background, #2563eb); color: var(--vscode-button-foreground, #fff); }
   .btn-no { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   .btn-stop { background: #7f1d1d; color: #fca5a5; }
-  .btn-copy { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; margin-top: 4px; align-self: flex-start; }
+  .btn-copy {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border: 1px solid var(--vscode-panel-border);
+    font-size: 11px;
+    margin-top: 4px;
+    align-self: flex-start;
+  }
   .input-wrap {
     position: relative;
     margin: 8px;
@@ -375,11 +385,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 <body>
   <div class="topbar">
     <div class="topbar-title"><span class="badge">B</span> Butter</div>
-    <div>
-      <button class="icon-btn" id="cmdBtn" title="Commands (/undo, /compact, /context, /doctor)">&#8984;</button>
-      <button class="icon-btn" id="historyBtn" title="Chat History">&#128339;</button>
-      <button class="icon-btn" id="newBtn" title="New Session (+)">+</button>
-      <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">&#9881;</button>
+    <div style="display:flex;align-items:center;gap:2px;">
+      <button class="icon-btn" id="cmdBtn" title="Commands (/undo, /compact, /context, /doctor)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4l4 4-4 4"/><path d="M8.5 12H13"/></svg>
+      </button>
+      <button class="icon-btn" id="historyBtn" title="Chat History">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/></svg>
+      </button>
+      <button class="icon-btn" id="newBtn" title="New Session (+)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+      </button>
+      <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9"/></svg>
+      </button>
     </div>
   </div>
   <div id="statusLine" class="status-line">Starting Butter server...</div>
