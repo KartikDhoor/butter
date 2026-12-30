@@ -258,6 +258,55 @@ class ServeState:
             )
         return out
 
+    def list_sessions(self) -> list[dict[str, Any]]:
+        from butter.session.store import SessionStore
+
+        ws = getattr(self.agent, "workspace_root", None)
+        if ws is None:
+            return []
+        store = SessionStore(ws / ".butter" / "sessions")
+        items: list[dict[str, Any]] = []
+        for info in store.list_sessions()[:20]:
+            preview = info.id
+            try:
+                loaded = store.load_session(info.id)
+                for msg in loaded.messages:
+                    role = getattr(msg, "role", "")
+                    text = str(getattr(msg, "content", "")).strip()
+                    if role == "user" and text:
+                        preview = text.splitlines()[0][:60]
+                        break
+            except Exception:
+                pass
+            items.append(
+                {
+                    "id": info.id,
+                    "updated_at": info.updated_at,
+                    "message_count": info.message_count,
+                    "preview": preview,
+                }
+            )
+        return items
+
+    def load_session(self, session_id: str) -> dict[str, Any]:
+        from butter.session.store import SessionStore
+
+        ws = getattr(self.agent, "workspace_root", None)
+        if ws is None:
+            return {"ok": False, "error": "no workspace"}
+        store = SessionStore(ws / ".butter" / "sessions")
+        loaded = store.load_session(session_id)
+        self.agent.messages = list(loaded.messages)
+        if hasattr(self.agent, "session_id"):
+            self.agent.session_id = session_id
+        ui_msgs: list[dict[str, str]] = []
+        for msg in loaded.messages:
+            role = str(getattr(msg, "role", ""))
+            content = str(getattr(msg, "content", "") or "")
+            if role in ("user", "assistant") and content.strip():
+                ui_msgs.append({"role": role, "text": content})
+        return {"ok": True, "id": session_id, "messages": ui_msgs}
+
 
 def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
     class _Handler(BaseHTTPRequestHandler):
@@ -304,6 +353,9 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/models":
                 self._send_json(HTTPStatus.OK, {"models": state.list_models()})
+                return
+            if self.path == "/sessions":
+                self._send_json(HTTPStatus.OK, {"sessions": state.list_sessions()})
                 return
             if self.path == "/events":
                 self.send_response(HTTPStatus.OK)
@@ -374,6 +426,16 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/new_session":
                 state.agent.messages = []
                 self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            if self.path == "/load_session":
+                sid = str(body.get("id", "")).strip()
+                if not sid:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing session id"})
+                    return
+                try:
+                    self._send_json(HTTPStatus.OK, state.load_session(sid))
+                except Exception as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 

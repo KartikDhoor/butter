@@ -94,6 +94,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "refreshModels") {
         const res = await this.client.getModels();
         webviewView.webview.postMessage({ type: "models", models: res.models ?? [] });
+      } else if (msg.type === "listSessions") {
+        const res = await this.client.getSessions();
+        webviewView.webview.postMessage({ type: "sessions", sessions: res.sessions ?? [] });
+      } else if (msg.type === "loadSession" && typeof msg.id === "string") {
+        const res = await this.client.loadSession(msg.id);
+        webviewView.webview.postMessage({
+          type: "sessionLoaded",
+          id: res.id,
+          messages: res.messages ?? [],
+        });
       }
     });
   }
@@ -135,15 +145,33 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-size: 13px;
   }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #settingsPanel {
+  #settingsPanel, #historyPanel {
     display: none;
     padding: 10px;
     border-bottom: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editorWidget-background);
-    gap: 8px;
+    gap: 6px;
     flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
   }
-  #settingsPanel.open { display: flex; }
+  #settingsPanel.open, #historyPanel.open { display: flex; }
+  .hist-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 5px;
+    padding: 6px 8px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .hist-item:hover { background: var(--vscode-list-hoverBackground); }
+  .hist-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
   .row { display: flex; gap: 6px; align-items: center; }
   #log {
     flex: 1;
@@ -184,6 +212,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .btn-stop { background: #7f1d1d; color: #fca5a5; }
   .btn-copy { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; margin-top: 4px; }
   .input-wrap {
+    position: relative;
     margin: 8px;
     border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
     border-radius: 8px;
@@ -216,7 +245,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-size: 11px;
   }
   #workMode, #permLevel { flex-shrink: 0; }
-  .model-wrap { position: relative; flex: 1; min-width: 0; }
+  .model-wrap { flex: 1; min-width: 0; }
   .model-btn {
     width: 100%;
     background: var(--vscode-dropdown-background);
@@ -237,9 +266,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     bottom: calc(100% + 4px);
     left: 0;
     right: 0;
-    min-width: 210px;
-    max-width: min(320px, 85vw);
-    max-height: 220px;
+    max-height: 240px;
     overflow-y: auto;
     background: var(--vscode-dropdown-background);
     border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
@@ -251,14 +278,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .model-menu.open { display: block; }
   .model-opt {
     display: flex;
-    justify-content: space-between;
-    gap: 6px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
     width: 100%;
     background: transparent;
     color: var(--vscode-dropdown-foreground);
     border: none;
     border-radius: 4px;
-    padding: 5px 6px;
+    padding: 5px 7px;
     font-size: 11px;
     text-align: left;
     cursor: pointer;
@@ -266,8 +294,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .model-opt:hover, .model-opt.active {
     background: var(--vscode-list-hoverBackground);
   }
-  .model-opt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .model-opt-detail { color: var(--vscode-descriptionForeground); flex-shrink: 0; font-size: 10px; }
+  .model-opt-name { white-space: normal; word-break: break-word; line-height: 1.3; }
+  .model-opt-detail { color: var(--vscode-descriptionForeground); font-size: 10px; }
   .status-line {
     padding: 4px 10px;
     font-size: 11px;
@@ -291,11 +319,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div class="topbar">
     <div class="topbar-title"><span class="badge">B</span> Butter</div>
     <div>
+      <button class="icon-btn" id="historyBtn" title="Chat History">&#128339;</button>
       <button class="icon-btn" id="newBtn" title="New Session (+)">+</button>
       <button class="icon-btn" id="settingsBtn" title="Settings &amp; API Keys">&#9881;</button>
     </div>
   </div>
   <div id="statusLine" class="status-line">Starting Butter server...</div>
+  <div id="historyPanel">
+    <strong>Chat History</strong>
+    <div id="historyList">Loading...</div>
+  </div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
     <div class="row">
@@ -346,6 +379,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const promptEl = document.getElementById('prompt');
     const busyBar = document.getElementById('busyBar');
     const settingsPanel = document.getElementById('settingsPanel');
+    const historyPanel = document.getElementById('historyPanel');
+    const historyList = document.getElementById('historyList');
     const modelPickBtn = document.getElementById('modelPickBtn');
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
@@ -381,7 +416,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       vscode.postMessage({ type: 'newSession' });
     };
     document.getElementById('settingsBtn').onclick = () => {
+      historyPanel.classList.remove('open');
       settingsPanel.classList.toggle('open');
+    };
+    document.getElementById('historyBtn').onclick = () => {
+      settingsPanel.classList.remove('open');
+      historyPanel.classList.toggle('open');
+      if (historyPanel.classList.contains('open')) {
+        historyList.textContent = 'Loading...';
+        vscode.postMessage({ type: 'listSessions' });
+      }
     };
     document.getElementById('saveKeyBtn').onclick = () => {
       const provider = document.getElementById('keyProvider').value;
@@ -433,6 +477,44 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         div.className = 'notice';
         div.textContent = m.message;
         log.appendChild(div);
+        return;
+      }
+      if (m.type === 'sessions' && Array.isArray(m.sessions)) {
+        historyList.innerHTML = '';
+        if (m.sessions.length === 0) {
+          historyList.textContent = 'No saved sessions yet.';
+          return;
+        }
+        for (const s of m.sessions) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'hist-item';
+          const title = document.createElement('div');
+          title.textContent = s.preview || s.id;
+          const meta = document.createElement('div');
+          meta.className = 'hist-meta';
+          meta.textContent = (s.updated_at || s.id) + ' · ' + (s.message_count || 0) + ' msgs';
+          btn.appendChild(title);
+          btn.appendChild(meta);
+          btn.onclick = () => {
+            historyPanel.classList.remove('open');
+            vscode.postMessage({ type: 'loadSession', id: s.id });
+          };
+          historyList.appendChild(btn);
+        }
+        return;
+      }
+      if (m.type === 'sessionLoaded') {
+        log.innerHTML = '';
+        if (Array.isArray(m.messages)) {
+          for (const msg of m.messages) {
+            const div = document.createElement('div');
+            div.className = msg.role === 'user' ? 'user-msg' : 'ai-msg';
+            div.textContent = msg.text || '';
+            log.appendChild(div);
+          }
+        }
+        log.scrollTop = log.scrollHeight;
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {

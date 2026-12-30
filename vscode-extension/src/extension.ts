@@ -79,7 +79,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const chatProvider = new ButterChatViewProvider();
   const chatReg = vscode.window.registerWebviewViewProvider(
     ButterChatViewProvider.viewType,
-    chatProvider
+    chatProvider,
+    { webviewOptions: { retainContextWhenHidden: true } }
   );
   let activeClient: ButterServeClient | undefined;
   let serverProc: cp.ChildProcess | undefined;
