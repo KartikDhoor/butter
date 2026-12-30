@@ -4366,6 +4366,7 @@ def main(argv: list[str] | None = None) -> int:
                     PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
                 )
                 total_tools = 0
+                completed_notes: list[str] = []
                 for idx, step_text in enumerate(steps):
                     if cancel_ev.is_set():
                         break
@@ -4373,12 +4374,30 @@ def main(argv: list[str] | None = None) -> int:
                     agent.event_bus.emit(
                         PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
                     )
-                    step_res = agent.run(
+                    prior_ctx = (
+                        "\nPrevious steps completed:\n" + "\n".join(completed_notes[-4:])
+                        if completed_notes
+                        else ""
+                    )
+                    step_prompt = (
                         f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
-                        f"Overall goal: {prompt}",
+                        f"Overall goal: {prompt}{prior_ctx}\n"
+                        "Important: Do NOT ask the user for details or say you need more info; "
+                        "use tools (list_files, read_file, write_file, edit_file, run_command) "
+                        "directly to inspect files, run checks, and complete this step."
+                    )
+                    step_res = agent.run(
+                        step_prompt,
                         cancel_event=cancel_ev,
                     )
                     total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                    step_summary = ""
+                    if agent.messages:
+                        last_msg = agent.messages[-1]
+                        if getattr(last_msg, "role", "") == "assistant":
+                            step_summary = str(getattr(last_msg, "content", "") or "").strip()
+                    short_sum = (step_summary.splitlines()[0][:140] if step_summary else "done")
+                    completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
                     if cancel_ev.is_set():
                         break
                     statuses[idx] = "done"

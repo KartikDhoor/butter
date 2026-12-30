@@ -82,6 +82,14 @@ export function activate(context: vscode.ExtensionContext): void {
     chatProvider,
     { webviewOptions: { retainContextWhenHidden: true } }
   );
+  if (!context.globalState.get<boolean>("butter.movedToRightSidebar")) {
+    void context.globalState.update("butter.movedToRightSidebar", true);
+    setTimeout(() => {
+      void Promise.resolve(
+        vscode.commands.executeCommand("workbench.action.moveViewToSecondarySideBar")
+      ).catch(() => {});
+    }, 1500);
+  }
   let activeClient: ButterServeClient | undefined;
   let serverProc: cp.ChildProcess | undefined;
 

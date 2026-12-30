@@ -115,6 +115,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 <meta charset="UTF-8" />
 <style>
   * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground); }
   body {
     font-family: var(--vscode-font-family);
     font-size: 13px;
@@ -123,6 +127,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     height: 100vh;
     display: flex;
     flex-direction: column;
+    overflow-x: hidden;
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
   }
@@ -193,6 +198,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   #log {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 10px;
     display: flex;
     flex-direction: column;
@@ -203,31 +209,41 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     border-left: 3px solid #60a5fa;
     padding: 6px 8px;
     border-radius: 4px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
-  .ai-msg { padding: 4px 2px; line-height: 1.45; white-space: pre-wrap; }
-  .notice { color: #fbbf24; font-size: 12px; }
+  .ai-msg {
+    padding: 4px 2px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .notice { color: #fbbf24; font-size: 12px; overflow-wrap: anywhere; }
   details {
     border: 1px solid var(--vscode-panel-border);
     border-radius: 6px;
     padding: 4px 8px;
     font-size: 12px;
+    max-width: 100%;
+    overflow: hidden;
   }
-  summary { cursor: pointer; color: #34d399; }
-  pre { white-space: pre-wrap; margin: 4px 0; font-size: 12px; }
+  summary { cursor: pointer; color: #34d399; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; margin: 4px 0; font-size: 12px; }
   .perm {
-    border: 1px solid #fbbf24;
-    border-left: 3px solid #fbbf24;
-    background: var(--vscode-editor-background);
-    padding: 8px;
+    border: 1px solid var(--vscode-panel-border);
+    border-left: 3px solid var(--vscode-focusBorder, #3b82f6);
+    background: var(--vscode-editorWidget-background);
+    padding: 8px 10px;
     border-radius: 6px;
   }
-  .perm-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-  .btn { border: none; border-radius: 4px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
-  .btn-yes { background: #14532d; color: #86efac; }
-  .btn-always { background: #1e3a8a; color: #93c5fd; }
-  .btn-no { background: #7f1d1d; color: #fca5a5; }
+  .perm-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .btn { border: none; border-radius: 4px; padding: 5px 12px; cursor: pointer; font-size: 12px; font-weight: 500; }
+  .btn-yes { background: var(--vscode-button-background, #2563eb); color: var(--vscode-button-foreground, #fff); }
+  .btn-always { background: var(--vscode-button-background, #2563eb); color: var(--vscode-button-foreground, #fff); }
+  .btn-no { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   .btn-stop { background: #7f1d1d; color: #fca5a5; }
-  .btn-copy { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; margin-top: 4px; }
+  .btn-copy { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: 11px; margin-top: 4px; align-self: flex-start; }
   .input-wrap {
     position: relative;
     margin: 8px;
@@ -401,6 +417,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const historyList = document.getElementById('historyList');
     const planBox = document.getElementById('planBox');
     let planActive = false;
+    let planCopyParts = [];
+    let isPlanRun = false;
     const modelPickBtn = document.getElementById('modelPickBtn');
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
@@ -410,6 +428,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
+      planCopyParts = [];
+      isPlanRun = false;
       const div = document.createElement('div');
       div.className = 'user-msg';
       div.textContent = p;
@@ -436,6 +456,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       planBox.innerHTML = '';
       planBox.classList.remove('open');
       planActive = false;
+      planCopyParts = [];
+      isPlanRun = false;
       vscode.postMessage({ type: 'newSession' });
     };
     document.getElementById('settingsBtn').onclick = () => {
@@ -571,6 +593,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type !== 'serveEvent') return;
       if (m.event === 'plan_updated' && Array.isArray(m.data.steps)) {
+        isPlanRun = true;
         planBox.innerHTML = '<strong>Plan Tasks</strong>';
         let hasRemaining = false;
         for (const st of m.data.steps) {
@@ -599,10 +622,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         box.querySelector('pre').textContent = m.data.preview || '';
         const acts = box.querySelector('.perm-actions');
         for (const [c, label, cls] of [
-          ['y','Allow once','btn-yes'],
-          ['a','Always','btn-always'],
-          ['n','Deny','btn-no'],
-          ['x','Stop','btn-stop']
+          ['y','Allow','btn-yes'],
+          ['n','Deny','btn-no']
         ]) {
           const b = document.createElement('button');
           b.className = 'btn ' + cls;
@@ -614,27 +635,39 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (m.event === 'tool_finished') {
         const det = document.createElement('details');
         det.innerHTML = '<summary></summary><pre></pre>';
-        det.querySelector('summary').textContent = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)');
+        const title = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)');
+        det.querySelector('summary').textContent = title;
         det.querySelector('pre').textContent = m.data.output || '';
         log.appendChild(det);
+        if (isPlanRun) {
+          planCopyParts.push('[' + title + ']\n' + (m.data.output || ''));
+        }
       } else if (m.event === 'task_finished') {
         if (!planActive) {
           busyBar.style.display = 'none';
         }
         if (m.data.text) {
+          if (isPlanRun) {
+            planCopyParts.push(m.data.text);
+          }
           const wrap = document.createElement('div');
           wrap.className = 'ai-msg';
           wrap.textContent = m.data.text;
-          const cp = document.createElement('button');
-          cp.className = 'btn btn-copy';
-          cp.textContent = 'Copy';
-          cp.onclick = () => {
-            navigator.clipboard.writeText(m.data.text);
-            cp.textContent = 'Copied!';
-            setTimeout(() => { cp.textContent = 'Copy'; }, 2000);
-          };
           log.appendChild(wrap);
-          log.appendChild(cp);
+          if (!planActive) {
+            const copyText = isPlanRun && planCopyParts.length > 0
+              ? planCopyParts.join('\n\n---\n\n')
+              : m.data.text;
+            const cp = document.createElement('button');
+            cp.className = 'btn btn-copy';
+            cp.textContent = isPlanRun ? 'Copy All' : 'Copy';
+            cp.onclick = () => {
+              navigator.clipboard.writeText(copyText);
+              cp.textContent = 'Copied!';
+              setTimeout(() => { cp.textContent = isPlanRun ? 'Copy All' : 'Copy'; }, 2000);
+            };
+            log.appendChild(cp);
+          }
         }
       }
       log.scrollTop = log.scrollHeight;
