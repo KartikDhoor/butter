@@ -100,7 +100,10 @@ class ListFilesTool(Tool):
         self.guard = guard if guard is not None else (WorkspaceGuard(root) if root else None)
 
     def execute(self, args: dict[str, Any], context: Any = None) -> ToolResult:
-        raw_path = args.get("path", ".")
+        raw_val = args.get("path")
+        if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+            raw_val = args.get("directory") or args.get("dir") or "."
+        raw_path = str(raw_val).strip() or "."
         recursive = bool(args.get("recursive", False))
         max_depth = int(args.get("max_depth", 2))
 

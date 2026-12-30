@@ -74,6 +74,10 @@ def serialize_event(event: Event, perm_id: str | None = None) -> tuple[str, dict
         }
     if isinstance(event, SettingsChanged):
         return "settings_changed", {"settings": event.settings}
+    if type(event).__name__ == "PlanUpdated" and hasattr(event, "steps"):
+        return "plan_updated", {
+            "steps": [{"status": st, "text": txt} for st, txt in event.steps]
+        }
     raw_val = str(asdict(event)) if hasattr(event, "__dataclass_fields__") else str(event)
     return "event", {"raw": raw_val}
 
@@ -89,12 +93,14 @@ class ServeState:
         on_settings_update: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         get_settings: Callable[[], dict[str, Any]] | None = None,
         get_models: Callable[[], list[dict[str, Any]]] | None = None,
+        task_runner: Callable[[str, threading.Event], None] | None = None,
     ) -> None:
         self.agent = agent
         self.token = token or secrets.token_urlsafe(32)
         self._on_settings_update = on_settings_update
         self._get_settings = get_settings
         self._get_models = get_models
+        self._task_runner = task_runner
         self._lock = threading.Lock()
         self._subscribers: list[Queue[tuple[str, dict[str, Any]]]] = []
         self._pending_permissions: dict[str, PermissionNeeded] = {}
@@ -153,7 +159,10 @@ class ServeState:
 
         def _worker() -> None:
             try:
-                self.agent.run(prompt, cancel_event=cancel_ev)
+                if self._task_runner is not None:
+                    self._task_runner(prompt, cancel_ev)
+                else:
+                    self.agent.run(prompt, cancel_event=cancel_ev)
             finally:
                 with self._lock:
                     self._task_running = False

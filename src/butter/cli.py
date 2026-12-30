@@ -4302,11 +4302,143 @@ def main(argv: list[str] | None = None) -> int:
                         _sync_serve_policy()
                 return _get_settings()
 
+            def _serve_run_task(prompt: str, cancel_ev: threading.Event) -> None:
+                is_planned = work_mode == "plan"
+                is_research = work_mode == "research"
+                if not (is_planned or is_research):
+                    agent.run(prompt, cancel_event=cancel_ev)
+                    return
+
+                import re
+
+                from butter.core import Message
+                from butter.ui.events import (
+                    ProviderCallFinished,
+                    ProviderCallStarted,
+                    TaskFinished,
+                )
+                from butter.ui.fullscreen import PlanUpdated
+
+                steps: list[str] = []
+                label = "research" if is_research else "plan"
+                agent.event_bus.emit(
+                    ProviderCallStarted(
+                        label="Planning research queries" if is_research else "Creating plan steps"
+                    )
+                )
+                try:
+                    plan_prompt = (
+                        "List 1 to 4 specific things to search or inspect "
+                        "(format: '1. <query>', one line each, NO prose) "
+                        f"to research: {prompt}"
+                        if is_research
+                        else (
+                            "Output ONLY 3 to 5 short numbered action steps "
+                            "(format: '1. <action>'), one line each, "
+                            f"NO code blocks and NO prose, for: {prompt}"
+                        )
+                    )
+                    plan_resp = agent.provider.chat(
+                        messages=[Message(role="user", content=plan_prompt)],
+                        tools=None,
+                        cancel=cancel_ev,
+                    )
+                    raw_plan = (plan_resp.message.content or "").strip()
+                    for ln in raw_plan.splitlines():
+                        m = re.match(r"^\s*\d+[.)]\s+(.+)$", ln)
+                        if m:
+                            cleaned = m.group(1).strip().strip("*")
+                            if cleaned:
+                                steps.append(cleaned)
+                    steps = steps[: (4 if is_research else 5)]
+                finally:
+                    agent.event_bus.emit(ProviderCallFinished())
+
+                if not steps:
+                    agent.run(prompt, cancel_event=cancel_ev)
+                    return
+
+                agent.event_bus.emit(
+                    ContextNotice(message=f"[{label}] {len(steps)} steps queued.")
+                )
+                statuses = ["pending"] * len(steps)
+                agent.event_bus.emit(
+                    PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                )
+                total_tools = 0
+                for idx, step_text in enumerate(steps):
+                    if cancel_ev.is_set():
+                        break
+                    statuses[idx] = "active"
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                    )
+                    step_res = agent.run(
+                        f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
+                        f"Overall goal: {prompt}",
+                        cancel_event=cancel_ev,
+                    )
+                    total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                    if cancel_ev.is_set():
+                        break
+                    statuses[idx] = "done"
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                    )
+                    agent.event_bus.emit(
+                        ContextNotice(
+                            message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                        )
+                    )
+
+                if cancel_ev.is_set():
+                    agent.event_bus.emit(
+                        TaskFinished(
+                            reason="cancelled",
+                            turns=len(steps),
+                            tool_calls_count=total_tools,
+                            text="Stopped by user.",
+                        )
+                    )
+                    return
+
+                summary_prompt = (
+                    "In one concise combined answer, synthesize everything found "
+                    f"across the {len(steps)} steps for: {prompt}"
+                    if is_research
+                    else (
+                        "In one concise summary, report everything done "
+                        f"and verified across the {len(steps)} steps for: {prompt}"
+                    )
+                )
+                agent.event_bus.emit(ProviderCallStarted(label="Summarizing results"))
+                try:
+                    final_resp = agent.provider.chat(
+                        messages=[
+                            *agent.messages,
+                            Message(role="user", content=summary_prompt),
+                        ],
+                        tools=None,
+                        cancel=cancel_ev,
+                    )
+                finally:
+                    agent.event_bus.emit(ProviderCallFinished())
+                final_text = (final_resp.message.content or "").strip() or "Done."
+                agent.event_bus.emit(
+                    TaskFinished(
+                        reason="done",
+                        turns=len(steps),
+                        tool_calls_count=total_tools,
+                        text=final_text,
+                    )
+                )
+
             state = ServeState(
                 agent,
                 get_settings=_get_settings,
                 on_settings_update=_update_settings,
                 get_models=_get_models,
+                task_runner=_serve_run_task,
             )
             srv = create_serve_server(state, host="127.0.0.1", port=0)
             url = f"http://127.0.0.1:{srv.server_address[1]}"

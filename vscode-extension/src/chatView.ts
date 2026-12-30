@@ -172,6 +172,23 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .hist-item:hover { background: var(--vscode-list-hoverBackground); }
   .hist-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
+  #planBox {
+    display: none;
+    margin: 6px 8px 0;
+    padding: 8px 10px;
+    border: 1px solid var(--vscode-panel-border);
+    border-left: 3px solid #60a5fa;
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background);
+    font-size: 12px;
+    gap: 4px;
+    flex-direction: column;
+  }
+  #planBox.open { display: flex; }
+  .plan-step { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; }
+  .plan-step.pending { color: var(--vscode-descriptionForeground); }
+  .plan-step.active { color: #60a5fa; font-weight: 600; }
+  .plan-step.done { color: #34d399; }
   .row { display: flex; gap: 6px; align-items: center; }
   #log {
     flex: 1;
@@ -329,6 +346,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <strong>Chat History</strong>
     <div id="historyList">Loading...</div>
   </div>
+  <div id="planBox"></div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
     <div class="row">
@@ -381,6 +399,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const settingsPanel = document.getElementById('settingsPanel');
     const historyPanel = document.getElementById('historyPanel');
     const historyList = document.getElementById('historyList');
+    const planBox = document.getElementById('planBox');
+    let planActive = false;
     const modelPickBtn = document.getElementById('modelPickBtn');
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
@@ -413,6 +433,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('newBtn').onclick = () => {
       log.innerHTML = '';
+      planBox.innerHTML = '';
+      planBox.classList.remove('open');
+      planActive = false;
       vscode.postMessage({ type: 'newSession' });
     };
     document.getElementById('settingsBtn').onclick = () => {
@@ -547,7 +570,27 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type !== 'serveEvent') return;
-      if (m.event === 'provider_started') {
+      if (m.event === 'plan_updated' && Array.isArray(m.data.steps)) {
+        planBox.innerHTML = '<strong>Plan Tasks</strong>';
+        let hasRemaining = false;
+        for (const st of m.data.steps) {
+          const row = document.createElement('div');
+          row.className = 'plan-step ' + (st.status || 'pending');
+          const icon = st.status === 'done' ? '[✓]' : st.status === 'active' ? '[→]' : '[ ]';
+          if (st.status === 'active' || st.status === 'pending') hasRemaining = true;
+          row.textContent = icon + ' ' + (st.text || '');
+          planBox.appendChild(row);
+        }
+        planActive = hasRemaining;
+        planBox.classList.add('open');
+        return;
+      }
+      if (m.event === 'context_notice' && m.data.message) {
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = m.data.message;
+        log.appendChild(div);
+      } else if (m.event === 'provider_started') {
         busyBar.style.display = 'block';
       } else if (m.event === 'permission_needed') {
         const box = document.createElement('div');
@@ -575,7 +618,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         det.querySelector('pre').textContent = m.data.output || '';
         log.appendChild(det);
       } else if (m.event === 'task_finished') {
-        busyBar.style.display = 'none';
+        if (!planActive) {
+          busyBar.style.display = 'none';
+        }
         if (m.data.text) {
           const wrap = document.createElement('div');
           wrap.className = 'ai-msg';
