@@ -4217,6 +4217,19 @@ def main(argv: list[str] | None = None) -> int:
             from butter.serve import ServeState, create_serve_server
 
             role_settings = RoleSettings()
+            work_mode = "chat"
+            perm_level = "ask"
+
+            def _sync_serve_policy() -> None:
+                if isinstance(agent.executor.policy, PermissionEngine):
+                    if perm_level in ("auto", "full"):
+                        agent.executor.policy.mode = "trusted"
+                    elif perm_level == "locked":
+                        agent.executor.policy.mode = "locked"
+                    else:
+                        agent.executor.policy.mode = "ask"
+                if planner is not None:
+                    planner.mode = "always" if work_mode == "plan" else "off"
 
             def _get_models() -> list[dict[str, str]]:
                 models_dir = Path(args.models_dir) if getattr(args, "models_dir", None) else None
@@ -4263,15 +4276,33 @@ def main(argv: list[str] | None = None) -> int:
                 return out
 
             def _get_settings() -> dict[str, Any]:
-                return role_settings.to_dict()
+                data = role_settings.to_dict()
+                data["mode"] = work_mode
+                data["permission"] = perm_level
+                return data
 
             def _update_settings(patch: dict[str, Any]) -> dict[str, Any]:
-                role_settings.apply_patch(patch)
-                if "mode" in patch and isinstance(agent.executor.policy, PermissionEngine):
-                    agent.executor.policy.mode = map_interaction_to_permission_mode(
-                        role_settings.interaction_mode
-                    )
-                return role_settings.to_dict()
+                nonlocal work_mode, perm_level
+                sub_patch = {k: v for k, v in patch.items() if k in ("roles", "planner")}
+                if sub_patch:
+                    role_settings.apply_patch(sub_patch)
+                if "mode" in patch:
+                    raw_mode = str(patch["mode"]).strip().lower()
+                    if raw_mode in ("chat", "plan", "research"):
+                        work_mode = raw_mode
+                        _sync_serve_policy()
+                    elif raw_mode in ("ask", "act"):
+                        role_settings.apply_patch({"mode": raw_mode})
+                        if isinstance(agent.executor.policy, PermissionEngine):
+                            agent.executor.policy.mode = map_interaction_to_permission_mode(
+                                raw_mode
+                            )
+                if "permission" in patch:
+                    raw_perm = str(patch["permission"]).strip().lower()
+                    if raw_perm in ("ask", "auto", "full", "locked"):
+                        perm_level = raw_perm
+                        _sync_serve_policy()
+                return _get_settings()
 
             state = ServeState(
                 agent,

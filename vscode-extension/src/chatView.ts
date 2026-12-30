@@ -205,7 +205,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-family: inherit;
     font-size: 13px;
   }
-  .controls { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .controls { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; width: 100%; }
   .controls-left { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
   select, input[type="password"] {
     background: var(--vscode-dropdown-background);
@@ -215,7 +215,59 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     padding: 3px 5px;
     font-size: 11px;
   }
-  #modelPick { flex: 1; min-width: 0; }
+  #workMode, #permLevel { flex-shrink: 0; }
+  .model-wrap { position: relative; flex: 1; min-width: 0; }
+  .model-btn {
+    width: 100%;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 11px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .model-menu {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    min-width: 210px;
+    max-width: min(320px, 85vw);
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 4px;
+    z-index: 50;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .model-menu.open { display: block; }
+  .model-opt {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    background: transparent;
+    color: var(--vscode-dropdown-foreground);
+    border: none;
+    border-radius: 4px;
+    padding: 5px 6px;
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .model-opt:hover, .model-opt.active {
+    background: var(--vscode-list-hoverBackground);
+  }
+  .model-opt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-opt-detail { color: var(--vscode-descriptionForeground); flex-shrink: 0; font-size: 10px; }
   .status-line {
     padding: 4px 10px;
     font-size: 11px;
@@ -224,6 +276,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .status-line.err { color: #f87171; }
   .send-btn {
+    flex-shrink: 0;
     background: #2563eb;
     color: #fff;
     border: none;
@@ -279,10 +332,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <option value="full">Full</option>
           <option value="locked">Locked</option>
         </select>
-        <select id="modelPick" title="Model">
-          <option value="ollama:qwen2.5-coder:7b">ollama:qwen2.5-coder:7b</option>
-          <option value="ollama:qwen2.5-coder:3b">ollama:qwen2.5-coder:3b</option>
-        </select>
+        <div class="model-wrap" id="modelWrap">
+          <button type="button" class="model-btn" id="modelPickBtn" title="Model">qwen2.5-coder:7b</button>
+          <div class="model-menu" id="modelMenu"></div>
+        </div>
       </div>
       <button class="send-btn" id="send">&crarr;</button>
     </div>
@@ -293,8 +346,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const promptEl = document.getElementById('prompt');
     const busyBar = document.getElementById('busyBar');
     const settingsPanel = document.getElementById('settingsPanel');
-    const modelPick = document.getElementById('modelPick');
+    const modelPickBtn = document.getElementById('modelPickBtn');
+    const modelMenu = document.getElementById('modelMenu');
+    const modelWrap = document.getElementById('modelWrap');
     const statusLine = document.getElementById('statusLine');
+    let currentModelKey = 'ollama:qwen2.5-coder:7b';
 
     function sendPrompt() {
       const p = promptEl.value.trim();
@@ -343,17 +399,26 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     document.getElementById('permLevel').onchange = (e) => {
       vscode.postMessage({ type: 'setPermission', permission: e.target.value });
     };
-    modelPick.onchange = () => {
-      const val = modelPick.value || '';
-      const idx = val.indexOf(':');
-      if (idx > 0) {
-        vscode.postMessage({
-          type: 'setModel',
-          provider: val.slice(0, idx),
-          model: val.slice(idx + 1),
-        });
-      }
+    modelPickBtn.onclick = (e) => {
+      e.stopPropagation();
+      modelMenu.classList.toggle('open');
     };
+    document.addEventListener('click', (e) => {
+      if (!modelWrap.contains(e.target)) {
+        modelMenu.classList.remove('open');
+      }
+    });
+
+    function selectModel(provider, id) {
+      currentModelKey = provider + ':' + id;
+      modelPickBtn.textContent = id + ' \u25BE';
+      modelPickBtn.title = currentModelKey;
+      modelMenu.classList.remove('open');
+      for (const el of modelMenu.querySelectorAll('.model-opt')) {
+        el.classList.toggle('active', el.dataset.key === currentModelKey);
+      }
+      vscode.postMessage({ type: 'setModel', provider, model: id });
+    }
 
     window.addEventListener('message', (ev) => {
       const m = ev.data;
@@ -371,18 +436,31 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
-        const prev = modelPick.value;
-        modelPick.innerHTML = '';
+        modelMenu.innerHTML = '';
         for (const item of m.models) {
-          const opt = document.createElement('option');
-          opt.value = item.provider + ':' + item.id;
-          opt.textContent = item.detail
-            ? item.provider + ':' + item.id + ' (' + item.detail + ')'
-            : item.provider + ':' + item.id;
-          modelPick.appendChild(opt);
+          const key = item.provider + ':' + item.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
+          btn.dataset.key = key;
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'model-opt-name';
+          nameSpan.textContent = key;
+          btn.appendChild(nameSpan);
+          if (item.detail) {
+            const detSpan = document.createElement('span');
+            detSpan.className = 'model-opt-detail';
+            detSpan.textContent = item.detail;
+            btn.appendChild(detSpan);
+          }
+          btn.onclick = () => selectModel(item.provider, item.id);
+          modelMenu.appendChild(btn);
         }
-        if (prev && Array.from(modelPick.options).some((o) => o.value === prev)) {
-          modelPick.value = prev;
+        if (m.models.length > 0) {
+          const match = m.models.find((it) => (it.provider + ':' + it.id) === currentModelKey) || m.models[0];
+          currentModelKey = match.provider + ':' + match.id;
+          modelPickBtn.textContent = match.id + ' \u25BE';
+          modelPickBtn.title = currentModelKey;
         }
         return;
       }
