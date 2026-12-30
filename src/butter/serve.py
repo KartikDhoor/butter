@@ -675,6 +675,8 @@ class ServeState:
                         },
                     )
         self.emit_custom_event(name, payload)
+        if name == "task_finished":
+            self.emit_context_budget()
 
     def subscribe(self) -> Queue[tuple[str, dict[str, Any]]]:
         q: Queue[tuple[str, dict[str, Any]]] = Queue()
@@ -912,6 +914,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
             if self.path == "/settings":
+                state.emit_context_budget()
                 self._send_json(HTTPStatus.OK, state.read_settings())
                 return
             if self.path == "/models":

@@ -29,6 +29,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
       const modesRes = await client.getModes();
       this.view?.webview.postMessage({ type: "modes", modes: modesRes.modes ?? [] });
+      await client.requestJson("GET", "/settings");
     } catch {
       // Ignore initial model/mode fetch errors
     }
@@ -492,7 +493,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     padding: 3px 5px;
     font-size: 11px;
   }
-  #workMode, #permLevel { flex-shrink: 0; }
+  #workMode { flex-shrink: 1; min-width: 64px; max-width: 105px; overflow: hidden; text-overflow: ellipsis; }
+  #permLevel { flex-shrink: 0; max-width: 68px; }
   .model-wrap { flex: 1; min-width: 0; }
   .model-btn {
     width: 100%;
@@ -705,7 +707,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <div class="model-menu" id="modelMenu"></div>
         </div>
       </div>
-      <button type="button" class="ctx-pill" id="ctxMeter" title="Context usage breakdown">0%</button>
+      <button type="button" class="ctx-pill" id="ctxMeter" title="Context window used — click for breakdown">ctx --</button>
       <button class="send-btn" id="send">&crarr;</button>
     </div>
   </div>
@@ -1274,7 +1276,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const win = m.data.window_tokens || 8192;
         const pct = win > 0 ? Math.round((used / win) * 100) : 0;
         const trimmed = Array.isArray(m.data.trimmed) ? m.data.trimmed : [];
-        ctxMeter.textContent = (used / 1000).toFixed(1) + 'k/' + (win / 1000).toFixed(1) + 'k (' + pct + '%)' + (trimmed.length ? ' !' : '');
+        ctxMeter.textContent = 'ctx ' + pct + '%' + (trimmed.length ? ' !' : '');
+        ctxMeter.title = (used / 1000).toFixed(1) + 'k / ' + (win / 1000).toFixed(1) + 'k tokens — click for breakdown';
         ctxMeter.className = trimmed.length ? 'ctx-pill warn' : 'ctx-pill';
         const bd = m.data.breakdown || {};
         ctxPopover.innerHTML = '<strong>Context Breakdown</strong><br>'
