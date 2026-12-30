@@ -194,6 +194,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .plan-step.pending { color: var(--vscode-descriptionForeground); }
   .plan-step.active { color: #60a5fa; font-weight: 600; }
   .plan-step.done { color: #34d399; }
+  .plan-step.failed { color: #f87171; }
   .row { display: flex; gap: 6px; align-items: center; }
   #log {
     flex: 1;
@@ -629,7 +630,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         for (const st of m.data.steps) {
           const row = document.createElement('div');
           row.className = 'plan-step ' + (st.status || 'pending');
-          const icon = st.status === 'done' ? '[✓]' : st.status === 'active' ? '[→]' : '[ ]';
+          const icon = st.status === 'done'
+            ? '[✓]'
+            : st.status === 'active'
+            ? '[→]'
+            : st.status === 'failed'
+            ? '[✗]'
+            : '[ ]';
           if (st.status === 'active' || st.status === 'pending') hasRemaining = true;
           row.textContent = icon + ' ' + (st.text || '');
           activePlanBox.appendChild(row);
@@ -699,6 +706,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         box.appendChild(acts);
         log.appendChild(box);
       } else if (m.event === 'task_finished') {
+        if (m.data.reason === 'error' || m.data.reason === 'cancelled') {
+          planActive = false;
+        }
         if (!planActive) {
           busyBar.style.display = 'none';
         }

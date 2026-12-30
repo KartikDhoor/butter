@@ -4393,9 +4393,10 @@ def main(argv: list[str] | None = None) -> int:
                         f"to research: {prompt}"
                         if is_research
                         else (
-                            "Output ONLY 3 to 5 short one-line action steps "
-                            "(format: '1. <short action>'). No code blocks, no prose, "
-                            "no trailing colons. Include running tests if relevant. "
+                            "Output ONLY 3 to 4 short one-line action steps "
+                            "(format: '1. <short action>'). Combine creating and writing "
+                            "a file into one step (never output 'touch'). No code blocks, "
+                            "no prose, no trailing colons. Include running tests if relevant. "
                             f"Task: {prompt}"
                         )
                     )
@@ -4447,29 +4448,68 @@ def main(argv: list[str] | None = None) -> int:
                         "use tools (list_files, read_file, write_file, edit_file, run_command) "
                         "directly to inspect files, run checks, and complete this step."
                     )
-                    step_res = agent.run(
-                        step_prompt,
-                        cancel_event=cancel_ev,
-                    )
+                    try:
+                        step_res = agent.run(
+                            step_prompt,
+                            cancel_event=cancel_ev,
+                        )
+                    except Exception as exc:
+                        statuses[idx] = "failed"
+                        agent.event_bus.emit(
+                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                        )
+                        agent.event_bus.emit(
+                            ContextNotice(
+                                message=f"[{label}] Step {idx + 1}/{len(steps)} failed: {exc}"
+                            )
+                        )
+                        agent.event_bus.emit(
+                            TaskFinished(
+                                reason="error",
+                                turns=idx + 1,
+                                tool_calls_count=total_tools,
+                                text=f"Stopped at Step {idx + 1}/{len(steps)}: {exc}",
+                            )
+                        )
+                        return
                     total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
+                    step_reason = str(getattr(step_res, "reason", "done") or "done")
                     step_summary = ""
                     if agent.messages:
                         last_msg = agent.messages[-1]
                         if getattr(last_msg, "role", "") == "assistant":
                             step_summary = str(getattr(last_msg, "content", "") or "").strip()
-                    short_sum = (step_summary.splitlines()[0][:140] if step_summary else "done")
+                    short_sum = (
+                        step_summary.splitlines()[0][:140]
+                        if step_summary
+                        else step_reason
+                    )
                     completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
                     if cancel_ev.is_set():
                         break
-                    statuses[idx] = "done"
-                    agent.event_bus.emit(
-                        PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
-                    )
-                    agent.event_bus.emit(
-                        ContextNotice(
-                            message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                    if step_reason not in ("done", "completed", "ok"):
+                        statuses[idx] = "failed"
+                        agent.event_bus.emit(
+                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
                         )
-                    )
+                        agent.event_bus.emit(
+                            ContextNotice(
+                                message=(
+                                    f"[{label}] Step {idx + 1}/{len(steps)} stopped "
+                                    f"({step_reason})."
+                                )
+                            )
+                        )
+                    else:
+                        statuses[idx] = "done"
+                        agent.event_bus.emit(
+                            PlanUpdated(steps=tuple(zip(statuses, steps, strict=True)))
+                        )
+                        agent.event_bus.emit(
+                            ContextNotice(
+                                message=f"[{label}] Step {idx + 1}/{len(steps)} completed."
+                            )
+                        )
 
                 if cancel_ev.is_set():
                     agent.event_bus.emit(

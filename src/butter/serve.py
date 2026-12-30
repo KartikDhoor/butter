@@ -174,6 +174,16 @@ class ServeState:
                     self._task_runner(prompt, cancel_ev)
                 else:
                     self.agent.run(prompt, cancel_event=cancel_ev)
+            except Exception as exc:
+                self.agent.event_bus.emit(ContextNotice(message=f"[error] {exc}"))
+                self.agent.event_bus.emit(
+                    TaskFinished(
+                        reason="error",
+                        turns=0,
+                        tool_calls_count=0,
+                        text=f"Error: {exc}",
+                    )
+                )
             finally:
                 with self._lock:
                     self._task_running = False
