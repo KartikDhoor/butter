@@ -278,7 +278,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     height: 100vh;
     display: flex;
     flex-direction: column;
-    overflow-x: hidden;
+    overflow: hidden;
     color: var(--vscode-foreground);
     background: var(--vscode-sideBar-background);
   }
@@ -306,15 +306,38 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
   #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel, #modesPanel {
     display: none;
-    padding: 10px;
-    border-bottom: 1px solid var(--vscode-panel-border);
-    background: var(--vscode-editorWidget-background);
-    gap: 6px;
+    padding: 12px;
+    background: var(--vscode-sideBar-background);
+    gap: 8px;
     flex-direction: column;
-    max-height: 300px;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
   }
   #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open, #modesPanel.open { display: flex; }
+  .page-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+    gap: 6px;
+  }
+  .back-btn {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border: none;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .back-btn:hover { opacity: 0.9; }
+  .icon-btn.active {
+    background: var(--vscode-toolbar-hoverBackground);
+    border-color: var(--vscode-focusBorder, var(--vscode-panel-border));
+  }
   .rule-row {
     display: flex;
     align-items: center;
@@ -421,6 +444,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .row { display: flex; gap: 6px; align-items: center; }
   #log {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
     padding: 10px;
@@ -647,26 +671,33 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="statusLine" class="status-line">Starting Butter server...</div>
   <div id="cmdPanel">
-    <strong>Commands</strong>
+    <div class="page-hdr">
+      <strong>Commands &amp; Tools</strong>
+      <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+    </div>
     <button class="hist-item" data-cmd="undo">Undo last edit <span class="hist-meta">/undo</span></button>
     <button class="hist-item" data-cmd="compact">Compact history <span class="hist-meta">/compact</span></button>
     <button class="hist-item" data-cmd="context">Context budget <span class="hist-meta">/context</span></button>
     <button class="hist-item" data-cmd="doctor">Diagnostics <span class="hist-meta">/doctor</span></button>
   </div>
   <div id="historyPanel">
-    <div class="row" style="justify-content:space-between;">
+    <div class="page-hdr">
       <strong>History</strong>
       <div class="row">
         <button class="btn btn-no" id="tabChats" style="padding:2px 6px;font-size:11px;">Chats</button>
         <button class="btn btn-no" id="tabRuns" style="padding:2px 6px;font-size:11px;">Runs</button>
+        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
       </div>
     </div>
     <div id="historyList">Loading...</div>
   </div>
   <div id="modesPanel">
-    <div style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-hdr">
       <strong>Custom Orchestration Modes</strong>
-      <button class="btn btn-yes" id="newModeBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+      <div class="row">
+        <button class="btn btn-yes" id="newModeBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+      </div>
     </div>
     <div id="modesList">Loading...</div>
     <datalist id="knownModelsList"></datalist>
@@ -706,9 +737,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     </div>
   </div>
   <div id="rulesPanel">
-    <div style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="page-hdr">
       <strong>Workspace Rules (.butter/rules)</strong>
-      <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+      <div class="row">
+        <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+      </div>
     </div>
     <div id="rulesError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
     <div id="rulesList">Loading...</div>
@@ -729,7 +763,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     </div>
   </div>
   <div id="settingsPanel">
-    <strong>Settings &amp; API Keys (saved once, no login)</strong>
+    <div class="page-hdr">
+      <strong>Settings &amp; API Keys</strong>
+      <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+    </div>
+    <span class="rule-meta">Saved once locally — no login required.</span>
     <div id="keysStatus" class="row" style="flex-wrap:wrap;gap:4px;"></div>
     <div class="row">
       <select id="keyProvider">
@@ -805,7 +843,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const p = String(prov || '').toLowerCase();
       if (p === 'ollama' || p === 'llama' || p === 'llama_cpp' || p === 'llama-server') return true;
       const row = cachedKeys.find((k) => String(k.provider || '').toLowerCase() === p);
-      return Boolean(row && row.status && String(row.status).toLowerCase() === 'set');
+      const st = row && row.status ? String(row.status).toLowerCase() : '';
+      return st === 'configured' || st === 'set';
     }
 
     function renderKeysStatus() {
@@ -815,13 +854,46 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const wanted = ['gemini', 'deepseek', 'openai', 'tavily', 'exa'];
       for (const name of wanted) {
         const row = cachedKeys.find((k) => String(k.provider || '').toLowerCase() === name);
-        const set = Boolean(row && row.status && String(row.status).toLowerCase() === 'set');
+        const st = row && row.status ? String(row.status).toLowerCase() : '';
+        const set = st === 'configured' || st === 'set';
         const badge = document.createElement('span');
         badge.className = 'rule-meta';
         badge.style.cssText = 'padding:2px 6px;border-radius:4px;border:1px solid var(--vscode-panel-border);color:' + (set ? '#34d399' : 'var(--vscode-descriptionForeground)');
-        badge.textContent = name + ': ' + (set ? '✓ set' : 'not set');
+        badge.textContent = name + ': ' + (set ? '\u2713 set' : 'not set');
         box.appendChild(badge);
       }
+    }
+
+    const composerEl = document.querySelector('.input-wrap');
+    const pageMap = [
+      ['modesPanel', 'modesBtn'],
+      ['rulesPanel', 'rulesBtn'],
+      ['cmdPanel', 'cmdBtn'],
+      ['historyPanel', 'historyBtn'],
+      ['settingsPanel', 'settingsBtn']
+    ];
+    let activePageId = null;
+
+    function showPage(panelId) {
+      if (panelId && activePageId === panelId) {
+        panelId = null;
+      }
+      activePageId = panelId;
+      for (const [pid, bid] of pageMap) {
+        const pEl = document.getElementById(pid);
+        const bEl = document.getElementById(bid);
+        const open = pid === panelId;
+        if (pEl) pEl.classList.toggle('open', open);
+        if (bEl) bEl.classList.toggle('active', open);
+      }
+      const inChat = panelId === null;
+      log.style.display = inChat ? 'flex' : 'none';
+      if (composerEl) composerEl.style.display = inChat ? 'flex' : 'none';
+      busyBar.style.display = inChat ? '' : 'none';
+    }
+
+    for (const backBtn of document.querySelectorAll('[data-back="chat"]')) {
+      backBtn.onclick = () => showPage(null);
     }
 
     function matchProv(itemProv, selProv) {
@@ -1055,6 +1127,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       vscode.postMessage({ type: 'listRuns' });
     };
     document.getElementById('newBtn').onclick = () => {
+      showPage(null);
       log.innerHTML = '';
       activePlanBox = null;
       planActive = false;
@@ -1063,22 +1136,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       vscode.postMessage({ type: 'newSession' });
     };
     document.getElementById('settingsBtn').onclick = () => {
-      historyPanel.classList.remove('open');
-      cmdPanel.classList.remove('open');
-      rulesPanel.classList.remove('open');
-      modesPanel.classList.remove('open');
-      settingsPanel.classList.toggle('open');
+      showPage('settingsPanel');
       if (settingsPanel.classList.contains('open')) {
         renderKeysStatus();
         vscode.postMessage({ type: 'getSettings' });
       }
     };
     document.getElementById('modesBtn').onclick = () => {
-      historyPanel.classList.remove('open');
-      cmdPanel.classList.remove('open');
-      settingsPanel.classList.remove('open');
-      rulesPanel.classList.remove('open');
-      modesPanel.classList.toggle('open');
+      showPage('modesPanel');
       if (modesPanel.classList.contains('open')) {
         vscode.postMessage({ type: 'listModes' });
       }
@@ -1127,11 +1192,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       modeEditor.classList.remove('open');
     };
     document.getElementById('rulesBtn').onclick = () => {
-      historyPanel.classList.remove('open');
-      cmdPanel.classList.remove('open');
-      settingsPanel.classList.remove('open');
-      modesPanel.classList.remove('open');
-      rulesPanel.classList.toggle('open');
+      showPage('rulesPanel');
       if (rulesPanel.classList.contains('open')) {
         rulesError.style.display = 'none';
         rulesList.textContent = 'Loading...';
@@ -1165,21 +1226,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       ruleEditor.classList.remove('open');
     };
     document.getElementById('cmdBtn').onclick = () => {
-      historyPanel.classList.remove('open');
-      settingsPanel.classList.remove('open');
-      rulesPanel.classList.remove('open');
-      cmdPanel.classList.toggle('open');
+      showPage('cmdPanel');
     };
     for (const btn of cmdPanel.querySelectorAll('[data-cmd]')) {
       btn.onclick = () => {
-        cmdPanel.classList.remove('open');
+        showPage(null);
         vscode.postMessage({ type: 'runCmd', command: btn.dataset.cmd });
       };
     }
     document.getElementById('historyBtn').onclick = () => {
-      settingsPanel.classList.remove('open');
-      cmdPanel.classList.remove('open');
-      historyPanel.classList.toggle('open');
+      showPage('historyPanel');
       if (historyPanel.classList.contains('open')) {
         historyList.textContent = 'Loading...';
         vscode.postMessage({ type: 'listSessions' });
@@ -1280,7 +1336,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             useB.onclick = () => {
               document.getElementById('workMode').value = cm.id;
               vscode.postMessage({ type: 'setMode', mode: cm.id });
-              modesPanel.classList.remove('open');
+              showPage(null);
             };
             acts.appendChild(useB);
             if (!cm.preset) {
@@ -1410,7 +1466,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           btn.appendChild(title);
           btn.appendChild(meta);
           btn.onclick = () => {
-            historyPanel.classList.remove('open');
+            showPage(null);
             if (r.has_report) vscode.postMessage({ type: 'loadRunReport', id: r.id });
           };
           historyList.appendChild(btn);
@@ -1447,7 +1503,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           btn.appendChild(title);
           btn.appendChild(meta);
           btn.onclick = () => {
-            historyPanel.classList.remove('open');
+            showPage(null);
             vscode.postMessage({ type: 'loadSession', id: s.id });
           };
           historyList.appendChild(btn);
