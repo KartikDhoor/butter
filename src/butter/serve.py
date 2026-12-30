@@ -299,7 +299,7 @@ class ServeState:
         ws = getattr(self.agent, "workspace_root", None)
         if ws is None:
             return []
-        store = SessionStore(ws / ".butter" / "sessions")
+        store = SessionStore(workspace=ws)
         items: list[dict[str, Any]] = []
         for info in store.list_sessions()[:20]:
             preview = info.id
@@ -329,7 +329,7 @@ class ServeState:
         ws = getattr(self.agent, "workspace_root", None)
         if ws is None:
             return {"ok": False, "error": "no workspace"}
-        store = SessionStore(ws / ".butter" / "sessions")
+        store = SessionStore(workspace=ws)
         loaded = store.load_session(session_id)
         self.agent.messages = list(loaded.messages)
         if hasattr(self.agent, "session_id"):

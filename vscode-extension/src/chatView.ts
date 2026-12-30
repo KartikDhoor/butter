@@ -95,17 +95,33 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const res = await this.client.getModels();
         webviewView.webview.postMessage({ type: "models", models: res.models ?? [] });
       } else if (msg.type === "listSessions") {
-        const res = await this.client.getSessions();
-        webviewView.webview.postMessage({ type: "sessions", sessions: res.sessions ?? [] });
+        try {
+          const res = await this.client.getSessions();
+          webviewView.webview.postMessage({ type: "sessions", sessions: res.sessions ?? [] });
+        } catch (err) {
+          webviewView.webview.postMessage({
+            type: "sessions",
+            sessions: [],
+            error: String(err),
+          });
+        }
       } else if (msg.type === "loadSession" && typeof msg.id === "string") {
-        const res = await this.client.loadSession(msg.id);
-        webviewView.webview.postMessage({
-          type: "sessionLoaded",
-          id: res.id,
-          messages: res.messages ?? [],
-        });
+        try {
+          const res = await this.client.loadSession(msg.id);
+          webviewView.webview.postMessage({
+            type: "sessionLoaded",
+            id: res.id,
+            messages: res.messages ?? [],
+          });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: `Failed to load session: ${String(err)}` });
+        }
       } else if (msg.type === "runCmd" && typeof msg.command === "string") {
-        await this.client.runCommand(msg.command);
+        try {
+          await this.client.runCommand(msg.command);
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: `Command failed: ${String(err)}` });
+        }
       }
     });
   }
@@ -180,6 +196,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .hist-item:hover { background: var(--vscode-list-hoverBackground); }
   .hist-meta { font-size: 10px; color: var(--vscode-descriptionForeground); }
   .plan-box {
+    flex-shrink: 0;
     display: flex;
     padding: 8px 10px;
     border: 1px solid var(--vscode-panel-border);
@@ -206,6 +223,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     gap: 8px;
   }
   .user-msg {
+    flex-shrink: 0;
     background: var(--vscode-editor-background);
     border-left: 3px solid #60a5fa;
     padding: 6px 8px;
@@ -214,24 +232,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     word-break: break-word;
   }
   .ai-msg {
+    flex-shrink: 0;
     padding: 4px 2px;
     line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  .notice { color: #fbbf24; font-size: 12px; overflow-wrap: anywhere; }
+  .notice { flex-shrink: 0; color: #fbbf24; font-size: 12px; overflow-wrap: anywhere; }
   details {
+    flex-shrink: 0;
     border: 1px solid var(--vscode-panel-border);
     border-radius: 6px;
-    padding: 4px 8px;
+    padding: 6px 8px;
     font-size: 12px;
-    max-width: 100%;
-    overflow: hidden;
+    width: 100%;
+    background: var(--vscode-editor-background);
   }
-  summary { cursor: pointer; color: #34d399; overflow-wrap: anywhere; }
+  summary { cursor: pointer; color: #34d399; overflow-wrap: anywhere; font-weight: 500; }
+  details[open] summary { margin-bottom: 4px; }
+  details pre { max-height: 220px; overflow-y: auto; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; margin: 4px 0; font-size: 12px; }
   .perm {
+    flex-shrink: 0;
     border: 1px solid var(--vscode-panel-border);
     border-left: 3px solid var(--vscode-focusBorder, #3b82f6);
     background: var(--vscode-editorWidget-background);
@@ -552,6 +575,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'sessions' && Array.isArray(m.sessions)) {
         historyList.innerHTML = '';
+        if (m.error) {
+          historyList.textContent = 'History error: ' + m.error;
+          return;
+        }
         if (m.sessions.length === 0) {
           historyList.textContent = 'No saved sessions yet.';
           return;
@@ -672,12 +699,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (m.event === 'tool_finished') {
         const det = document.createElement('details');
         det.innerHTML = '<summary></summary><pre></pre>';
-        const title = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)');
+        const outText = String(m.data.output || '');
+        const firstLine = outText.split('\\n').find((l) => l.trim()) || '';
+        const preview = firstLine.length > 55 ? firstLine.slice(0, 55) + '...' : firstLine;
+        const title = m.data.name + (m.data.ok ? ' (ok)' : ' (failed)') + (preview ? ' — ' + preview : '');
         det.querySelector('summary').textContent = title;
-        det.querySelector('pre').textContent = m.data.output || '';
+        det.querySelector('summary').style.color = m.data.ok ? '#34d399' : '#f87171';
+        det.querySelector('pre').textContent = outText || '(no output)';
         log.appendChild(det);
         if (isPlanRun) {
-          planCopyParts.push('[' + title + ']\\n' + (m.data.output || ''));
+          planCopyParts.push('[' + title + ']\\n' + outText);
         }
       } else if (m.event === 'auto_review_needed' && Array.isArray(m.data.files)) {
         const box = document.createElement('div');
