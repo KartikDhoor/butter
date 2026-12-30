@@ -175,6 +175,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         } catch {
           // Ignore
         }
+      } else if (msg.type === "listTools") {
+        try {
+          const res = await this.client.getTools();
+          webviewView.webview.postMessage({
+            type: "tools",
+            tools: res.tools ?? [],
+            mcp_hint: res.mcp_hint ?? "",
+          });
+        } catch {
+          webviewView.webview.postMessage({ type: "tools", tools: [], mcp_hint: "" });
+        }
       } else if (msg.type === "saveMode" && typeof msg.mode === "object" && msg.mode !== null) {
         try {
           const m = msg.mode as Record<string, unknown>;
@@ -707,6 +718,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <button class="hist-item" data-cmd="compact">Compact history <span class="hist-meta">/compact</span></button>
     <button class="hist-item" data-cmd="context">Context budget <span class="hist-meta">/context</span></button>
     <button class="hist-item" data-cmd="doctor">Diagnostics <span class="hist-meta">/doctor</span></button>
+    <strong style="margin-top:8px;">Active Tools &amp; MCP</strong>
+    <div id="toolsList" class="rule-meta">Loading tools...</div>
+    <div id="mcpGuide" style="display:none;flex-direction:column;gap:4px;">
+      <span class="rule-meta">Attach an MCP server in <code>.butter/config.toml</code>:</span>
+      <pre id="mcpSnippet" style="background:var(--vscode-editor-background);padding:6px;border-radius:4px;border:1px solid var(--vscode-panel-border);font-size:11px;"></pre>
+      <button type="button" class="btn btn-copy" id="copyMcpBtn" style="align-self:flex-start;">Copy MCP Config</button>
+    </div>
   </div>
   <div id="historyPanel">
     <div class="page-hdr">
@@ -1354,6 +1372,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('cmdBtn').onclick = () => {
       showPage('cmdPanel');
+      if (cmdPanel.classList.contains('open')) {
+        vscode.postMessage({ type: 'listTools' });
+      }
     };
     for (const btn of cmdPanel.querySelectorAll('[data-cmd]')) {
       btn.onclick = () => {
@@ -1442,6 +1463,41 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             dl.appendChild(opt);
           }
         }
+      }
+      if (m.type === 'tools' && Array.isArray(m.tools)) {
+        const tl = document.getElementById('toolsList');
+        const mg = document.getElementById('mcpGuide');
+        const ms = document.getElementById('mcpSnippet');
+        const cp = document.getElementById('copyMcpBtn');
+        if (tl) {
+          tl.innerHTML = '';
+          for (const t of m.tools) {
+            const row = document.createElement('div');
+            row.className = 'rule-row';
+            const left = document.createElement('strong');
+            left.textContent = t.name + ' [' + (t.risk || 'read') + ']';
+            const right = document.createElement('span');
+            right.className = 'rule-meta';
+            right.style.cssText = 'flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            right.textContent = t.description || '';
+            right.title = t.description || '';
+            row.appendChild(left);
+            row.appendChild(right);
+            tl.appendChild(row);
+          }
+        }
+        if (mg && ms && m.mcp_hint) {
+          ms.textContent = m.mcp_hint;
+          mg.style.display = 'flex';
+          if (cp) {
+            cp.onclick = () => {
+              navigator.clipboard.writeText(m.mcp_hint);
+              cp.textContent = 'Copied!';
+              setTimeout(() => { cp.textContent = 'Copy MCP Config'; }, 1500);
+            };
+          }
+        }
+        return;
       }
       if (m.type === 'modes' && Array.isArray(m.modes)) {
         cachedModes = m.modes;

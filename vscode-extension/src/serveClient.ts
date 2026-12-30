@@ -173,6 +173,10 @@ export class ButterServeClient {
     return this.requestJson("GET", "/modes");
   }
 
+  getTools(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/tools");
+  }
+
   createMode(mode: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.requestJson("POST", "/modes", mode);
   }

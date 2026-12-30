@@ -335,6 +335,29 @@ class ServeState:
                 "last_seq": self._event_seq,
             }
 
+    def list_tools_info(self) -> dict[str, Any]:
+        visible = self.agent._visible_tools() if hasattr(self.agent, "_visible_tools") else []
+        rows: list[dict[str, Any]] = []
+        for t in visible:
+            short = getattr(t, "description_short", "") or str(
+                getattr(t, "description", "")
+            ).splitlines()[0]
+            risk = getattr(getattr(t, "risk", None), "value", "read")
+            rows.append(
+                {
+                    "name": str(getattr(t, "name", "")),
+                    "risk": str(risk),
+                    "description": str(short),
+                    "source": "mcp" if getattr(t, "is_mcp", False) else "builtin",
+                }
+            )
+        mcp_hint = (
+            "[mcp_servers.my_server]\n"
+            'command = "npx"\n'
+            'args = ["-y", "@modelcontextprotocol/server-filesystem", "."]'
+        )
+        return {"tools": rows, "mcp_hint": mcp_hint}
+
     def list_skills(self) -> list[dict[str, Any]]:
         from butter.agent.prompts import estimate_tokens
         from butter.skills.loader import load_skills
@@ -986,6 +1009,9 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/skills":
                 self._send_json(HTTPStatus.OK, {"skills": state.list_skills()})
+                return
+            if self.path == "/tools":
+                self._send_json(HTTPStatus.OK, state.list_tools_info())
                 return
             if self.path == "/runs":
                 self._send_json(HTTPStatus.OK, {"runs": state.list_runs()})

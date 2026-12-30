@@ -551,6 +551,12 @@ DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
         "slash:/rules",
     ),
     PaletteAction(
+        "Workspace",
+        "Tools & MCP servers",
+        "/tools",
+        "slash:/tools",
+    ),
+    PaletteAction(
         "Modes & Safety",
         "Cycle permission (Ask / Auto / Full / Locked)",
         "ctrl+g",
@@ -908,6 +914,14 @@ def run_fullscreen_tui(
                 _trigger_new_session()
             else:
                 on_submit(cmd)
+                if cmd == "/rules":
+                    input_area.text = "/rule "
+                    input_area.buffer.cursor_position = len(input_area.text)
+                    app.layout.focus(input_area)
+                elif cmd == "/modes":
+                    input_area.text = "/modes "
+                    input_area.buffer.cursor_position = len(input_area.text)
+                    app.layout.focus(input_area)
         app.invalidate()
 
     def _select_model_choice(choice: ModelChoice) -> None:

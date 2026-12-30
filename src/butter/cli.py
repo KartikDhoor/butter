@@ -2124,9 +2124,38 @@ def _run_interactive_chat_impl(
                 f"MCP budget: {len(active_mcp)}/{mcp_slots} slots active "
                 f"({len(excluded_mcp)} excluded). Use /tools select to choose."
             )
+        else:
+            print(
+                "\nAttach an MCP server in .butter/config.toml:\n"
+                "  [mcp_servers.my_server]\n"
+                '  command = "npx"\n'
+                '  args = ["-y", "@modelcontextprotocol/server-filesystem", "."]'
+            )
 
     def _cmd_rules(arg: str) -> None:
+        cleaned = arg.strip()
+        if cleaned.lower().startswith("add "):
+            rest = cleaned[4:].strip()
+            if "|" in rest:
+                rname, rtext = rest.split("|", 1)
+            else:
+                rname, rtext = "custom-rule", rest
+            from butter.rules.loader import write_workspace_rule
+
+            try:
+                saved = write_workspace_rule(
+                    agent.workspace_root, rname.strip(), rtext.strip()
+                )
+                print(
+                    f"[rules] Saved workspace rule '{saved['name']}' "
+                    f"({saved['tokens']} tok) in .butter/rules/."
+                )
+            except Exception as exc:
+                print(f"[rules] Could not save rule: {exc}")
+            return
         handle_rules_command(active_rules, arg=arg)
+        if not cleaned:
+            print("Tip: add a rule with `/rule <text>` or `/rules add <name> | <text>`.")
 
     def _cmd_skills(_arg: str) -> None:
         from butter.skills.loader import load_skills, select_skills_for_prompt
