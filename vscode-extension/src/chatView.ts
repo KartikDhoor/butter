@@ -107,6 +107,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         await this.client.sendPermission(msg.id, msg.choice);
       } else if (msg.type === "setMode" && typeof msg.mode === "string") {
         await this.client.updateSettings({ mode: msg.mode });
+      } else if (msg.type === "setContextWindow" && typeof msg.tokens === "number") {
+        const res = await this.client.updateSettings({ context_window_tokens: msg.tokens });
+        webviewView.webview.postMessage({
+          type: "notice",
+          message: `Context window set to ${String(res.context_window_tokens ?? msg.tokens)} tokens.`,
+        });
       } else if (msg.type === "setPermission" && typeof msg.permission === "string") {
         await this.client.updateSettings({ permission: msg.permission });
       } else if (
@@ -829,6 +835,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <div class="row">
       <button class="btn btn-copy" id="refreshModelsBtn">Refresh Models</button>
     </div>
+    <strong style="margin-top:6px;">Model Context Window</strong>
+    <div class="row">
+      <select id="ctxWinSelect" style="flex:1;">
+        <option value="4096">4,096 tokens</option>
+        <option value="8192" selected>8,192 tokens</option>
+        <option value="16384">16,384 tokens</option>
+        <option value="32768">32,768 tokens</option>
+        <option value="65536">65,536 tokens</option>
+        <option value="131072">131,072 tokens</option>
+      </select>
+      <button class="btn btn-always" id="saveCtxBtn">Apply</button>
+    </div>
   </div>
   <div id="log" role="log" aria-live="polite"></div>
   <div id="busyBar" class="stage-bar">
@@ -1398,6 +1416,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     };
     document.getElementById('refreshModelsBtn').onclick = () => {
       vscode.postMessage({ type: 'refreshModels' });
+    };
+    document.getElementById('saveCtxBtn').onclick = () => {
+      const val = parseInt(document.getElementById('ctxWinSelect').value || '8192', 10);
+      vscode.postMessage({ type: 'setContextWindow', tokens: val });
     };
     document.getElementById('workMode').onchange = (e) => {
       vscode.postMessage({ type: 'setMode', mode: e.target.value });

@@ -539,10 +539,22 @@ DEFAULT_PALETTE_ACTIONS: tuple[PaletteAction, ...] = (
         "mode",
     ),
     PaletteAction(
+        "Session",
+        "Set model context window (/ctx)",
+        "/ctx",
+        "slash:/ctx",
+    ),
+    PaletteAction(
         "Modes & Safety",
         "Orchestration modes (list / switch)",
         "/modes",
         "slash:/modes",
+    ),
+    PaletteAction(
+        "Modes & Safety",
+        "Create orchestration mode",
+        "/modes create",
+        "slash:/modes create",
     ),
     PaletteAction(
         "Workspace",
@@ -915,11 +927,23 @@ def run_fullscreen_tui(
             else:
                 on_submit(cmd)
                 if cmd == "/rules":
-                    input_area.text = "/rule "
+                    input_area.text = "/rules add my-rule | "
                     input_area.buffer.cursor_position = len(input_area.text)
                     app.layout.focus(input_area)
                 elif cmd == "/modes":
                     input_area.text = "/modes "
+                    input_area.buffer.cursor_position = len(input_area.text)
+                    app.layout.focus(input_area)
+                elif cmd == "/modes create":
+                    input_area.text = (
+                        "/modes create my-mode | plan=ollama:qwen2.5-coder:7b | "
+                        "research=ollama:qwen2.5-coder:3b | search=tavily | "
+                        "work=ollama:qwen2.5-coder:3b | review=ollama:qwen2.5-coder:7b"
+                    )
+                    input_area.buffer.cursor_position = len(input_area.text)
+                    app.layout.focus(input_area)
+                elif cmd == "/ctx":
+                    input_area.text = "/ctx 16384"
                     input_area.buffer.cursor_position = len(input_area.text)
                     app.layout.focus(input_area)
         app.invalidate()

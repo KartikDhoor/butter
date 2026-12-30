@@ -2542,8 +2542,51 @@ def _run_interactive_chat_impl(
         active_cfg = loaded_config or load_config(workspace_root=agent.workspace_root)
         handle_config_command(active_cfg)
 
-    def _cmd_context(_arg: str) -> None:
+    def _cmd_context(arg: str) -> None:
+        cleaned = arg.strip()
+        if cleaned:
+            try:
+                new_win = int(cleaned)
+            except ValueError:
+                print("[context] Usage: /ctx <tokens> (e.g. /ctx 16384)")
+                return
+            if new_win < 1024 or new_win > 2_000_000:
+                print("[context] Window must be between 1024 and 2000000 tokens.")
+                return
+            agent.config.context_window_tokens = new_win
+            if hasattr(agent.provider, "num_ctx"):
+                agent.provider.num_ctx = new_win
+            if loaded_config is not None:
+                loaded_config.config.num_ctx = new_win
+                loaded_config.sources["num_ctx"] = "user (/ctx)"
+            cfg_path = Path.home() / ".butter" / "config.toml"
+            try:
+                import tomllib
+
+                import tomli_w
+
+                existing: dict[str, Any] = {}
+                if cfg_path.is_file():
+                    with cfg_path.open("rb") as fh:
+                        loaded_toml = tomllib.load(fh)
+                    if isinstance(loaded_toml, dict):
+                        existing = loaded_toml
+                models_tbl = dict(existing.get("models") or {})
+                pname = getattr(agent.provider, "name", provider_name)
+                mname = getattr(agent.provider, "model", model_name)
+                mkey = f"{pname}:{mname}"
+                entry = dict(models_tbl.get(mkey) or {})
+                entry["context_window_tokens"] = new_win
+                models_tbl[mkey] = entry
+                existing["models"] = models_tbl
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_bytes(tomli_w.dumps(existing).encode("utf-8"))
+            except Exception:
+                pass
+            print(f"[context] Updated context window to {new_win:,} tokens.")
+            return
         handle_context_command(agent, window_tokens=agent.config.context_window_tokens)
+        print("Tip: update window for this model with `/ctx <tokens>` (e.g. `/ctx 16384`).")
 
     def _cmd_preset(arg: str) -> None:
         handle_preset_command(agent, arg)
@@ -2849,7 +2892,10 @@ def _run_interactive_chat_impl(
     )
     slash_registry.register("/config", "/config", "Show effective configuration", _cmd_config)
     slash_registry.register(
-        "/context", "/context", "Show context window token budget", _cmd_context
+        "/context", "/context [tokens]", "Show or set context window token budget", _cmd_context
+    )
+    slash_registry.register(
+        "/ctx", "/ctx <tokens>", "Set context window tokens (e.g. /ctx 16384)", _cmd_context
     )
     slash_registry.register("/compact", "/compact", "Compact conversation history", _cmd_compact)
     slash_registry.register("/clear", "/clear", "Start a fresh session", _cmd_clear)
@@ -2880,10 +2926,77 @@ def _run_interactive_chat_impl(
     )
 
     def _cmd_modes(arg: str) -> None:
-        from butter.roles import load_custom_modes
+        from butter.roles import (
+            VALID_SEARCH_BACKENDS,
+            CustomMode,
+            RoleEndpoint,
+            load_custom_modes,
+            save_custom_mode,
+            validate_mode_id,
+        )
+
+        cleaned = arg.strip()
+        if cleaned.lower().startswith("create "):
+            parts = [p.strip() for p in cleaned[7:].split("|") if p.strip()]
+            if not parts:
+                print(
+                    "[modes] Usage: /modes create <id> | plan=<prov:model> | "
+                    "research=<prov:model> | search=<tavily|exa|searxng|none> | "
+                    "work=<prov:model> | review=<prov:model>"
+                )
+                return
+            try:
+                slug = validate_mode_id(parts[0])
+            except ValueError as exc:
+                print(f"[modes] Invalid mode id: {exc}")
+                return
+
+            def _parse_ep(val: str, def_p: str, def_m: str) -> RoleEndpoint:
+                if ":" in val:
+                    p, m = val.split(":", 1)
+                    return RoleEndpoint(p.strip().lower() or def_p, m.strip() or def_m)
+                return RoleEndpoint(def_p, val.strip() or def_m)
+
+            plan_ep = RoleEndpoint("ollama", "qwen2.5-coder:7b")
+            res_ep = RoleEndpoint("ollama", "qwen2.5-coder:3b")
+            work_ep = RoleEndpoint("ollama", "qwen2.5-coder:3b")
+            rev_ep = RoleEndpoint("ollama", "qwen2.5-coder:7b")
+            backend = "none"
+            label = slug
+            for item in parts[1:]:
+                if "=" not in item:
+                    continue
+                k, v = [x.strip() for x in item.split("=", 1)]
+                kl = k.lower()
+                if kl in ("plan", "planner"):
+                    plan_ep = _parse_ep(v, "ollama", "qwen2.5-coder:7b")
+                elif kl in ("research", "researcher"):
+                    res_ep = _parse_ep(v, "ollama", "qwen2.5-coder:3b")
+                elif kl in ("work", "worker", "agent"):
+                    work_ep = _parse_ep(v, "ollama", "qwen2.5-coder:3b")
+                elif kl in ("review", "reviewer", "end"):
+                    rev_ep = _parse_ep(v, "ollama", "qwen2.5-coder:7b")
+                elif kl in ("search", "search_backend"):
+                    b = v.lower()
+                    backend = b if b in VALID_SEARCH_BACKENDS else "none"
+                elif kl == "label":
+                    label = v or slug
+            mode = CustomMode(
+                id=slug,
+                label=label,
+                planner=plan_ep,
+                researcher=res_ep,
+                worker=work_ep,
+                reviewer=rev_ep,
+                search_backend=backend,
+                preset=False,
+            )
+            save_custom_mode(mode, agent.workspace_root / ".butter" / "modes.toml")
+            print(f"[modes] Saved custom mode '{slug}' in .butter/modes.toml.")
+            return
 
         modes = load_custom_modes(agent.workspace_root)
-        target = arg.strip().lower()
+        target = cleaned.lower()
         if target:
             matches = [m for m in modes if m.id == target]
             if not matches and target not in ("chat", "plan", "research"):
@@ -2897,9 +3010,16 @@ def _run_interactive_chat_impl(
             print(
                 f"  - {m.id} ({tag}): {m.label} | "
                 f"plan={m.planner.provider}:{m.planner.model}, "
+                f"research={m.researcher.provider}:{m.researcher.model}, "
                 f"search={m.search_backend}, "
-                f"work={m.worker.provider}:{m.worker.model}"
+                f"work={m.worker.provider}:{m.worker.model}, "
+                f"review={m.reviewer.provider}:{m.reviewer.model}"
             )
+        print(
+            "Create: /modes create my-mode | plan=ollama:qwen2.5-coder:7b | "
+            "research=ollama:qwen2.5-coder:3b | search=tavily | "
+            "work=ollama:qwen2.5-coder:3b | review=ollama:qwen2.5-coder:7b"
+        )
 
     slash_registry.register(
         "/modes",
@@ -4487,6 +4607,7 @@ def main(argv: list[str] | None = None) -> int:
                 data = role_settings.to_dict()
                 data["mode"] = work_mode
                 data["permission"] = perm_level
+                data["context_window_tokens"] = int(agent.config.context_window_tokens)
                 data["keys"] = list_auth_statuses()
                 return data
 
@@ -4495,6 +4616,13 @@ def main(argv: list[str] | None = None) -> int:
                 sub_patch = {k: v for k, v in patch.items() if k in ("roles", "planner")}
                 if sub_patch:
                     role_settings.apply_patch(sub_patch)
+                if "context_window_tokens" in patch:
+                    try:
+                        win_val = int(patch["context_window_tokens"])
+                        if 1024 <= win_val <= 2_000_000:
+                            agent.config.context_window_tokens = win_val
+                    except (TypeError, ValueError):
+                        pass
                 if "mode" in patch:
                     raw_mode = str(patch["mode"]).strip().lower()
                     from butter.roles import load_custom_modes
