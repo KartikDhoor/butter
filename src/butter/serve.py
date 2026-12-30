@@ -1111,13 +1111,18 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.ACCEPTED, {"accepted": True})
                 return
             if self.path == "/key":
+                from butter.providers.keys import list_auth_statuses
+
                 prov = str(body.get("provider", "")).strip()
                 sec = str(body.get("secret", "")).strip()
                 if not prov or not sec:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing provider/secret"})
                     return
                 msg = state.save_api_key(prov, sec)
-                self._send_json(HTTPStatus.OK, {"ok": True, "message": msg})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "message": msg, "keys": list_auth_statuses()},
+                )
                 return
             if self.path == "/new_session":
                 if state._on_new_session is not None:

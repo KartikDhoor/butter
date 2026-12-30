@@ -29,7 +29,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
       const modesRes = await client.getModes();
       this.view?.webview.postMessage({ type: "modes", modes: modesRes.modes ?? [] });
-      await client.requestJson("GET", "/settings");
+      const settingsRes = await client.requestJson("GET", "/settings");
+      if (Array.isArray(settingsRes.keys)) {
+        this.view?.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
+      }
     } catch {
       // Ignore initial model/mode fetch errors
     }
@@ -122,6 +125,24 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "saveKey" && typeof msg.provider === "string" && typeof msg.secret === "string") {
         const res = await this.client.saveKey(msg.provider, msg.secret);
         webviewView.webview.postMessage({ type: "notice", message: String(res.message ?? "Key saved.") });
+        if (Array.isArray(res.keys)) {
+          webviewView.webview.postMessage({ type: "keysStatus", keys: res.keys });
+        }
+        try {
+          const modRes = await this.client.getModels();
+          webviewView.webview.postMessage({ type: "models", models: modRes.models ?? [] });
+        } catch {
+          // Ignore refresh errors
+        }
+      } else if (msg.type === "getSettings") {
+        try {
+          const settingsRes = await this.client.requestJson("GET", "/settings");
+          if (Array.isArray(settingsRes.keys)) {
+            webviewView.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
+          }
+        } catch {
+          // Ignore
+        }
       } else if (msg.type === "refreshModels") {
         const res = await this.client.getModels();
         webviewView.webview.postMessage({ type: "models", models: res.models ?? [] });
@@ -656,11 +677,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Planner</span>
         <select id="modePlanProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
-        <input id="modePlanMod" list="knownModelsList" type="text" value="qwen2.5-coder:7b" style="flex:1;" />
+        <select id="modePlanMod" style="flex:1;"></select>
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Researcher</span>
         <select id="modeResProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
-        <input id="modeResMod" list="knownModelsList" type="text" value="qwen2.5-coder:3b" style="flex:1;" />
+        <select id="modeResMod" style="flex:1;"></select>
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Search</span>
         <select id="modeSearchBackend" style="flex:1;">
@@ -672,11 +693,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Worker</span>
         <select id="modeWorkProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
-        <input id="modeWorkMod" list="knownModelsList" type="text" value="qwen2.5-coder:3b" style="flex:1;" />
+        <select id="modeWorkMod" style="flex:1;"></select>
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Reviewer</span>
         <select id="modeRevProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
-        <input id="modeRevMod" list="knownModelsList" type="text" value="qwen2.5-coder:7b" style="flex:1;" />
+        <select id="modeRevMod" style="flex:1;"></select>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:6px;">
         <button class="btn btn-no" id="cancelModeBtn" style="padding:3px 8px;">Cancel</button>
@@ -709,6 +730,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="settingsPanel">
     <strong>Settings &amp; API Keys (saved once, no login)</strong>
+    <div id="keysStatus" class="row" style="flex-wrap:wrap;gap:4px;"></div>
     <div class="row">
       <select id="keyProvider">
         <option value="gemini">gemini</option>
@@ -776,6 +798,80 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const modeEditor = document.getElementById('modeEditor');
     let modeIsNew = true;
     let cachedModes = [];
+    let cachedModels = [];
+    let cachedKeys = [];
+
+    function isKeySet(prov) {
+      const p = String(prov || '').toLowerCase();
+      if (p === 'ollama' || p === 'llama' || p === 'llama_cpp' || p === 'llama-server') return true;
+      const row = cachedKeys.find((k) => String(k.provider || '').toLowerCase() === p);
+      return Boolean(row && row.status && String(row.status).toLowerCase() === 'set');
+    }
+
+    function renderKeysStatus() {
+      const box = document.getElementById('keysStatus');
+      if (!box) return;
+      box.innerHTML = '';
+      const wanted = ['gemini', 'deepseek', 'openai', 'tavily', 'exa'];
+      for (const name of wanted) {
+        const row = cachedKeys.find((k) => String(k.provider || '').toLowerCase() === name);
+        const set = Boolean(row && row.status && String(row.status).toLowerCase() === 'set');
+        const badge = document.createElement('span');
+        badge.className = 'rule-meta';
+        badge.style.cssText = 'padding:2px 6px;border-radius:4px;border:1px solid var(--vscode-panel-border);color:' + (set ? '#34d399' : 'var(--vscode-descriptionForeground)');
+        badge.textContent = name + ': ' + (set ? '✓ set' : 'not set');
+        box.appendChild(badge);
+      }
+    }
+
+    function matchProv(itemProv, selProv) {
+      const a = String(itemProv || '').toLowerCase();
+      const b = String(selProv || '').toLowerCase();
+      if (b === 'llama_cpp' || b === 'llama' || b === 'llama-server') {
+        return a === 'llama' || a === 'llama_cpp' || a === 'llama-server';
+      }
+      return a === b;
+    }
+
+    function populateRoleModels(provSelId, modSelId, preferred) {
+      const provEl = document.getElementById(provSelId);
+      const modEl = document.getElementById(modSelId);
+      if (!provEl || !modEl) return;
+      const prov = provEl.value;
+      const prev = preferred || modEl.value;
+      modEl.innerHTML = '';
+      const matches = cachedModels.filter((it) => matchProv(it.provider, prov));
+      if (!isKeySet(prov)) {
+        const opt = document.createElement('option');
+        opt.value = matches[0] ? matches[0].id : '';
+        opt.textContent = '(add ' + prov + ' key in Settings first)';
+        modEl.appendChild(opt);
+        return;
+      }
+      if (matches.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '(no models found — click Refresh)';
+        modEl.appendChild(opt);
+        return;
+      }
+      for (const it of matches) {
+        const opt = document.createElement('option');
+        opt.value = it.id;
+        opt.textContent = it.id + (it.detail ? ' — ' + it.detail : '');
+        modEl.appendChild(opt);
+      }
+      if (prev && Array.from(modEl.options).some((o) => o.value === prev)) {
+        modEl.value = prev;
+      }
+    }
+
+    function refreshAllRoleDropdowns() {
+      populateRoleModels('modePlanProv', 'modePlanMod', 'qwen2.5-coder:7b');
+      populateRoleModels('modeResProv', 'modeResMod', 'qwen2.5-coder:3b');
+      populateRoleModels('modeWorkProv', 'modeWorkMod', 'qwen2.5-coder:3b');
+      populateRoleModels('modeRevProv', 'modeRevMod', 'qwen2.5-coder:7b');
+    }
     const rulesList = document.getElementById('rulesList');
     const rulesFooter = document.getElementById('rulesFooter');
     const rulesError = document.getElementById('rulesError');
@@ -970,7 +1066,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       historyPanel.classList.remove('open');
       cmdPanel.classList.remove('open');
       rulesPanel.classList.remove('open');
+      modesPanel.classList.remove('open');
       settingsPanel.classList.toggle('open');
+      if (settingsPanel.classList.contains('open')) {
+        renderKeysStatus();
+        vscode.postMessage({ type: 'getSettings' });
+      }
     };
     document.getElementById('modesBtn').onclick = () => {
       historyPanel.classList.remove('open');
@@ -987,8 +1088,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       document.getElementById('modeIdInput').value = '';
       document.getElementById('modeIdInput').disabled = false;
       document.getElementById('modeLabelInput').value = '';
+      refreshAllRoleDropdowns();
       modeEditor.classList.add('open');
     };
+    for (const [pId, mId] of [
+      ['modePlanProv', 'modePlanMod'],
+      ['modeResProv', 'modeResMod'],
+      ['modeWorkProv', 'modeWorkMod'],
+      ['modeRevProv', 'modeRevMod']
+    ]) {
+      const pEl = document.getElementById(pId);
+      if (pEl) {
+        pEl.onchange = () => {
+          populateRoleModels(pId, mId);
+          if (pEl.value === 'gemini' || pEl.value === 'deepseek') {
+            vscode.postMessage({ type: 'refreshModels' });
+          }
+        };
+      }
+    }
     document.getElementById('cancelModeBtn').onclick = () => {
       modeEditor.classList.remove('open');
     };
@@ -1123,7 +1241,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.appendChild(div);
         return;
       }
+      if (m.type === 'keysStatus' && Array.isArray(m.keys)) {
+        cachedKeys = m.keys;
+        renderKeysStatus();
+        refreshAllRoleDropdowns();
+        return;
+      }
       if (m.type === 'models' && Array.isArray(m.models)) {
+        cachedModels = m.models;
+        refreshAllRoleDropdowns();
         const dl = document.getElementById('knownModelsList');
         if (dl) {
           dl.innerHTML = '';
@@ -1343,8 +1469,46 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
         modelMenu.innerHTML = '';
+        const groups = [
+          ['ollama', 'Ollama (Local)'],
+          ['llama', 'llama.cpp (Local GGUF)'],
+          ['gemini', 'Google Gemini (API)'],
+          ['deepseek', 'DeepSeek (API)'],
+          ['openai', 'OpenAI (API)']
+        ];
+        const usedKeys = new Set();
+        for (const [provKey, title] of groups) {
+          const items = m.models.filter((it) => matchProv(it.provider, provKey));
+          if (items.length === 0) continue;
+          const hdr = document.createElement('div');
+          hdr.className = 'rule-meta';
+          hdr.style.cssText = 'padding:4px 8px 2px;font-weight:600;opacity:0.8;';
+          hdr.textContent = title;
+          modelMenu.appendChild(hdr);
+          for (const item of items) {
+            const key = item.provider + ':' + item.id;
+            usedKeys.add(key);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
+            btn.dataset.key = key;
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'model-opt-name';
+            nameSpan.textContent = item.id;
+            btn.appendChild(nameSpan);
+            if (item.detail) {
+              const detSpan = document.createElement('span');
+              detSpan.className = 'model-opt-detail';
+              detSpan.textContent = item.detail;
+              btn.appendChild(detSpan);
+            }
+            btn.onclick = () => selectModel(item.provider, item.id);
+            modelMenu.appendChild(btn);
+          }
+        }
         for (const item of m.models) {
           const key = item.provider + ':' + item.id;
+          if (usedKeys.has(key)) continue;
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
@@ -1353,12 +1517,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           nameSpan.className = 'model-opt-name';
           nameSpan.textContent = key;
           btn.appendChild(nameSpan);
-          if (item.detail) {
-            const detSpan = document.createElement('span');
-            detSpan.className = 'model-opt-detail';
-            detSpan.textContent = item.detail;
-            btn.appendChild(detSpan);
-          }
           btn.onclick = () => selectModel(item.provider, item.id);
           modelMenu.appendChild(btn);
         }

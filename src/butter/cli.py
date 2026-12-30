@@ -4302,8 +4302,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.task == "serve":
             from butter.providers.discovery import (
-                CLOUD_MODEL_CHOICES,
-                list_gguf_models,
+                discover_all_models,
                 list_ollama_models,
             )
             from butter.roles import RoleSettings, map_interaction_to_permission_mode
@@ -4345,12 +4344,18 @@ def main(argv: list[str] | None = None) -> int:
                         agent.executor.policy.mode = "ask"
 
             def _get_models() -> list[dict[str, str]]:
+                from butter.providers.keys import resolve_api_key
+
                 models_dir = Path(args.models_dir) if getattr(args, "models_dir", None) else None
-                choices = [
-                    *list_ollama_models(loaded_cfg.config.ollama_url, timeout_s=0.5),
-                    *list_gguf_models(models_dir),
-                    *CLOUD_MODEL_CHOICES,
-                ]
+                gem_key = resolve_api_key("gemini").api_key
+                ds_key = resolve_api_key("deepseek").api_key
+                choices = discover_all_models(
+                    loaded_cfg.config.ollama_url,
+                    models_dir=models_dir,
+                    ollama_probe=lambda u: list_ollama_models(u, timeout_s=0.5),
+                    gemini_key=gem_key,
+                    deepseek_key=ds_key,
+                )
                 seen: set[tuple[str, str]] = set()
                 out: list[dict[str, str]] = []
                 active_provider = str(
@@ -4389,9 +4394,12 @@ def main(argv: list[str] | None = None) -> int:
                 return out
 
             def _get_settings() -> dict[str, Any]:
+                from butter.providers.keys import list_auth_statuses
+
                 data = role_settings.to_dict()
                 data["mode"] = work_mode
                 data["permission"] = perm_level
+                data["keys"] = list_auth_statuses()
                 return data
 
             def _update_settings(patch: dict[str, Any]) -> dict[str, Any]:
