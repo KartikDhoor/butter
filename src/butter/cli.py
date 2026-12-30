@@ -4228,8 +4228,6 @@ def main(argv: list[str] | None = None) -> int:
                         agent.executor.policy.mode = "locked"
                     else:
                         agent.executor.policy.mode = "ask"
-                if planner is not None:
-                    planner.mode = "always" if work_mode == "plan" else "off"
 
             def _get_models() -> list[dict[str, str]]:
                 models_dir = Path(args.models_dir) if getattr(args, "models_dir", None) else None
