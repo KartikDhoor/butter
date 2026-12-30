@@ -640,7 +640,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         det.querySelector('pre').textContent = m.data.output || '';
         log.appendChild(det);
         if (isPlanRun) {
-          planCopyParts.push('[' + title + ']\n' + (m.data.output || ''));
+          planCopyParts.push('[' + title + ']\\n' + (m.data.output || ''));
         }
       } else if (m.event === 'task_finished') {
         if (!planActive) {
@@ -656,7 +656,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           log.appendChild(wrap);
           if (!planActive) {
             const copyText = isPlanRun && planCopyParts.length > 0
-              ? planCopyParts.join('\n\n---\n\n')
+              ? planCopyParts.join('\\n\\n---\\n\\n')
               : m.data.text;
             const cp = document.createElement('button');
             cp.className = 'btn btn-copy';
