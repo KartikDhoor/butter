@@ -14,6 +14,7 @@ from butter.permissions import PermissionMode
 
 CLOUD_PROVIDERS = frozenset({"gemini", "deepseek", "openai"})
 KNOWN_PROVIDERS = frozenset({"ollama", "llama_cpp", "llama-server", *CLOUD_PROVIDERS})
+VALID_SEARCH_BACKENDS = frozenset({"none", "tavily", "exa", "searxng"})
 _MODE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 
 InteractionMode = Literal["ask", "plan", "act"]
@@ -142,13 +143,17 @@ def save_role_settings(settings: RoleSettings, config_path: Path) -> Path:
 
 @dataclass
 class CustomMode:
-    """Named multi-role orchestration mode (Planner -> Worker -> Reviewer)."""
+    """Named multi-role orchestration mode (Planner -> Researcher -> Worker -> Reviewer)."""
 
     id: str
     label: str
     planner: RoleEndpoint
     worker: RoleEndpoint
     reviewer: RoleEndpoint
+    researcher: RoleEndpoint = field(
+        default_factory=lambda: RoleEndpoint("ollama", "qwen2.5-coder:3b")
+    )
+    search_backend: str = "none"
     max_worker_retries: int = 2
     max_steps: int = 20
     preset: bool = False
@@ -157,7 +162,7 @@ class CustomMode:
     def has_cloud(self) -> bool:
         return any(
             ep.provider.lower() in CLOUD_PROVIDERS
-            for ep in (self.planner, self.worker, self.reviewer)
+            for ep in (self.planner, self.researcher, self.worker, self.reviewer)
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -165,8 +170,10 @@ class CustomMode:
             "id": self.id,
             "label": self.label,
             "planner": asdict(self.planner),
+            "researcher": asdict(self.researcher),
             "worker": asdict(self.worker),
             "reviewer": asdict(self.reviewer),
+            "search_backend": self.search_backend,
             "max_worker_retries": self.max_worker_retries,
             "max_steps": self.max_steps,
             "preset": self.preset,
@@ -179,16 +186,20 @@ BUILTIN_PRESET_MODES: tuple[CustomMode, ...] = (
         id="local-duo",
         label="Local: 7b plans, 3b builds, 7b reviews",
         planner=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        researcher=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
         worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
         reviewer=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        search_backend="none",
         preset=True,
     ),
     CustomMode(
         id="hybrid-cloud-plan",
         label="Hybrid: DeepSeek plans, 3b builds, 7b reviews",
         planner=RoleEndpoint("deepseek", "deepseek-chat"),
+        researcher=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
         worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
         reviewer=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
+        search_backend="tavily",
         preset=True,
     ),
 )
@@ -228,11 +239,17 @@ def _read_modes_toml(path: Path) -> dict[str, CustomMode]:
             slug = validate_mode_id(str(mid))
         except ValueError:
             continue
+        backend = str(cfg.get("search_backend") or "none").strip().lower()
+        if backend not in VALID_SEARCH_BACKENDS:
+            backend = "none"
         out[slug] = CustomMode(
             id=slug,
             label=str(cfg.get("label") or slug),
             planner=_parse_role_endpoint(
                 cfg.get("planner"), RoleEndpoint("ollama", "qwen2.5-coder:7b")
+            ),
+            researcher=_parse_role_endpoint(
+                cfg.get("researcher"), RoleEndpoint("ollama", "qwen2.5-coder:3b")
             ),
             worker=_parse_role_endpoint(
                 cfg.get("worker"), RoleEndpoint("ollama", "qwen2.5-coder:3b")
@@ -240,6 +257,7 @@ def _read_modes_toml(path: Path) -> dict[str, CustomMode]:
             reviewer=_parse_role_endpoint(
                 cfg.get("reviewer"), RoleEndpoint("ollama", "qwen2.5-coder:7b")
             ),
+            search_backend=backend,
             max_worker_retries=max(0, int(cfg.get("max_worker_retries", 2))),
             max_steps=max(1, min(50, int(cfg.get("max_steps", 20)))),
             preset=False,
@@ -284,8 +302,10 @@ def save_custom_mode(mode: CustomMode, config_path: Path) -> Path:
     modes_tbl[slug] = {
         "label": mode.label.strip() or slug,
         "planner": asdict(mode.planner),
+        "researcher": asdict(mode.researcher),
         "worker": asdict(mode.worker),
         "reviewer": asdict(mode.reviewer),
+        "search_backend": mode.search_backend,
         "max_worker_retries": int(mode.max_worker_retries),
         "max_steps": int(mode.max_steps),
     }
@@ -324,6 +344,7 @@ def validate_custom_mode(
     warnings: list[str] = []
     for role_name, ep in (
         ("planner", mode.planner),
+        ("researcher", mode.researcher),
         ("worker", mode.worker),
         ("reviewer", mode.reviewer),
     ):
@@ -337,9 +358,11 @@ def validate_custom_mode(
                 f"{role_name}: '{ep.model}' not found in local Ollama "
                 f"(run 'ollama pull {ep.model}')."
             )
+    if mode.search_backend.strip().lower() not in VALID_SEARCH_BACKENDS:
+        errors.append(f"search_backend: unknown backend '{mode.search_backend}'.")
     local_models = {
         ep.model
-        for ep in (mode.planner, mode.worker, mode.reviewer)
+        for ep in (mode.planner, mode.researcher, mode.worker, mode.reviewer)
         if ep.provider.lower() == "ollama" and ep.model
     }
     if len(local_models) > 1:

@@ -4483,11 +4483,13 @@ def main(argv: list[str] | None = None) -> int:
             def _serve_run_custom_mode(
                 mode: Any, prompt: str, cancel_ev: threading.Event
             ) -> None:
+                import re
                 import time
 
                 from butter.core import Message
                 from butter.permissions import WorkspaceGuard, is_sensitive_path
                 from butter.planner.consent import has_consent
+                from butter.search_backend import create_search_backend
                 from butter.ui.events import (
                     ProviderCallFinished,
                     ProviderCallStarted,
@@ -4501,8 +4503,16 @@ def main(argv: list[str] | None = None) -> int:
                 run_dir.mkdir(parents=True, exist_ok=True)
                 guard = WorkspaceGuard(agent.workspace_root)
 
+                researcher_ep = getattr(mode, "researcher", None)
+                search_backend = str(
+                    getattr(mode, "search_backend", "none") or "none"
+                ).strip().lower()
+                role_eps = [mode.planner, mode.worker, mode.reviewer]
+                if researcher_ep is not None:
+                    role_eps.append(researcher_ep)
+
                 if mode.has_cloud:
-                    for ep in (mode.planner, mode.worker, mode.reviewer):
+                    for ep in role_eps:
                         is_cloud = ep.provider in ("gemini", "deepseek", "openai")
                         if is_cloud and not has_consent(
                             agent.workspace_root, ep.provider, ep.model
@@ -4524,7 +4534,6 @@ def main(argv: list[str] | None = None) -> int:
                     agent.provider = build_provider(ep.provider, model=ep.model)
 
                 try:
-                    _switch_role(mode.planner)
                     agent.event_bus.emit(
                         ProviderCallStarted(
                             label=f"Planner ({mode.planner.provider}:{mode.planner.model})"
@@ -4532,6 +4541,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     plan_json: dict[str, Any] = {}
                     try:
+                        _switch_role(mode.planner)
                         schema_hint = (
                             "Return ONLY valid JSON matching:\n"
                             '{"goal": "...", "steps": [{"id": 1, "file": "path/to/file.py", '
@@ -4540,7 +4550,9 @@ def main(argv: list[str] | None = None) -> int:
                             '"verify": "python -m pytest -q", "depends_on": []}]}\n'
                             f"Max {mode.max_steps} steps. One file per step. Task: {prompt}"
                         )
-                        for attempt in range(2):
+                        for _attempt in range(2):
+                            if cancel_ev.is_set():
+                                break
                             resp = agent.provider.chat(
                                 messages=[Message(role="user", content=schema_hint)],
                                 tools=None,
@@ -4549,8 +4561,10 @@ def main(argv: list[str] | None = None) -> int:
                             raw_txt = (resp.message.content or "").strip()
                             if raw_txt.startswith("```"):
                                 raw_txt = raw_txt.strip("`").lstrip("json").strip()
+                            m_json = re.search(r"\{[\s\S]*\}", raw_txt)
+                            cand = m_json.group(0) if m_json else raw_txt
                             try:
-                                parsed = json.loads(raw_txt)
+                                parsed = json.loads(cand)
                                 if isinstance(parsed, dict) and isinstance(
                                     parsed.get("steps"), list
                                 ):
@@ -4561,6 +4575,12 @@ def main(argv: list[str] | None = None) -> int:
                                     f"Previous JSON failed ({exc}). Return ONLY valid JSON.\n"
                                     + schema_hint
                                 )
+                    except Exception as exc:
+                        agent.event_bus.emit(
+                            ContextNotice(
+                                message=f"[planner] Failed ({exc}); falling back to direct run."
+                            )
+                        )
                     finally:
                         agent.event_bus.emit(ProviderCallFinished())
 
@@ -4616,6 +4636,65 @@ def main(argv: list[str] | None = None) -> int:
                         PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
                     )
 
+                    research_notes = ""
+                    if (
+                        researcher_ep is not None
+                        and search_backend != "none"
+                        and not cancel_ev.is_set()
+                    ):
+                        agent.event_bus.emit(
+                            ProviderCallStarted(
+                                label=(
+                                    f"Researcher ({researcher_ep.provider}:"
+                                    f"{researcher_ep.model} · {search_backend})"
+                                )
+                            )
+                        )
+                        try:
+                            _switch_role(researcher_ep)
+                            plan_files = ", ".join(s["file"] for s in valid_steps if s["file"])
+                            q_prompt = (
+                                f"Task: {prompt}\n"
+                                f"Plan files: {plan_files}\n"
+                                "List 1 to 2 short web search queries needed "
+                                "(one per line, no bullets)."
+                            )
+                            q_resp = agent.provider.chat(
+                                messages=[Message(role="user", content=q_prompt)],
+                                tools=None,
+                                cancel=cancel_ev,
+                            )
+                            queries = [
+                                q.strip("-*0123456789. ").strip()
+                                for q in (q_resp.message.content or "").splitlines()
+                                if q.strip()
+                            ][:2]
+                            cfg = getattr(agent, "config", None)
+                            sb = create_search_backend(
+                                search_backend,
+                                tavily_api_key=str(getattr(cfg, "tavily_api_key", "") or ""),
+                                exa_api_key=str(getattr(cfg, "exa_api_key", "") or ""),
+                            )
+                            snippets: list[str] = []
+                            for q in queries:
+                                if cancel_ev.is_set():
+                                    break
+                                for res_item in sb.search(q, max_results=2):
+                                    snippets.append(
+                                        f"- {res_item.title} ({res_item.url}): "
+                                        f"{res_item.snippet[:180]}"
+                                    )
+                            if snippets:
+                                research_notes = "\n".join(snippets)[:1200]
+                        except Exception as exc:
+                            agent.event_bus.emit(
+                                ContextNotice(
+                                    message=f"[researcher] Skipped ({exc})."
+                                )
+                            )
+                        finally:
+                            agent.event_bus.emit(ProviderCallFinished())
+
                     _switch_role(mode.worker)
                     step_records: list[dict[str, Any]] = []
                     total_tools = 0
@@ -4626,13 +4705,19 @@ def main(argv: list[str] | None = None) -> int:
                         agent.event_bus.emit(
                             PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
                         )
+                        res_ctx = (
+                            f"\nResearch notes:\n{research_notes}\n"
+                            if research_notes
+                            else ""
+                        )
                         w_prompt = (
                             f"Step {idx + 1}/{len(valid_steps)} for '{st['file']}': "
                             f"{st['changes']}\n"
                             f"Signatures: {st['signatures']}\n"
                             f"Edge cases: {st['edge_cases']}\n"
                             f"Verify command: {st['verify']}\n"
-                            "Use workspace tools directly to inspect, edit, and verify."
+                            f"{res_ctx}"
+                            "Work ONLY on this step/file using workspace tools directly."
                         )
                         step_res = agent.run(w_prompt, cancel_event=cancel_ev)
                         total_tools += int(getattr(step_res, "tool_calls_count", 0) or 0)
@@ -4645,13 +4730,14 @@ def main(argv: list[str] | None = None) -> int:
                             PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
                         )
 
-                    _switch_role(mode.reviewer)
                     agent.event_bus.emit(
                         ProviderCallStarted(
                             label=f"Reviewer ({mode.reviewer.provider}:{mode.reviewer.model})"
                         )
                     )
+                    report_text = "Completed."
                     try:
+                        _switch_role(mode.reviewer)
                         rev_prompt = (
                             f"Write a concise structured review report for goal: {prompt}\n"
                             f"Step records: {json.dumps(step_records)}\n"
@@ -4663,9 +4749,14 @@ def main(argv: list[str] | None = None) -> int:
                             tools=None,
                             cancel=cancel_ev,
                         )
+                        report_text = (rev_resp.message.content or "").strip() or "Completed."
+                    except Exception as exc:
+                        report_text = (
+                            f"Completed {len(step_records)} steps "
+                            f"(reviewer error: {exc})."
+                        )
                     finally:
                         agent.event_bus.emit(ProviderCallFinished())
-                    report_text = (rev_resp.message.content or "").strip() or "Completed."
                     (run_dir / "report.md").write_text(report_text, encoding="utf-8")
                     agent.event_bus.emit(
                         TaskFinished(

@@ -122,6 +122,8 @@ class ServeState:
         self._event_buffer: list[tuple[int, str, dict[str, Any]]] = []
         self._active_run: dict[str, Any] | None = None
         self._last_prompt: str = ""
+        self._turn_changed_files: list[str] = []
+        self._turn_tool_names: list[str] = []
         self._unsub = agent.event_bus.subscribe(self._on_event)
         self._prev_prompt_fn = agent.executor.prompt_fn
         agent.executor.prompt_fn = self._prompt_via_event_bus
@@ -356,7 +358,12 @@ class ServeState:
         return out
 
     def _mode_from_body(self, mode_id: str, body: dict[str, Any]) -> Any:
-        from butter.roles import CustomMode, RoleEndpoint, validate_mode_id
+        from butter.roles import (
+            VALID_SEARCH_BACKENDS,
+            CustomMode,
+            RoleEndpoint,
+            validate_mode_id,
+        )
 
         slug = validate_mode_id(mode_id)
 
@@ -369,12 +376,17 @@ class ServeState:
                 )
             return RoleEndpoint(default_prov, default_mod)
 
+        backend = str(body.get("search_backend") or "none").strip().lower()
+        if backend not in VALID_SEARCH_BACKENDS:
+            backend = "none"
         return CustomMode(
             id=slug,
             label=str(body.get("label") or slug).strip(),
             planner=_ep("planner", "ollama", "qwen2.5-coder:7b"),
+            researcher=_ep("researcher", "ollama", "qwen2.5-coder:3b"),
             worker=_ep("worker", "ollama", "qwen2.5-coder:3b"),
             reviewer=_ep("reviewer", "ollama", "qwen2.5-coder:7b"),
+            search_backend=backend,
             max_worker_retries=max(0, int(body.get("max_worker_retries", 2))),
             max_steps=max(1, min(50, int(body.get("max_steps", 20)))),
             preset=False,
@@ -577,7 +589,10 @@ class ServeState:
         guard = WorkspaceGuard(ws)
         cfg = getattr(self.agent, "config", None)
         win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
-        budget_chars = max(1000, int(win * 0.25 * 3.5))
+        if win <= 8192:
+            budget_chars = min(2400, max(900, int(win * 0.15 * 3.5)))
+        else:
+            budget_chars = max(1000, int(win * 0.25 * 3.5))
         per_file_chars = max(500, budget_chars // max(1, len(attachments)))
         blocks: list[str] = []
         warnings: list[str] = []
@@ -616,7 +631,12 @@ class ServeState:
             blocks.append(f'<file path="{rel}" lines="1-{total_lines}">\n{snippet}\n</file>')
         if not blocks:
             return prompt, warnings
-        return prompt + "\n\n" + "\n\n".join(blocks), warnings
+        ctx_block = "<attached_files>\n" + "\n\n".join(blocks) + "\n</attached_files>"
+        tool_hint = (
+            "Use workspace tools (edit_file, write_file, read_file, run_command) directly; "
+            "do NOT print raw tool-call JSON in text."
+        )
+        return f"{ctx_block}\n\nTask: {prompt}\n\n{tool_hint}", warnings
 
     def _prompt_via_event_bus(self, req: NeedsAsk) -> PromptChoice:
         if self._auto_approve_fn is not None and self._auto_approve_fn(req):
@@ -658,11 +678,19 @@ class ServeState:
             with self._lock:
                 self._pending_permissions[perm_id] = event
         name, payload = serialize_event(event, perm_id=perm_id)
-        if name == "tool_finished" and getattr(event, "result", None) is not None:
+        if name == "task_started":
+            self._turn_changed_files = []
+            self._turn_tool_names = []
+        elif name == "tool_finished" and getattr(event, "result", None) is not None:
             res = getattr(event, "result")
+            tname = str(payload.get("tool_name") or "").strip()
+            if tname and tname not in self._turn_tool_names:
+                self._turn_tool_names.append(tname)
             changed = list(getattr(res, "changed_files", ()) or ())
             if changed:
                 for fp in changed:
+                    if fp not in self._turn_changed_files:
+                        self._turn_changed_files.append(fp)
                     self.emit_custom_event(
                         "file_changed",
                         {
@@ -674,6 +702,20 @@ class ServeState:
                             "requires_approval": False,
                         },
                     )
+        elif name == "task_finished" and not str(payload.get("text") or "").strip():
+            n_tools = int(payload.get("tool_calls_count") or 0)
+            if self._turn_changed_files or n_tools > 0:
+                files_part = (
+                    f"Updated {', '.join(self._turn_changed_files)}."
+                    if self._turn_changed_files
+                    else "Completed."
+                )
+                tools_part = (
+                    f" ({n_tools} tool calls: {', '.join(self._turn_tool_names[:5])})"
+                    if self._turn_tool_names
+                    else f" ({n_tools} tool calls)"
+                )
+                payload["text"] = f"Done: {files_part}{tools_part}"
         self.emit_custom_event(name, payload)
         if name == "task_finished":
             self.emit_context_budget()

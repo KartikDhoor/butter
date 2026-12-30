@@ -283,17 +283,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .icon-btn svg { width: 14px; height: 14px; display: block; }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel {
+  #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel, #modesPanel {
     display: none;
     padding: 10px;
     border-bottom: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editorWidget-background);
     gap: 6px;
     flex-direction: column;
-    max-height: 280px;
+    max-height: 300px;
     overflow-y: auto;
   }
-  #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open { display: flex; }
+  #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open, #modesPanel.open { display: flex; }
   .rule-row {
     display: flex;
     align-items: center;
@@ -604,6 +604,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div class="topbar">
     <div class="topbar-title"><span class="badge">B</span> Butter</div>
     <div style="display:flex;align-items:center;gap:2px;">
+      <button class="icon-btn" id="modesBtn" title="Custom Orchestration Modes">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="8" cy="12" r="1.5"/><path d="M5.3 4.8l2 5.7M10.7 4.8l-2 5.7M5.5 4h5"/></svg>
+      </button>
       <button class="icon-btn" id="rulesBtn" title="Workspace Rules">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h8v11H4z"/><path d="M6 5.5h4M6 8h4M6 10.5h2.5"/></svg>
       </button>
@@ -638,6 +641,48 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
     <div id="historyList">Loading...</div>
+  </div>
+  <div id="modesPanel">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong>Custom Orchestration Modes</strong>
+      <button class="btn btn-yes" id="newModeBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+    </div>
+    <div id="modesList">Loading...</div>
+    <datalist id="knownModelsList"></datalist>
+    <div id="modeEditor" class="rule-editor">
+      <div class="row">
+        <input id="modeLabelInput" type="text" placeholder="Mode label (e.g. DeepSeek Plan + 3b Build)" style="flex:1;" />
+        <input id="modeIdInput" type="text" placeholder="mode-id" style="width:110px;" />
+      </div>
+      <div class="row"><span class="rule-meta" style="width:68px;">Planner</span>
+        <select id="modePlanProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
+        <input id="modePlanMod" list="knownModelsList" type="text" value="qwen2.5-coder:7b" style="flex:1;" />
+      </div>
+      <div class="row"><span class="rule-meta" style="width:68px;">Researcher</span>
+        <select id="modeResProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
+        <input id="modeResMod" list="knownModelsList" type="text" value="qwen2.5-coder:3b" style="flex:1;" />
+      </div>
+      <div class="row"><span class="rule-meta" style="width:68px;">Search</span>
+        <select id="modeSearchBackend" style="flex:1;">
+          <option value="none">None (workspace only)</option>
+          <option value="tavily">Tavily</option>
+          <option value="exa">Exa</option>
+          <option value="searxng">SearXNG</option>
+        </select>
+      </div>
+      <div class="row"><span class="rule-meta" style="width:68px;">Worker</span>
+        <select id="modeWorkProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
+        <input id="modeWorkMod" list="knownModelsList" type="text" value="qwen2.5-coder:3b" style="flex:1;" />
+      </div>
+      <div class="row"><span class="rule-meta" style="width:68px;">Reviewer</span>
+        <select id="modeRevProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
+        <input id="modeRevMod" list="knownModelsList" type="text" value="qwen2.5-coder:7b" style="flex:1;" />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:6px;">
+        <button class="btn btn-no" id="cancelModeBtn" style="padding:3px 8px;">Cancel</button>
+        <button class="btn btn-yes" id="saveModeBtn" style="padding:3px 8px;">Save</button>
+      </div>
+    </div>
   </div>
   <div id="rulesPanel">
     <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -726,6 +771,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const historyList = document.getElementById('historyList');
     const cmdPanel = document.getElementById('cmdPanel');
     const rulesPanel = document.getElementById('rulesPanel');
+    const modesPanel = document.getElementById('modesPanel');
+    const modesList = document.getElementById('modesList');
+    const modeEditor = document.getElementById('modeEditor');
+    let modeIsNew = true;
+    let cachedModes = [];
     const rulesList = document.getElementById('rulesList');
     const rulesFooter = document.getElementById('rulesFooter');
     const rulesError = document.getElementById('rulesError');
@@ -922,10 +972,47 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       rulesPanel.classList.remove('open');
       settingsPanel.classList.toggle('open');
     };
+    document.getElementById('modesBtn').onclick = () => {
+      historyPanel.classList.remove('open');
+      cmdPanel.classList.remove('open');
+      settingsPanel.classList.remove('open');
+      rulesPanel.classList.remove('open');
+      modesPanel.classList.toggle('open');
+      if (modesPanel.classList.contains('open')) {
+        vscode.postMessage({ type: 'listModes' });
+      }
+    };
+    document.getElementById('newModeBtn').onclick = () => {
+      modeIsNew = true;
+      document.getElementById('modeIdInput').value = '';
+      document.getElementById('modeIdInput').disabled = false;
+      document.getElementById('modeLabelInput').value = '';
+      modeEditor.classList.add('open');
+    };
+    document.getElementById('cancelModeBtn').onclick = () => {
+      modeEditor.classList.remove('open');
+    };
+    document.getElementById('saveModeBtn').onclick = () => {
+      const label = document.getElementById('modeLabelInput').value.trim();
+      const rawId = document.getElementById('modeIdInput').value.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      if (!rawId) return;
+      const modeObj = {
+        id: rawId,
+        label: label || rawId,
+        planner: { provider: document.getElementById('modePlanProv').value, model: document.getElementById('modePlanMod').value.trim() },
+        researcher: { provider: document.getElementById('modeResProv').value, model: document.getElementById('modeResMod').value.trim() },
+        search_backend: document.getElementById('modeSearchBackend').value,
+        worker: { provider: document.getElementById('modeWorkProv').value, model: document.getElementById('modeWorkMod').value.trim() },
+        reviewer: { provider: document.getElementById('modeRevProv').value, model: document.getElementById('modeRevMod').value.trim() }
+      };
+      vscode.postMessage({ type: 'saveMode', isNew: modeIsNew, mode: modeObj });
+      modeEditor.classList.remove('open');
+    };
     document.getElementById('rulesBtn').onclick = () => {
       historyPanel.classList.remove('open');
       cmdPanel.classList.remove('open');
       settingsPanel.classList.remove('open');
+      modesPanel.classList.remove('open');
       rulesPanel.classList.toggle('open');
       if (rulesPanel.classList.contains('open')) {
         rulesError.style.display = 'none';
@@ -1036,7 +1123,53 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.appendChild(div);
         return;
       }
+      if (m.type === 'models' && Array.isArray(m.models)) {
+        const dl = document.getElementById('knownModelsList');
+        if (dl) {
+          dl.innerHTML = '';
+          for (const mod of m.models) {
+            const opt = document.createElement('option');
+            opt.value = mod.id;
+            dl.appendChild(opt);
+          }
+        }
+      }
       if (m.type === 'modes' && Array.isArray(m.modes)) {
+        cachedModes = m.modes;
+        if (modesList) {
+          modesList.innerHTML = '';
+          for (const cm of m.modes) {
+            const row = document.createElement('div');
+            row.className = 'rule-row';
+            const info = document.createElement('div');
+            info.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            info.textContent = cm.label + ' [' + (cm.search_backend || 'none') + ']';
+            info.title = 'Plan: ' + (cm.planner && cm.planner.model) + ' | Search: ' + (cm.search_backend || 'none') + ' | Work: ' + (cm.worker && cm.worker.model);
+            const acts = document.createElement('div');
+            acts.className = 'row';
+            const useB = document.createElement('button');
+            useB.className = 'btn btn-yes';
+            useB.style.padding = '2px 6px';
+            useB.textContent = 'Use';
+            useB.onclick = () => {
+              document.getElementById('workMode').value = cm.id;
+              vscode.postMessage({ type: 'setMode', mode: cm.id });
+              modesPanel.classList.remove('open');
+            };
+            acts.appendChild(useB);
+            if (!cm.preset) {
+              const delB = document.createElement('button');
+              delB.className = 'btn btn-no';
+              delB.style.padding = '2px 6px';
+              delB.textContent = 'Del';
+              delB.onclick = () => vscode.postMessage({ type: 'deleteMode', id: cm.id });
+              acts.appendChild(delB);
+            }
+            row.appendChild(info);
+            row.appendChild(acts);
+            modesList.appendChild(row);
+          }
+        }
         const wm = document.getElementById('workMode');
         const prev = wm.value;
         wm.innerHTML = '';
