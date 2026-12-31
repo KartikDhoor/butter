@@ -5299,6 +5299,7 @@ def main(argv: list[str] | None = None) -> int:
                     agent.workspace_root, budget_tokens=m_prof.repo_map_budget_tokens
                 )
                 state_tracker = PlanStateTracker()
+                last_failed_files: set[str] = set()
 
                 def _serve_log_tool(ev: Any) -> None:
                     from butter.ui.events import ToolFinished, ToolRequested
@@ -5382,6 +5383,12 @@ def main(argv: list[str] | None = None) -> int:
                                 "output": short_cmd_out,
                             })
                             state_tracker.record_command(cmd_str[:60], ec, first_ln if ec else "")
+                            last_failed_files.clear()
+                            if ec != 0:
+                                for _mf in re.findall(
+                                    r"[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md)\b", out_txt
+                                ):
+                                    last_failed_files.add(Path(_mf).name)
 
                 unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
                 prev_skip = getattr(agent.config, "skip_post_tool_summary", False)
@@ -5436,6 +5443,8 @@ def main(argv: list[str] | None = None) -> int:
                         prev_allowed = getattr(agent.config, "allowed_existing_write_files", None)
                         agent.config.allowed_existing_write_files = (
                             {Path(mf).name for mf in mentioned_files}
+                            | {Path(p).name for p in fact_files}
+                            | last_failed_files
                             if mentioned_files
                             else None
                         )

@@ -308,19 +308,22 @@ def _summary_contradicts_facts(
     known_files = {str(f.get("path", "")) for f in files_changed}
     known_basenames = {Path(p).name for p in known_files if p}
     known_cmds = [str(c.get("command", "")) for c in commands_run]
-    goal_low = goal.lower()
     cmd_blob = " ".join(known_cmds).lower()
 
-    # Check mentioned code/config filenames
+    # Check mentioned code/config filenames against the run log
     for fname in re.findall(r"\b[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml)\b", s):
         if fname not in known_files and fname not in known_basenames:
-            if fname.lower() not in goal_low and fname.lower() not in cmd_blob:
+            if fname.lower() not in cmd_blob:
                 return True
 
-    # Check common test/run command mentions like "python foo.py" or "pytest ..."
+    # Check common test/run command mentions (with args or standalone) against known_cmds
     for m in re.finditer(r"\b(python3?|pytest|npm|npx|unittest)\s+([^\s,;)`'\"]+)", s, re.I):
         phrase = f"{m.group(1).lower()} {m.group(2).lower()}"
         if not any(phrase in c.lower() for c in known_cmds):
+            return True
+    for m in re.finditer(r"\b(python3?|pytest|npm|npx|unittest)\b", s, re.I):
+        tok = "python" if m.group(1).lower() == "python3" else m.group(1).lower()
+        if not any(tok in c.lower() for c in known_cmds):
             return True
 
     # Check if summary contradicts last command pass/fail state or claims runs when none happened
@@ -331,7 +334,13 @@ def _summary_contradicts_facts(
         return True
     if commands_run:
         last_ok = int(commands_run[-1].get("exit_code", 1)) == 0
-        claims_fail = bool(re.search(r"\b(failed|failing|did not pass|errors?)\b", s_low))
+        has_negated_fail = bool(
+            re.search(r"\b(?:no|0|zero)\s+(?:errors?|failures?|failed)\b", s_low)
+        )
+        claims_fail = (
+            bool(re.search(r"\b(failed|failing|did not pass|errors?)\b", s_low))
+            and not has_negated_fail
+        )
         claims_pass = bool(re.search(r"\b(passed|all tests pass|succeeded)\b", s_low))
         if last_ok and claims_fail and not claims_pass:
             return True

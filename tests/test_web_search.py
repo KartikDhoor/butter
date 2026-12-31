@@ -372,10 +372,10 @@ def test_web_search_execute_formats_numbered_results() -> None:
     result = tool.execute({"query": "  exact query  ", "max_results": 5})
     assert result.ok is True
     lines = result.output.splitlines()
-    assert lines[0] == "1. Title One"
+    assert lines[0] == "1. Title One [one.example]"
     assert lines[1] == "   https://one.example"
     assert lines[2] == "   snippet text"
-    assert lines[3] == "2. (untitled)"
+    assert lines[3] == "2. (untitled) [two.example]"
     assert lines[4] == "   https://two.example"
     assert len(lines[5].strip()) == 200
     assert backend.calls == [("exact query", 5)]

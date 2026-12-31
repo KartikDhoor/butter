@@ -817,6 +817,7 @@ class Agent:
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         used_web_in_run = False
+        run_allowed_files: set[str] = set()
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -1215,9 +1216,10 @@ class Agent:
                         and isinstance(call.arguments.get("path"), str)
                     ):
                         target_chk = (self.workspace_root / str(call.arguments["path"])).resolve()
+                        eff_allowed = self.config.allowed_existing_write_files | run_allowed_files
                         if (
                             target_chk.exists()
-                            and target_chk.name not in self.config.allowed_existing_write_files
+                            and target_chk.name not in eff_allowed
                         ):
                             allowed_s = ", ".join(sorted(self.config.allowed_existing_write_files))
                             result = ToolResult(
@@ -1310,6 +1312,21 @@ class Agent:
                                 write_generation += 1
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 step_call_cache[call_cache_key] = (result, write_generation)
+                                p_arg = call.arguments.get("path")
+                                if isinstance(p_arg, str) and p_arg.strip():
+                                    run_allowed_files.add(Path(p_arg.strip()).name)
+                            if call.name == "run_command" and (
+                                not result.ok
+                                or (
+                                    "Exit code:" in str(result.output)
+                                    and "Exit code: 0" not in str(result.output)
+                                )
+                            ):
+                                for _mf in re.findall(
+                                    r"[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md)\b",
+                                    str(result.output),
+                                ):
+                                    run_allowed_files.add(Path(_mf).name)
                             if call.name == "run_command":
                                 step_cmd_cache[cmd_key] = (result, write_generation)
                         if self.audit_logger is not None:

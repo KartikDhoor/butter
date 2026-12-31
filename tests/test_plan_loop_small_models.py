@@ -427,9 +427,155 @@ def test_serve_state_resets_turn_tracking_on_start_task(tmp_path: Path, monkeypa
     st = ServeState(fake_agent, task_runner=lambda *a, **kw: None)
     st._turn_changed_files = ["old.py"]
     st._turn_tool_names = ["write_file"]
+    monkeypatch.setattr(st, "_run_task", lambda *a, **kw: None) if False else None
     st.start_task(prompt="hi")
     assert st._turn_changed_files == []
     assert st._turn_tool_names == []
+
+
+def test_filter_plan_steps_keeps_backticked_targets_and_commands() -> None:
+    from butter.agent.profiles import filter_plan_steps
+
+    steps = filter_plan_steps([
+        "Run `python -m unittest`",
+        "Create `calc.py` with add and subtract",
+        "Run `pytest -q`",
+        "If all tests pass, your calculator works",
+    ])
+    assert steps == [
+        "Run `python -m unittest`",
+        "Create `calc.py` with add and subtract",
+        "Run `pytest -q`",
+    ]
+
+
+def test_plan_scope_guard_allows_earlier_or_traceback_file_but_refuses_unrelated(
+    tmp_path: Path,
+) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.registry import ToolRegistry
+
+    (tmp_path / "hello.py").write_text("print('hi')\n", encoding="utf-8")
+    (tmp_path / "calc.py").write_text("def add(a, b): return a - b\n", encoding="utf-8")
+    (tmp_path / "test_calc.py").write_text("from calc import add\n", encoding="utf-8")
+
+    class _FixProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="run_command",
+                                arguments={
+                                    "command": "python -c \"raise AssertionError('calc.py')\""
+                                },
+                            ),
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="2",
+                                name="write_file",
+                                arguments={
+                                    "path": "calc.py",
+                                    "content": "def add(a, b): return a + b\n",
+                                },
+                            ),
+                            ToolCall(
+                                id="3",
+                                name="write_file",
+                                arguments={"path": "hello.py", "content": "x = 1\n"},
+                            ),
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Done."))
+
+    from butter.tools.shell import RunCommandTool
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(WriteFileTool(guard))
+    reg.register(RunCommandTool(guard))
+    exe = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+        prompt_fn=lambda _req: "y",
+    )
+    cfg = AgentConfig(max_turns=5, allowed_existing_write_files={"test_calc.py"})
+    agent = Agent(provider=_FixProvider(), executor=exe, config=cfg)  # type: ignore[arg-type]
+    agent.run("Fix the failing test in test_calc.py")
+    tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
+    assert "return a + b" in (tmp_path / "calc.py").read_text(encoding="utf-8")
+    assert any(
+        "This step is for test_calc.py; hello.py was not part of it." in t
+        for t in tool_msgs
+    )
+    assert (tmp_path / "hello.py").read_text(encoding="utf-8") == "print('hi')\n"
+
+
+def test_summary_contradiction_rejects_unlogged_file_command_and_exit_code() -> None:
+    from butter.agent.profiles import _summary_contradicts_facts
+
+    files = [{"path": "calc.py", "kind": "created", "added": 5, "removed": 0}]
+    cmds = [{"command": "python -m unittest", "exit_code": 0, "duration_s": 0.1, "output": "OK"}]
+
+    # Unlogged file (even if mentioned in goal) is rejected
+    assert _summary_contradicts_facts(
+        "Created calc.py and test_calc.py.",
+        goal="Create calc.py and test_calc.py",
+        files_changed=files,
+        commands_run=cmds,
+    ) is True
+
+    # Unlogged command is rejected
+    assert _summary_contradicts_facts(
+        "Created calc.py and ran pytest.",
+        goal="Create calc.py",
+        files_changed=files,
+        commands_run=cmds,
+    ) is True
+
+    # Contradicting last exit code is rejected
+    assert _summary_contradicts_facts(
+        "Created calc.py, but the tests failed.",
+        goal="Create calc.py",
+        files_changed=files,
+        commands_run=cmds,
+    ) is True
+
+    # Accurate summary is accepted
+    assert _summary_contradicts_facts(
+        "Created calc.py and ran python -m unittest; all tests passed.",
+        goal="Create calc.py",
+        files_changed=files,
+        commands_run=cmds,
+    ) is False
+
 
 
 
