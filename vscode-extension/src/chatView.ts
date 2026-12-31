@@ -590,21 +590,61 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .conn-dot.err { background: var(--vscode-errorForeground); }
   .plan-box {
     flex-shrink: 0;
-    display: flex;
-    padding: 8px 10px;
     border: 1px solid var(--vscode-panel-border);
-    border-left: 3px solid #60a5fa;
     border-radius: 6px;
     background: var(--vscode-editorWidget-background);
+    padding: 8px 10px;
     font-size: 12px;
-    gap: 4px;
-    flex-direction: column;
   }
-  .plan-step { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; overflow-wrap: anywhere; }
+  .plan-box > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--vscode-foreground);
+    font-weight: 600;
+    list-style: none;
+  }
+  .plan-progress-track {
+    height: 3px;
+    background: var(--vscode-panel-border);
+    border-radius: 2px;
+    margin: 6px 0;
+    overflow: hidden;
+  }
+  .plan-progress-fill {
+    height: 100%;
+    background: var(--vscode-testing-iconPassed);
+    transition: width 0.2s ease;
+  }
+  .plan-step { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; line-height: 1.35; overflow-wrap: anywhere; }
+  .plan-step-row { display: flex; gap: 6px; align-items: center; }
   .plan-step.pending { color: var(--vscode-descriptionForeground); }
-  .plan-step.active { color: #60a5fa; font-weight: 600; }
-  .plan-step.done { color: #34d399; }
-  .plan-step.failed { color: #f87171; }
+  .plan-step.active { color: var(--vscode-foreground); font-weight: 600; }
+  .plan-step.done { color: var(--vscode-testing-iconPassed); }
+  .plan-step.failed { color: var(--vscode-errorForeground); }
+  .step-tools { margin-left: 18px; border: none; padding: 2px 0; background: transparent; font-size: 11px; }
+  .step-tools > summary { color: var(--vscode-descriptionForeground); font-weight: 400; font-size: 11px; }
+  .tool-row {
+    flex-shrink: 0;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    background: var(--vscode-editor-background);
+  }
+  .tool-row > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--vscode-foreground);
+    font-weight: 400;
+  }
+  .tool-dur { color: var(--vscode-descriptionForeground); font-size: 11px; flex-shrink: 0; }
+  .tool-err-msg { color: var(--vscode-errorForeground); font-size: 11px; margin-left: 6px; }
   .row { display: flex; gap: 6px; align-items: center; }
   #log {
     flex: 1;
@@ -1227,6 +1267,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     let planActive = false;
     let planCopyParts = [];
     let isPlanRun = false;
+    let activeStepIdx = -1;
+    let stepToolsMap = new Map();
+    let lastPlanSteps = [];
     const modelPickBtn = document.getElementById('modelPickBtn');
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
@@ -1523,6 +1566,143 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       bar.appendChild(list);
     }
 
+    function formatToolTitle(name, args, ok, outText) {
+      const p = args && args.path ? String(args.path).split('/').pop().split('\\\\').pop() : '';
+      if (name === 'write_file') return 'Wrote ' + (p || 'file');
+      if (name === 'edit_file') return 'Edited ' + (p || 'file');
+      if (name === 'read_file') return 'Read ' + (p || 'file');
+      if (name === 'list_files') return 'Listed ' + (p || '.');
+      if (name === 'search_files') return 'Searched ' + (args && args.pattern ? String(args.pattern).slice(0, 28) : 'files');
+      if (name === 'file_outline') return 'Outlined ' + (p || 'file');
+      if (name === 'run_command') {
+        const cmd = args && args.command ? String(args.command).slice(0, 32) : 'command';
+        const ecMatch = String(outText || '').match(/Exit code:\s*(-?\d+)/);
+        return 'Ran ' + cmd + (ecMatch ? ' · exit ' + ecMatch[1] : '');
+      }
+      if (name === 'web_search') return 'Searched web';
+      if (name === 'fetch_url') return 'Fetched URL';
+      if (name === 'memory') return 'Memory';
+      return name + (p ? ' ' + p : '');
+    }
+
+    function friendlyErrorLine(outText) {
+      const raw = String(outText || '').split('\\n').find((l) => l.trim() && !l.startsWith('[')) || 'Failed';
+      return raw.length > 70 ? raw.slice(0, 70) + '...' : raw;
+    }
+
+    function buildToolRowEl(name, args, ok, outText, dur) {
+      const det = document.createElement('details');
+      det.className = 'tool-row';
+      const sum = document.createElement('summary');
+      const left = document.createElement('span');
+      left.style.cssText = 'display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      const icon = document.createElement('span');
+      icon.textContent = ok ? '\u2713' : '\u2717';
+      icon.style.color = ok ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-errorForeground)';
+      const lbl = document.createElement('span');
+      lbl.textContent = formatToolTitle(name, args, ok, outText);
+      left.appendChild(icon);
+      left.appendChild(lbl);
+      if (!ok) {
+        const errSpan = document.createElement('span');
+        errSpan.className = 'tool-err-msg';
+        errSpan.textContent = friendlyErrorLine(outText) + ' · Details';
+        left.appendChild(errSpan);
+      }
+      const right = document.createElement('span');
+      right.className = 'tool-dur';
+      right.textContent = dur || '';
+      sum.appendChild(left);
+      sum.appendChild(right);
+      det.appendChild(sum);
+
+      const preEl = document.createElement('pre');
+      const argsTxt = args && Object.keys(args).length ? JSON.stringify(args) + '\\n---\\n' : '';
+      const fullTxt = argsTxt + (outText || '(no output)');
+      preEl.textContent = fullTxt.length > 1200 ? fullTxt.slice(0, 1200) + '\\n... (truncated)' : fullTxt;
+      det.appendChild(preEl);
+      if (fullTxt.length > 1200) {
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'btn btn-copy';
+        moreBtn.textContent = 'Show more';
+        moreBtn.onclick = () => { preEl.textContent = fullTxt; moreBtn.remove(); };
+        det.appendChild(moreBtn);
+      }
+      return det;
+    }
+
+    function renderPlanCard() {
+      if (!activePlanBox) {
+        activePlanBox = document.createElement('details');
+        activePlanBox.className = 'plan-box';
+        activePlanBox.open = true;
+        log.appendChild(activePlanBox);
+      }
+      const steps = lastPlanSteps || [];
+      const doneCount = steps.filter((s) => s.status === 'done').length;
+      const total = steps.length;
+      const allDone = total > 0 && doneCount === total;
+      let hasRemaining = false;
+      activeStepIdx = -1;
+      for (let i = 0; i < steps.length; i++) {
+        if (steps[i].status === 'active') activeStepIdx = i;
+        if (steps[i].status === 'active' || steps[i].status === 'pending') hasRemaining = true;
+      }
+      planActive = hasRemaining;
+      if (allDone) activePlanBox.open = false;
+
+      activePlanBox.innerHTML = '';
+      const sum = document.createElement('summary');
+      const titleSpan = document.createElement('span');
+      titleSpan.textContent = 'Plan - ' + doneCount + ' of ' + total + ' done';
+      const chev = document.createElement('span');
+      chev.className = 'rule-meta';
+      chev.textContent = activePlanBox.open ? '\u25BE' : '\u25B8';
+      sum.appendChild(titleSpan);
+      sum.appendChild(chev);
+      activePlanBox.appendChild(sum);
+
+      const track = document.createElement('div');
+      track.className = 'plan-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'plan-progress-fill';
+      fill.style.width = (total > 0 ? Math.round((doneCount / total) * 100) : 0) + '%';
+      track.appendChild(fill);
+      activePlanBox.appendChild(track);
+
+      for (let i = 0; i < steps.length; i++) {
+        const st = steps[i];
+        const wrap = document.createElement('div');
+        wrap.className = 'plan-step ' + (st.status || 'pending');
+        const row = document.createElement('div');
+        row.className = 'plan-step-row';
+        const stIcon = document.createElement('span');
+        if (st.status === 'active') {
+          stIcon.className = 'spinner';
+          stIcon.style.cssText = 'width:9px;height:9px;';
+        } else {
+          stIcon.textContent = st.status === 'done' ? '\u2713' : (st.status === 'failed' ? '\u2717' : (st.status === 'skipped' ? '\u2014' : '\u25CB'));
+        }
+        const stTxt = document.createElement('span');
+        stTxt.textContent = st.text || '';
+        row.appendChild(stIcon);
+        row.appendChild(stTxt);
+        wrap.appendChild(row);
+        const toolsForStep = stepToolsMap.get(i) || [];
+        if (toolsForStep.length > 0) {
+          const td = document.createElement('details');
+          td.className = 'step-tools';
+          const ts = document.createElement('summary');
+          ts.textContent = toolsForStep.length + (toolsForStep.length === 1 ? ' tool call' : ' tool calls');
+          td.appendChild(ts);
+          for (const tel of toolsForStep) td.appendChild(tel);
+          wrap.appendChild(td);
+        }
+        activePlanBox.appendChild(wrap);
+      }
+    }
+
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
@@ -1538,6 +1718,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       planCopyParts = [];
       isPlanRun = false;
       activePlanBox = null;
+      activeStepIdx = -1;
+      stepToolsMap = new Map();
+      lastPlanSteps = [];
       activeThinkingPre = null;
       const div = document.createElement('div');
       div.className = 'user-msg';
@@ -2210,32 +2393,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.event === 'plan_updated' && Array.isArray(m.data.steps)) {
         isPlanRun = true;
-        if (!activePlanBox) {
-          activePlanBox = document.createElement('div');
-          activePlanBox.className = 'plan-box';
-          log.appendChild(activePlanBox);
-        }
-        activePlanBox.innerHTML = '<strong>Plan Tasks</strong>';
-        let hasRemaining = false;
-        for (const st of m.data.steps) {
-          const row = document.createElement('div');
-          row.className = 'plan-step ' + (st.status || 'pending');
-          const icon = st.status === 'done'
-            ? '[✓]'
-            : st.status === 'active'
-            ? '[→]'
-            : st.status === 'failed'
-            ? '[✗]'
-            : '[ ]';
-          if (st.status === 'active' || st.status === 'pending') hasRemaining = true;
-          row.textContent = icon + ' ' + (st.text || '');
-          activePlanBox.appendChild(row);
-        }
-        planActive = hasRemaining;
+        lastPlanSteps = m.data.steps;
+        renderPlanCard();
         scrollToBottomIfPinned(false);
         return;
       }
       if (m.event === 'context_notice' && m.data.message) {
+        const msgStr = String(m.data.message);
+        if (isPlanRun && (msgStr.indexOf('[plan] ') === 0 || msgStr.indexOf('[research] ') === 0) && (msgStr.indexOf('steps queued') >= 0 || msgStr.indexOf('Step ') >= 0)) {
+          return;
+        }
         const div = document.createElement('div');
         div.className = 'notice';
         div.textContent = m.data.message;
@@ -2333,33 +2500,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         log.appendChild(box);
       } else if (m.event === 'tool_finished') {
-        const det = document.createElement('details');
-        det.innerHTML = '<summary></summary><pre></pre>';
         const tStart = toolStarts.get(m.data.name);
-        const dur = tStart ? ' · ' + ((Date.now() - tStart) / 1000).toFixed(1) + 's' : '';
+        const dur = tStart ? ((Date.now() - tStart) / 1000).toFixed(1) + 's' : '';
         const outText = String(m.data.output || '');
-        const argPath = lastToolReq && lastToolReq.arguments && lastToolReq.arguments.path ? ' ' + lastToolReq.arguments.path : '';
-        const firstLine = outText.split('\\n').find((l) => l.trim()) || '';
-        const preview = firstLine.length > 50 ? firstLine.slice(0, 50) + '...' : firstLine;
-        const title = m.data.name + argPath + (m.data.ok ? ' (ok' + dur + ')' : ' (failed' + dur + ')') + (preview ? ' — ' + preview : '');
-        det.querySelector('summary').textContent = title;
-        det.querySelector('summary').style.color = m.data.ok ? '#34d399' : '#f87171';
-        const shortOut = outText.length > 1200 ? outText.slice(0, 1200) + '\\n... (truncated)' : outText;
-        const preEl = det.querySelector('pre');
-        preEl.textContent = shortOut || '(no output)';
-        if (outText.length > 1200) {
-          const moreBtn = document.createElement('button');
-          moreBtn.className = 'btn btn-copy';
-          moreBtn.textContent = 'Show more';
-          moreBtn.onclick = () => {
-            preEl.textContent = outText;
-            moreBtn.remove();
-          };
-          det.appendChild(moreBtn);
+        const argsObj = (lastToolReq && lastToolReq.arguments) || {};
+        const det = buildToolRowEl(m.data.name, argsObj, Boolean(m.data.ok), outText, dur);
+        if (isPlanRun && activeStepIdx >= 0) {
+          const arr = stepToolsMap.get(activeStepIdx) || [];
+          arr.push(det);
+          stepToolsMap.set(activeStepIdx, arr);
+          renderPlanCard();
+        } else {
+          log.appendChild(det);
         }
-        log.appendChild(det);
         if (isPlanRun) {
-          planCopyParts.push('[' + title + ']\\n' + outText);
+          planCopyParts.push('[' + m.data.name + ']\\n' + outText);
         }
       } else if (m.event === 'auto_review_needed' && Array.isArray(m.data.files)) {
         const box = document.createElement('div');

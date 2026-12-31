@@ -3369,7 +3369,6 @@ def _run_interactive_chat_impl(
                                 agent.event_bus.emit(ProviderCallFinished())
                             if not final_text:
                                 final_text = "Completed:\n" + "\n".join(tui_step_notes)
-                            final_text = f"{final_text}\n\n### Tools & Outputs\n{tools_md}"
                             if is_research and found_urls:
                                 links_block = "\n".join(f"- {u}" for u in found_urls[:10])
                                 final_text = f"{final_text}\n\n### Sources\n{links_block}"
@@ -5066,7 +5065,6 @@ def main(argv: list[str] | None = None) -> int:
                         agent.event_bus.emit(ProviderCallFinished())
                     if not report_text:
                         report_text = f"Completed {len(step_records)} steps."
-                    report_text = f"{report_text}\n\n### Tools & Outputs\n{tools_md}"
                     statuses[-1] = "done"
                     agent.event_bus.emit(
                         PlanUpdated(steps=tuple(zip(statuses, labels, strict=True)))
@@ -5343,7 +5341,6 @@ def main(argv: list[str] | None = None) -> int:
                     agent.event_bus.emit(ProviderCallFinished())
                 if not final_text:
                     final_text = "Completed:\n" + "\n".join(completed_notes)
-                final_text = f"{final_text}\n\n### Tools & Outputs\n{tools_md}"
                 statuses[-1] = "done"
                 agent.event_bus.emit(
                     PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
