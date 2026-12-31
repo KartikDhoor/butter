@@ -5217,8 +5217,10 @@ def main(argv: list[str] | None = None) -> int:
                         pstate = state_tracker.render(
                             budget_tokens=m_prof.plan_state_budget_tokens
                         )
-                        extra_blocks = "\n".join(
-                            b for b in (repo_hint, runtime_hint, pstate) if b
+                        extra_blocks = (
+                            "\n".join(b for b in (repo_hint, runtime_hint, pstate) if b)
+                            if idx == 0
+                            else pstate
                         )
                         step_prompt = (
                             f"{extra_blocks}\n\n"

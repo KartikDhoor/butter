@@ -1328,14 +1328,38 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const sendBtn = document.getElementById('send');
     let taskRunning = false;
     let activeThinkingPre = null;
+    let busyTimer = null;
+    let busyStartedAt = 0;
+    let lastEventAt = 0;
+    let baseStageLabel = 'Thinking';
+
+    function updateBusyLabel() {
+      if (!taskRunning) return;
+      const elapsed = Math.floor((Date.now() - busyStartedAt) / 1000);
+      const idle = Math.floor((Date.now() - lastEventAt) / 1000);
+      const warn = idle >= 45 ? ' · slow response, Stop to cancel' : '';
+      stageText.textContent = baseStageLabel + ' (' + elapsed + 's)' + warn;
+    }
 
     function setTaskRunning(running) {
       taskRunning = running;
       if (sendBtn) sendBtn.disabled = running;
-      if (running) busyBar.classList.add('open');
-      else {
+      if (running) {
+        lastEventAt = Date.now();
+        if (!busyStartedAt) busyStartedAt = Date.now();
+        busyBar.classList.add('open');
+        if (!busyTimer) {
+          busyTimer = setInterval(updateBusyLabel, 1000);
+        }
+        updateBusyLabel();
+      } else {
         busyBar.classList.remove('open');
         activeThinkingPre = null;
+        busyStartedAt = 0;
+        if (busyTimer) {
+          clearInterval(busyTimer);
+          busyTimer = null;
+        }
       }
     }
 
@@ -1434,8 +1458,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.textContent = p;
       log.appendChild(div);
       scrollToBottomIfPinned(true);
+      baseStageLabel = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       setTaskRunning(true);
-      stageText.textContent = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       const atts = attachedFiles.map((f) => ({ path: f.path }));
       vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
       promptEl.value = '';
@@ -2172,13 +2196,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.event === 'provider_started') {
+        baseStageLabel = (m.data.label || 'Working') + ' · ' + (modelPickBtn.title || '');
         setTaskRunning(true);
-        stageText.textContent = (m.data.label || 'Working') + ' · ' + (modelPickBtn.title || '');
       } else if (m.event === 'tool_requested') {
         lastToolReq = m.data;
         toolStarts.set(m.data.name, Date.now());
+        baseStageLabel = 'Running ' + (m.data.name || 'tool') + '...';
         setTaskRunning(true);
-        stageText.textContent = 'Running ' + (m.data.name || 'tool') + '...';
       } else if (m.event === 'permission_needed') {
         const box = document.createElement('div');
         box.className = 'perm';
