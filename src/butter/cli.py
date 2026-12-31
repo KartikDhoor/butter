@@ -5131,11 +5131,80 @@ def main(argv: list[str] | None = None) -> int:
                             f"Task: {prompt}"
                         )
                     )
+                    plan_run_id = f"run_{int(time.time())}"
+                    if agent.audit_logger is not None:
+                        setattr(
+                            agent.audit_logger,
+                            "_trace_ctx",
+                            {
+                                "run_id": plan_run_id,
+                                "step": 0,
+                                "role": "planner",
+                            },
+                        )
+                        if getattr(agent.provider, "name", "") == "ollama":
+                            try:
+                                import subprocess as _sp
+
+                                ps_start = _sp.run(
+                                    ["ollama", "ps"],
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=3,
+                                    check=False,
+                                ).stdout.strip()
+                            except Exception as _ps_exc:
+                                ps_start = f"error: {_ps_exc}"
+                            agent.audit_logger.log_event(
+                                "ollama_ps",
+                                {
+                                    "run_id": plan_run_id,
+                                    "step": 0,
+                                    "reason": "run_start",
+                                    "output": ps_start,
+                                },
+                            )
+                    plan_msgs = [Message(role="user", content=plan_prompt)]
+                    plan_est = agent.token_estimator.estimate_messages(
+                        plan_msgs,
+                        tools=None,
+                        model=getattr(agent.provider, "model", None) or agent.provider.name,
+                    )
+                    plan_t0 = time.perf_counter()
                     plan_resp = agent.provider.chat(
-                        messages=[Message(role="user", content=plan_prompt)],
+                        messages=plan_msgs,
                         tools=None,
                         cancel=cancel_ev,
                     )
+                    plan_ms = int((time.perf_counter() - plan_t0) * 1000)
+                    if agent.audit_logger is not None:
+                        pm = getattr(plan_resp, "metrics", None) or {}
+                        p_model = getattr(agent.provider, "model", None) or agent.provider.name
+                        p_ctx = pm.get("num_ctx", getattr(agent.provider, "num_ctx", None))
+                        agent.audit_logger.log_event(
+                            "provider_call",
+                            {
+                                "run_id": plan_run_id,
+                                "step": 0,
+                                "role": "planner",
+                                "turn": 1,
+                                "model": p_model,
+                                "num_ctx": p_ctx,
+                                "num_messages": 1,
+                                "num_tools": 0,
+                                "est_prompt_tokens": plan_est,
+                                "ttfb_ms": pm.get("ttfb_ms"),
+                                "ttft_ms": pm.get("ttft_ms"),
+                                "total_ms": pm.get("total_ms", plan_ms),
+                                "load_duration": pm.get("load_duration"),
+                                "prompt_eval_count": pm.get("prompt_eval_count"),
+                                "prompt_eval_duration": pm.get("prompt_eval_duration"),
+                                "eval_count": pm.get("eval_count"),
+                                "eval_duration": pm.get("eval_duration"),
+                                "total_duration": pm.get("total_duration"),
+                                "done_reason": pm.get("done_reason", plan_resp.finish_reason),
+                            },
+                        )
                     raw_plan = (plan_resp.message.content or "").strip()
                     for ln in raw_plan.splitlines():
                         m = re.match(r"^\s*(?:[-*]\s*)?(?:Step\s*)?\d+[.):]\s+(.+)$", ln, re.I)
@@ -5203,6 +5272,10 @@ def main(argv: list[str] | None = None) -> int:
                             state_tracker.record_command(cmd_str, ec, first_ln if ec else "")
 
                 unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
+                prev_skip = getattr(agent.config, "skip_post_tool_summary", False)
+                agent.config.skip_post_tool_summary = getattr(
+                    loaded_cfg.config, "skip_post_tool_summary", True
+                )
                 try:
                     for idx, step_text in enumerate(steps):
                         if cancel_ev.is_set():
@@ -5219,28 +5292,45 @@ def main(argv: list[str] | None = None) -> int:
                         pstate = state_tracker.render(
                             budget_tokens=m_prof.plan_state_budget_tokens
                         )
-                        extra_blocks = (
-                            "\n".join(b for b in (repo_hint, runtime_hint, pstate) if b)
-                            if idx == 0
-                            else pstate
+                        static_prefix = "\n".join(
+                            b for b in (repo_hint, runtime_hint) if b
                         )
                         step_prompt = (
-                            f"{extra_blocks}\n\n"
-                            f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
-                            f"Overall goal: {prompt}{prior_ctx}\n"
-                            "Important: Do NOT ask the user for details or say you need more "
-                            "info; use tools (list_files, read_file, write_file, edit_file, "
-                            "run_command) directly to inspect files, run checks, and finish."
+                            (f"{static_prefix}\n\n" if static_prefix else "")
+                            + f"Overall goal: {prompt}\n"
+                            + "Important: Do NOT ask the user for details or say you need more "
+                            + "info; use tools (list_files, read_file, write_file, edit_file, "
+                            + "run_command) directly to inspect files, run checks, and finish."
+                            + (f"\n\n{pstate}" if pstate else "")
+                            + prior_ctx
+                            + f"\n\nExecute Step {idx + 1}/{len(steps)} now: {step_text}"
                         )
+                        if agent.audit_logger is not None:
+                            setattr(
+                                agent.audit_logger,
+                                "_trace_ctx",
+                                {
+                                    "run_id": plan_run_id,
+                                    "step": idx + 1,
+                                    "role": "worker",
+                                },
+                            )
                         try:
                             step_res = agent.run(
                                 step_prompt,
                                 cancel_event=cancel_ev,
                             )
                         except Exception as exc:
+                            import traceback as _tb
+
                             statuses[idx] = "failed"
                             agent.event_bus.emit(
                                 PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
+                            )
+                            from butter.ui.events import ErrorEvent
+
+                            agent.event_bus.emit(
+                                ErrorEvent(message=str(exc), details=_tb.format_exc())
                             )
                             agent.event_bus.emit(
                                 ContextNotice(
@@ -5297,6 +5387,7 @@ def main(argv: list[str] | None = None) -> int:
                                 )
                             )
                 finally:
+                    agent.config.skip_post_tool_summary = prev_skip
                     unsub_stl()
 
                 if cancel_ev.is_set():
@@ -5329,12 +5420,58 @@ def main(argv: list[str] | None = None) -> int:
                     ProviderCallStarted(label="Final overview & tool summary")
                 )
                 final_text = ""
+                if agent.audit_logger is not None:
+                    setattr(
+                        agent.audit_logger,
+                        "_trace_ctx",
+                        {
+                            "run_id": plan_run_id,
+                            "step": len(all_steps),
+                            "role": "reviewer",
+                        },
+                    )
                 try:
+                    rev_msgs = [Message(role="user", content=summary_prompt)]
+                    rev_est = agent.token_estimator.estimate_messages(
+                        rev_msgs,
+                        tools=None,
+                        model=getattr(agent.provider, "model", None) or agent.provider.name,
+                    )
+                    rev_t0 = time.perf_counter()
                     final_resp = agent.provider.chat(
-                        messages=[Message(role="user", content=summary_prompt)],
+                        messages=rev_msgs,
                         tools=None,
                         cancel=cancel_ev,
                     )
+                    rev_ms = int((time.perf_counter() - rev_t0) * 1000)
+                    if agent.audit_logger is not None:
+                        rm = getattr(final_resp, "metrics", None) or {}
+                        r_model = getattr(agent.provider, "model", None) or agent.provider.name
+                        r_ctx = rm.get("num_ctx", getattr(agent.provider, "num_ctx", None))
+                        agent.audit_logger.log_event(
+                            "provider_call",
+                            {
+                                "run_id": plan_run_id,
+                                "step": len(all_steps),
+                                "role": "reviewer",
+                                "turn": 1,
+                                "model": r_model,
+                                "num_ctx": r_ctx,
+                                "num_messages": 1,
+                                "num_tools": 0,
+                                "est_prompt_tokens": rev_est,
+                                "ttfb_ms": rm.get("ttfb_ms"),
+                                "ttft_ms": rm.get("ttft_ms"),
+                                "total_ms": rm.get("total_ms", rev_ms),
+                                "load_duration": rm.get("load_duration"),
+                                "prompt_eval_count": rm.get("prompt_eval_count"),
+                                "prompt_eval_duration": rm.get("prompt_eval_duration"),
+                                "eval_count": rm.get("eval_count"),
+                                "eval_duration": rm.get("eval_duration"),
+                                "total_duration": rm.get("total_duration"),
+                                "done_reason": rm.get("done_reason", final_resp.finish_reason),
+                            },
+                        )
                     final_text = (final_resp.message.content or "").strip()
                 except Exception:
                     final_text = ""

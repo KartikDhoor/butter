@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
@@ -47,6 +48,7 @@ from butter.ui.events import (
     EventBus,
     ProviderCallFinished,
     ProviderCallStarted,
+    ProviderHeartbeat,
     TaskFinished,
     ThinkingDelta,
     ToolFinished,
@@ -85,6 +87,8 @@ class AgentConfig:
     memory_max_inject: int = 3
     memory_floor: float = 0.0
     memory_soft_cap: int = 200
+    skip_post_tool_summary: bool = False
+    heartbeat_interval_s: float = 1.5
 
 
 @dataclass
@@ -463,14 +467,25 @@ class Agent:
         on_delta: Callable[[str], None] | None,
         cancel_event: threading.Event | None,
         on_notice: Callable[[str], None] | None,
+        on_stage: Callable[[str], None] | None = None,
     ) -> Any | None:
         """Call provider.chat, retrying 429/transient 503 with bounded backoff.
 
         Returns None when cancellation happens during a wait.
         """
         attempt = 0
+        supports_stage = "on_stage" in inspect.signature(self.provider.chat).parameters
         while True:
             try:
+                if supports_stage:
+                    chat_fn: Any = self.provider.chat
+                    return chat_fn(
+                        messages=messages,
+                        tools=tools,
+                        on_delta=on_delta,
+                        cancel=cancel_event,
+                        on_stage=on_stage,
+                    )
                 return self.provider.chat(
                     messages=messages,
                     tools=tools,
@@ -478,10 +493,12 @@ class Agent:
                     cancel=cancel_event,
                 )
             except (RateLimited, ProviderUnavailable) as exc:
+                err_low = str(exc).lower()
+                is_timeout_err = "timeout" in err_low or "stalled" in err_low
                 if isinstance(exc, ProviderUnavailable):
                     self._record_provider_failure(exc)
                     recovered = False
-                    if self.on_provider_unavailable is not None:
+                    if self.on_provider_unavailable is not None and not is_timeout_err:
                         try:
                             recovered = bool(self.on_provider_unavailable(exc))
                         except Exception:
@@ -493,11 +510,14 @@ class Agent:
                         )
                         continue
                 retryable = getattr(exc, "retryable", True)
-                if not retryable or attempt >= self.config.retry_max_retries:
+                max_tries = 1 if is_timeout_err else self.config.retry_max_retries
+                if not retryable or attempt >= max_tries:
                     raise
                 attempt += 1
                 retry_after = getattr(exc, "retry_after", None)
-                if isinstance(retry_after, (int, float)) and retry_after >= 0:
+                if is_timeout_err:
+                    delay = 0.5
+                elif isinstance(retry_after, (int, float)) and retry_after >= 0:
                     delay = float(retry_after)
                 else:
                     delay = min(
@@ -837,17 +857,68 @@ class Agent:
                 )
 
             stream_filter = _ToolCallStreamBuffer(_emit_delta)
+            trace_ctx = getattr(self.audit_logger, "_trace_ctx", None) or {}
+            trace_run_id = trace_ctx.get("run_id") or getattr(
+                self.audit_logger, "session_id", ""
+            )
+            trace_step = trace_ctx.get("step", 0)
+            trace_role = trace_ctx.get("role", "agent")
+            num_ctx_sent = getattr(self.provider, "num_ctx", None)
+            if self.audit_logger is not None:
+                self.audit_logger.log_event(
+                    "provider_call_start",
+                    {
+                        "run_id": trace_run_id,
+                        "step": trace_step,
+                        "role": trace_role,
+                        "turn": turn,
+                        "model": model_name,
+                        "num_ctx": num_ctx_sent,
+                        "num_messages": len(prompt_messages),
+                        "num_tools": len(tools),
+                        "est_prompt_tokens": estimated_prompt,
+                    },
+                )
             self._emit(ProviderCallStarted())
             call_started = time.perf_counter()
+            hb_stage = ["reading prompt"]
+            hb_stop = threading.Event()
+
+            def _on_stage(st: str) -> None:
+                hb_stage[0] = st
+
+            def _on_stream_delta(delta: str) -> None:
+                hb_stage[0] = "generating"
+                stream_filter.on_delta(delta)
+
+            def _hb_loop() -> None:
+                interval = max(0.2, float(self.config.heartbeat_interval_s))
+                while not hb_stop.wait(interval):
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    elapsed = int(time.perf_counter() - call_started)
+                    self._emit(
+                        ProviderHeartbeat(
+                            stage=hb_stage[0],
+                            elapsed_s=elapsed,
+                            model=str(model_name),
+                        )
+                    )
+
+            hb_thread = threading.Thread(target=_hb_loop, daemon=True)
+            hb_thread.start()
             try:
                 chat_response = self._chat_with_retry(
                     messages=prompt_messages,
                     tools=tools,
-                    on_delta=stream_filter.on_delta,
+                    on_delta=_on_stream_delta,
                     cancel_event=cancel_event,
                     on_notice=on_notice,
+                    on_stage=_on_stage,
                 )
             finally:
+                hb_stop.set()
+                hb_thread.join(timeout=1.0)
                 call_wall_ms = int((time.perf_counter() - call_started) * 1000)
                 self._emit(ProviderCallFinished())
             if chat_response is None:
@@ -857,6 +928,54 @@ class Agent:
                     turns=turn,
                     tool_calls_count=total_tool_calls,
                 )
+            if self.audit_logger is not None:
+                m_info = getattr(chat_response, "metrics", None) or {}
+                self.audit_logger.log_event(
+                    "provider_call",
+                    {
+                        "run_id": trace_run_id,
+                        "step": trace_step,
+                        "role": trace_role,
+                        "turn": turn,
+                        "model": model_name,
+                        "num_ctx": m_info.get("num_ctx", num_ctx_sent),
+                        "num_messages": m_info.get("num_messages", len(prompt_messages)),
+                        "num_tools": m_info.get("num_tools", len(tools)),
+                        "est_prompt_tokens": estimated_prompt,
+                        "ttfb_ms": m_info.get("ttfb_ms"),
+                        "ttft_ms": m_info.get("ttft_ms"),
+                        "total_ms": m_info.get("total_ms", call_wall_ms),
+                        "load_duration": m_info.get("load_duration"),
+                        "prompt_eval_count": m_info.get("prompt_eval_count"),
+                        "prompt_eval_duration": m_info.get("prompt_eval_duration"),
+                        "eval_count": m_info.get("eval_count"),
+                        "eval_duration": m_info.get("eval_duration"),
+                        "total_duration": m_info.get("total_duration"),
+                        "done_reason": m_info.get("done_reason", chat_response.finish_reason),
+                    },
+                )
+                if call_wall_ms > 10_000 and getattr(self.provider, "name", "") == "ollama":
+                    try:
+                        import subprocess as _sp
+
+                        ps_out = _sp.run(
+                            ["ollama", "ps"],
+                            capture_output=True,
+                            text=True,
+                            timeout=3,
+                            check=False,
+                        ).stdout.strip()
+                    except Exception as _ps_exc:
+                        ps_out = f"error: {_ps_exc}"
+                    self.audit_logger.log_event(
+                        "ollama_ps",
+                        {
+                            "run_id": trace_run_id,
+                            "step": trace_step,
+                            "reason": f"slow_call_{call_wall_ms}ms",
+                            "output": ps_out,
+                        },
+                    )
             self.record_usage(
                 chat_response,
                 prompt_messages=prompt_messages,
@@ -936,6 +1055,7 @@ class Agent:
             calls_to_execute = assistant_msg.tool_calls[
                 : self.config.max_calls_per_turn
             ]
+            turn_results: list[tuple[ToolCall, ToolResult]] = []
 
             for call in calls_to_execute:
                 call_signature = (
@@ -1015,7 +1135,33 @@ class Agent:
                             ),
                         )
                     else:
+                        self._emit(
+                            ProviderHeartbeat(
+                                stage="running tool",
+                                elapsed_s=0,
+                                model=call.name,
+                            )
+                        )
+                        t_tool_start = time.perf_counter()
                         result = self.executor.run(call)
+                        t_tool_ms = int((time.perf_counter() - t_tool_start) * 1000)
+                        if self.audit_logger is not None:
+                            t_ctx = getattr(self.audit_logger, "_trace_ctx", None) or {}
+                            t_run = t_ctx.get("run_id") or getattr(
+                                self.audit_logger, "session_id", ""
+                            )
+                            self.audit_logger.log_event(
+                                "tool_timing",
+                                {
+                                    "run_id": t_run,
+                                    "step": t_ctx.get("step", 0),
+                                    "role": t_ctx.get("role", "agent"),
+                                    "turn": turn,
+                                    "tool": call.name,
+                                    "duration_ms": t_tool_ms,
+                                    "ok": result.ok,
+                                },
+                            )
                         if (
                             call.name == "run_command"
                             and result.ok
@@ -1128,6 +1274,7 @@ class Agent:
                     consecutive_failures = 0
                     self.loop_breaker.reset()
 
+                turn_results.append((call, result))
                 if (
                     consecutive_failures >= self.config.max_failures
                     or consecutive_denials_by_tool.get(call.name, 0) >= self.config.max_failures
@@ -1138,6 +1285,29 @@ class Agent:
                             f"Last error: {result.output}"
                         ),
                         finish_reason="stuck",
+                        turns=turn,
+                        tool_calls_count=total_tool_calls,
+                    )
+
+            if self.config.skip_post_tool_summary and turn_results:
+                all_ok = all(r.ok for _, r in turn_results)
+                has_write = any(c.name in ("write_file", "edit_file") for c, _ in turn_results)
+                cmd_results = [r for c, r in turn_results if c.name == "run_command"]
+                cmd_ok = bool(cmd_results) and all(
+                    r.ok and ("Exit code: 0" in r.output) for r in cmd_results
+                )
+                cmd_failed = bool(cmd_results) and not cmd_ok
+                wants_run = bool(
+                    re.search(r"\b(run|test|pytest|unittest)\b", user_prompt, re.I)
+                )
+                if all_ok and not cmd_failed and (cmd_ok or (has_write and not wants_run)):
+                    summaries = [
+                        (r.output.splitlines()[0] if r.output else f"{c.name} ok")
+                        for c, r in turn_results
+                    ]
+                    return self._finish(
+                        text="Done: " + "; ".join(summaries),
+                        finish_reason="stop",
                         turns=turn,
                         tool_calls_count=total_tool_calls,
                     )

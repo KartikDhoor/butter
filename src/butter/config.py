@@ -33,6 +33,10 @@ class ButterConfig:
     temperature: float = 0.2
     keep_alive: str = "10m"
     ollama_url: str = "http://localhost:11434"
+    connect_timeout: float = 10.0
+    first_token_timeout: float = 60.0
+    chunk_gap_timeout: float = 30.0
+    skip_post_tool_summary: bool = True
     offline: bool = False
     no_web: bool = False
     search_backend: str = ""
@@ -84,6 +88,10 @@ _FIELD_TYPES: dict[str, type[Any]] = {
     "temperature": float,
     "keep_alive": str,
     "ollama_url": str,
+    "connect_timeout": float,
+    "first_token_timeout": float,
+    "chunk_gap_timeout": float,
+    "skip_post_tool_summary": bool,
     "offline": bool,
     "no_web": bool,
     "search_backend": str,

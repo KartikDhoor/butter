@@ -196,7 +196,8 @@ class AuditLogger:
             payload["stage"] = resolved_stage
         record = {"t": timestamp, "type": event_type, **payload}
         summary = mask_secrets(json.dumps(payload, ensure_ascii=False), self._secrets)
-        if len(summary) > 200:
+        no_trunc = ("provider_call", "provider_call_start", "tool_timing", "ollama_ps")
+        if event_type not in no_trunc and len(summary) > 200:
             summary = summary[:197] + "..."
         human_line = f"[{timestamp}] {event_type.upper()}: {summary}"
         self._write_record(record, human_line)

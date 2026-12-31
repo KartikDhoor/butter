@@ -2082,8 +2082,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     document.getElementById('send').onclick = () => {
       if (taskRunning) {
+        baseStageLabel = 'Stopping...';
+        updateBusyLabel();
         vscode.postMessage({ type: 'stopTask' });
-        setTaskRunning(false);
+        setTimeout(() => {
+          if (taskRunning && baseStageLabel === 'Stopping...') {
+            planActive = false;
+            setTaskRunning(false);
+          }
+        }, 2000);
         return;
       }
       sendPrompt();
@@ -2984,6 +2991,54 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (m.event === 'provider_started') {
         baseStageLabel = (m.data.label || 'Working') + ' · ' + (modelPickBtn.title || '');
         setTaskRunning(true);
+      } else if (m.event === 'provider_heartbeat' && m.data) {
+        const hbStage = String(m.data.stage || 'Working');
+        const hbModel = String(m.data.model || modelPickBtn.title || '');
+        if (isPlanRun && activeStepIdx >= 0 && lastPlanSteps[activeStepIdx]) {
+          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + hbStage + (hbModel ? ' · ' + hbModel : '');
+        } else {
+          baseStageLabel = hbStage + (hbModel ? ' · ' + hbModel : '');
+        }
+        setTaskRunning(true);
+      } else if (m.event === 'error' && m.data) {
+        planActive = false;
+        setTaskRunning(false);
+        const box = document.createElement('div');
+        box.className = 'perm';
+        box.style.borderLeftColor = 'var(--vscode-errorForeground)';
+        const title = document.createElement('strong');
+        title.style.color = 'var(--vscode-errorForeground)';
+        title.textContent = String(m.data.message || 'An error occurred.');
+        box.appendChild(title);
+        if (m.data.details) {
+          const det = document.createElement('details');
+          det.style.marginTop = '6px';
+          det.innerHTML = '<summary>Details</summary><pre></pre>';
+          det.querySelector('pre').textContent = String(m.data.details);
+          box.appendChild(det);
+        }
+        const acts = document.createElement('div');
+        acts.className = 'perm-actions';
+        const retryErrBtn = document.createElement('button');
+        retryErrBtn.className = 'btn btn-yes';
+        retryErrBtn.textContent = 'Retry';
+        retryErrBtn.onclick = () => {
+          box.remove();
+          setTaskRunning(true);
+          vscode.postMessage({ type: 'retryTask' });
+        };
+        const switchBtn = document.createElement('button');
+        switchBtn.className = 'btn btn-no';
+        switchBtn.textContent = 'Switch model';
+        switchBtn.onclick = () => {
+          if (modelPickBtn) modelPickBtn.click();
+        };
+        acts.appendChild(retryErrBtn);
+        acts.appendChild(switchBtn);
+        box.appendChild(acts);
+        log.appendChild(box);
+        scrollToBottomIfPinned(false);
+        return;
       } else if (m.event === 'tool_requested') {
         lastToolReq = m.data;
         toolStarts.set(m.data.name, Date.now());

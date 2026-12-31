@@ -27,6 +27,7 @@ class ChatResponse:
     message: Message
     usage: Usage | None = None
     finish_reason: str = "stop"
+    metrics: dict[str, Any] | None = None
 
 
 @dataclass

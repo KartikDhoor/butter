@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 import threading
+import traceback
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
@@ -16,10 +17,12 @@ from butter import __version__
 from butter.permissions import NeedsAsk, PermissionEngine, PromptChoice
 from butter.ui.events import (
     ContextNotice,
+    ErrorEvent,
     Event,
     PermissionNeeded,
     ProviderCallFinished,
     ProviderCallStarted,
+    ProviderHeartbeat,
     TaskFinished,
     ThinkingDelta,
     ToolFinished,
@@ -40,8 +43,16 @@ def serialize_event(event: Event, perm_id: str | None = None) -> tuple[str, dict
     """Convert an EventBus event into ``(event_name, json_payload)``."""
     if isinstance(event, ProviderCallStarted):
         return "provider_started", {"label": event.label}
+    if isinstance(event, ProviderHeartbeat):
+        return "provider_heartbeat", {
+            "stage": event.stage,
+            "elapsed_s": event.elapsed_s,
+            "model": event.model,
+        }
     if isinstance(event, ProviderCallFinished):
         return "provider_finished", {}
+    if isinstance(event, ErrorEvent):
+        return "error", {"message": event.message, "details": event.details}
     if isinstance(event, ThinkingDelta):
         return "thinking_delta", {"text": event.text}
     if isinstance(event, ToolRequested):
@@ -851,6 +862,8 @@ class ServeState:
                 else:
                     self.agent.run(prompt, cancel_event=cancel_ev)
             except Exception as exc:
+                tb = traceback.format_exc()
+                self.agent.event_bus.emit(ErrorEvent(message=str(exc), details=tb))
                 self.agent.event_bus.emit(ContextNotice(message=f"[error] {exc}"))
                 self.agent.event_bus.emit(
                     TaskFinished(
@@ -1166,6 +1179,17 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                         self.wfile.write(msg)
                         self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+                except Exception as exc:
+                    try:
+                        err_payload = json.dumps(
+                            {"message": str(exc), "details": traceback.format_exc()}
+                        )
+                        err_msg = f"event: error\ndata: {err_payload}\n\n".encode()
+                        self.wfile.write(err_msg)
+                        self.wfile.flush()
+                    except OSError:
+                        pass
                     return
                 finally:
                     state.unsubscribe(q)

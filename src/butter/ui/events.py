@@ -30,8 +30,25 @@ class ProviderCallStarted(Event):
 
 
 @dataclass(frozen=True)
+class ProviderHeartbeat(Event):
+    """Periodic heartbeat emitted while a provider call or tool is active."""
+
+    stage: str
+    elapsed_s: int
+    model: str = ""
+
+
+@dataclass(frozen=True)
 class ProviderCallFinished(Event):
     """Emitted after a provider chat request returns, cancels, or errors."""
+
+
+@dataclass(frozen=True)
+class ErrorEvent(Event):
+    """Emitted when an unrecoverable error occurs during a run or stream."""
+
+    message: str
+    details: str = ""
 
 
 @dataclass(frozen=True)

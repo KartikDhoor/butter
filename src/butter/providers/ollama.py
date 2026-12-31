@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -15,6 +16,7 @@ from butter.providers.base import (
     Capabilities,
     ChatResponse,
     ProviderError,
+    ProviderUnavailable,
     ToolSpec,
     Usage,
 )
@@ -62,6 +64,9 @@ class OllamaProvider:
         temperature: float = 0.2,
         keep_alive: str = "10m",
         timeout: float = 120.0,
+        connect_timeout: float = 10.0,
+        first_token_timeout: float = 60.0,
+        chunk_gap_timeout: float = 30.0,
         short_descriptions: bool | None = None,
     ) -> None:
         self.name = "ollama"
@@ -71,6 +76,9 @@ class OllamaProvider:
         self.temperature = temperature
         self.keep_alive = keep_alive
         self.timeout = timeout
+        self.connect_timeout = connect_timeout
+        self.first_token_timeout = first_token_timeout
+        self.chunk_gap_timeout = chunk_gap_timeout
         self.short_descriptions = (
             short_descriptions
             if short_descriptions is not None
@@ -124,6 +132,7 @@ class OllamaProvider:
         tools: list[ToolSpec] | None = None,
         on_delta: Callable[[str], None] | None = None,
         cancel: threading.Event | None = None,
+        on_stage: Callable[[str], None] | None = None,
     ) -> ChatResponse:
         """Call Ollama /api/chat with streaming and return normalized ChatResponse."""
         if cancel is not None and cancel.is_set():
@@ -154,14 +163,71 @@ class OllamaProvider:
             method="POST",
         )
 
+        import time as _time
+
+        t_req_start = _time.perf_counter()
+        ttfb_ms: int | None = None
+        ttft_ms: int | None = None
+        ollama_metrics: dict[str, Any] = {
+            "num_ctx": self.num_ctx,
+            "num_messages": len(messages),
+            "num_tools": len(tools) if tools else 0,
+            "done_reason": None,
+            "load_duration": None,
+            "prompt_eval_count": None,
+            "prompt_eval_duration": None,
+            "eval_count": None,
+            "eval_duration": None,
+            "total_duration": None,
+        }
+
         full_content_parts: list[str] = []
         accumulated_tool_calls: list[ToolCall] = []
         usage: Usage | None = None
         finish_reason: str = "stop"
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                for line in resp:
+            if on_stage is not None:
+                on_stage("reading prompt")
+            with urllib.request.urlopen(req, timeout=self.connect_timeout) as resp:
+                raw_sock = getattr(getattr(resp, "fp", None), "raw", None)
+                sock_obj = getattr(raw_sock, "_sock", None)
+                has_real_sock = isinstance(sock_obj, socket.socket)
+                if isinstance(sock_obj, socket.socket):
+                    sock_obj.settimeout(0.5)
+                last_chunk_at = t_req_start
+                got_first_token = False
+
+                def _iter_lines() -> Any:
+                    if not has_real_sock:
+                        for raw_item in resp:
+                            yield raw_item
+                        return
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            return
+                        now_t = _time.perf_counter()
+                        if not got_first_token and (now_t - t_req_start) > self.first_token_timeout:
+                            raise ProviderUnavailable(
+                                f"Model '{self.model}' did not respond within "
+                                f"{int(self.first_token_timeout)}s (first-token timeout).",
+                                retryable=True,
+                            )
+                        if got_first_token and (now_t - last_chunk_at) > self.chunk_gap_timeout:
+                            raise ProviderUnavailable(
+                                f"Model '{self.model}' stalled for "
+                                f"{int(self.chunk_gap_timeout)}s between chunks.",
+                                retryable=True,
+                            )
+                        try:
+                            chunk_line = resp.readline()
+                        except (TimeoutError, socket.timeout):
+                            continue
+                        if not chunk_line:
+                            return
+                        yield chunk_line
+
+                for line in _iter_lines():
                     if cancel is not None and cancel.is_set():
                         finish_reason = "cancelled"
                         break
@@ -170,18 +236,35 @@ class OllamaProvider:
                     if not decoded_line:
                         continue
 
+                    last_chunk_at = _time.perf_counter()
+                    if ttfb_ms is None:
+                        ttfb_ms = int((last_chunk_at - t_req_start) * 1000)
+
                     chunk = json.loads(decoded_line)
                     msg_chunk = chunk.get("message", {})
 
                     # Accumulate text content
                     text_delta = msg_chunk.get("content", "")
                     if text_delta:
+                        if ttft_ms is None:
+                            ttft_ms = int((_time.perf_counter() - t_req_start) * 1000)
+                        if not got_first_token:
+                            got_first_token = True
+                            if on_stage is not None:
+                                on_stage("generating")
                         full_content_parts.append(text_delta)
                         if on_delta is not None:
                             on_delta(text_delta)
 
                     # Accumulate tool calls if any
                     raw_calls = msg_chunk.get("tool_calls", [])
+                    if raw_calls:
+                        if ttft_ms is None:
+                            ttft_ms = int((_time.perf_counter() - t_req_start) * 1000)
+                        if not got_first_token:
+                            got_first_token = True
+                            if on_stage is not None:
+                                on_stage("generating")
                     for idx, raw_call in enumerate(raw_calls):
                         fn = raw_call.get("function", {})
                         call_id = raw_call.get("id") or f"ollama_call_{idx}"
@@ -204,6 +287,19 @@ class OllamaProvider:
                         )
                         if chunk.get("done_reason"):
                             finish_reason = chunk.get("done_reason")
+                        ollama_metrics.update({
+                            "done_reason": chunk.get("done_reason", finish_reason),
+                            "load_duration": chunk.get("load_duration"),
+                            "prompt_eval_count": prompt_eval,
+                            "prompt_eval_duration": chunk.get("prompt_eval_duration"),
+                            "eval_count": eval_count,
+                            "eval_duration": chunk.get("eval_duration"),
+                            "total_duration": chunk.get("total_duration"),
+                        })
+                        break
+
+        except ProviderUnavailable:
+            raise
 
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -231,6 +327,10 @@ class OllamaProvider:
                 accumulated_tool_calls.extend(fallback_calls)
                 full_content = cleaned_text
 
+        ollama_metrics["ttfb_ms"] = ttfb_ms
+        ollama_metrics["ttft_ms"] = ttft_ms
+        ollama_metrics["total_ms"] = int((_time.perf_counter() - t_req_start) * 1000)
+
         return ChatResponse(
             message=Message(
                 role="assistant",
@@ -239,6 +339,7 @@ class OllamaProvider:
             ),
             usage=usage,
             finish_reason=finish_reason,
+            metrics=ollama_metrics,
         )
 
     @staticmethod
