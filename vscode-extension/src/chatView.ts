@@ -90,9 +90,37 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           const pathMod = await import("path");
           const fsMod = await import("fs");
           const full = pathMod.resolve(folder, relPath);
-          if (full.startsWith(pathMod.resolve(folder)) && fsMod.existsSync(full)) {
-            await vscode.window.showTextDocument(vscode.Uri.file(full), { preview: true });
-            return;
+          if (full.startsWith(pathMod.resolve(folder))) {
+            // Check if a baseline .orig snapshot exists for side-by-side vscode.diff
+            const baseRoot = pathMod.join(folder, ".butter", "baselines");
+            if (fsMod.existsSync(baseRoot)) {
+              for (const sid of fsMod.readdirSync(baseRoot)) {
+                const mPath = pathMod.join(baseRoot, sid, "manifest.json");
+                if (!fsMod.existsSync(mPath)) continue;
+                try {
+                  const man = JSON.parse(fsMod.readFileSync(mPath, "utf8"));
+                  const ent = man?.entries?.[relPath];
+                  if (ent && ent.status === "pending" && ent.existed && ent.orig_blob) {
+                    const origPath = pathMod.join(baseRoot, sid, ent.orig_blob);
+                    if (fsMod.existsSync(origPath) && fsMod.existsSync(full)) {
+                      await vscode.commands.executeCommand(
+                        "vscode.diff",
+                        vscode.Uri.file(origPath),
+                        vscode.Uri.file(full),
+                        `${pathMod.basename(relPath)} (Baseline ↔ Working)`
+                      );
+                      return;
+                    }
+                  }
+                } catch {
+                  // Ignore malformed manifest
+                }
+              }
+            }
+            if (fsMod.existsSync(full)) {
+              await vscode.window.showTextDocument(vscode.Uri.file(full), { preview: true });
+              return;
+            }
           }
         }
         await vscode.commands.executeCommand("butter.diffLatestBackup");
@@ -510,40 +538,36 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .ctx-popover.open { display: block; }
   .pending-bar {
     display: none;
-    position: relative;
     flex-shrink: 0;
     flex-direction: column;
-    padding: 5px 10px;
+    gap: 4px;
+    padding: 6px 10px;
     border-top: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editorWidget-background);
-    font-size: 11px;
+    font-size: 12px;
   }
   .pending-bar.open { display: flex; }
-  .pending-popover {
+  .pending-list {
     display: none;
-    position: absolute;
-    bottom: 100%;
-    left: 6px;
-    right: 6px;
-    max-height: 210px;
-    overflow-y: auto;
     flex-direction: column;
     gap: 4px;
-    padding: 8px;
-    background: var(--vscode-editorWidget-background);
-    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
-    border-radius: 6px;
-    box-shadow: 0 -4px 14px rgba(0,0,0,0.45);
-    z-index: 55;
+    max-height: 150px;
+    overflow-y: auto;
+    padding-top: 4px;
+    border-top: 1px solid var(--vscode-panel-border);
   }
-  .pending-bar:hover .pending-popover,
-  .pending-bar.expanded .pending-popover { display: flex; }
+  .pending-bar.expanded .pending-list { display: flex; }
   .pending-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
+    padding: 2px 4px;
+    border-radius: 4px;
   }
+  .pending-row.file-row { cursor: pointer; }
+  .pending-row.file-row:hover { background: var(--vscode-list-hoverBackground); }
+  .pending-dir { color: var(--vscode-descriptionForeground); font-size: 11px; margin-left: 4px; }
   .stage-bar {
     display: none;
     flex-shrink: 0;
@@ -1395,70 +1419,108 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         bar.innerHTML = '';
         return;
       }
+      const wasExpanded = bar.classList.contains('expanded');
       bar.classList.add('open');
+      if (wasExpanded) bar.classList.add('expanded');
       bar.innerHTML = '';
       const hdr = document.createElement('div');
       hdr.className = 'pending-row';
-      hdr.style.cursor = 'pointer';
       const totalAdd = entries.reduce((s, e) => s + (e.added || 0), 0);
       const totalDel = entries.reduce((s, e) => s + (e.removed || 0), 0);
-      const title = document.createElement('strong');
-      title.textContent = '\u25B4 ' + entries.length + ' file(s) (+' + totalAdd + ' -' + totalDel + ')';
-      title.onclick = () => bar.classList.toggle('expanded');
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'icon-act-btn';
+      toggleBtn.style.cssText = 'border:none;padding:2px 4px;gap:6px;color:var(--vscode-foreground);font-weight:600;font-size:12px;';
+      const noun = entries.length === 1 ? '1 file changed' : entries.length + ' files changed';
+      toggleBtn.setAttribute('aria-expanded', String(wasExpanded));
+      toggleBtn.textContent = (wasExpanded ? '\u25BE ' : '\u25B8 ') + noun + ' +' + totalAdd + ' -' + totalDel;
+      toggleBtn.onclick = () => {
+        const exp = bar.classList.toggle('expanded');
+        toggleBtn.setAttribute('aria-expanded', String(exp));
+        toggleBtn.textContent = (exp ? '\u25BE ' : '\u25B8 ') + noun + ' +' + totalAdd + ' -' + totalDel;
+      };
       const acts = document.createElement('div');
       acts.className = 'row';
       const accAll = document.createElement('button');
+      accAll.type = 'button';
       accAll.className = 'btn btn-yes';
-      accAll.style.padding = '2px 6px';
-      accAll.textContent = 'Accept All';
+      accAll.style.padding = '2px 8px';
+      accAll.textContent = 'Accept all';
       accAll.onclick = () => vscode.postMessage({ type: 'acceptBaseline', all: true });
       const rejAll = document.createElement('button');
+      rejAll.type = 'button';
       rejAll.className = 'btn btn-no';
-      rejAll.style.padding = '2px 6px';
-      rejAll.textContent = 'Reject All';
+      rejAll.style.padding = '2px 8px';
+      rejAll.textContent = 'Reject all';
       rejAll.onclick = () => vscode.postMessage({ type: 'rejectBaseline', all: true });
       acts.appendChild(accAll);
       acts.appendChild(rejAll);
-      hdr.appendChild(title);
+      hdr.appendChild(toggleBtn);
       hdr.appendChild(acts);
       bar.appendChild(hdr);
 
-      const pop = document.createElement('div');
-      pop.className = 'pending-popover';
+      const list = document.createElement('div');
+      list.className = 'pending-list';
       for (const e of entries) {
         const row = document.createElement('div');
-        row.className = 'pending-row';
-        const lbl = document.createElement('span');
-        lbl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        lbl.textContent = e.path + ' [' + (e.kind || 'modified') + ' +' + (e.added || 0) + ' -' + (e.removed || 0) + ']';
-        lbl.title = e.path;
+        row.className = 'pending-row file-row';
+        row.title = e.path;
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
+        const openIt = () => vscode.postMessage({ type: 'openDiff', path: e.path });
+        row.onclick = openIt;
+        row.onkeydown = (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            openIt();
+          }
+        };
+        const left = document.createElement('div');
+        left.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        const slash = e.path.lastIndexOf('/');
+        const fname = slash >= 0 ? e.path.slice(slash + 1) : e.path;
+        const fdir = slash >= 0 ? e.path.slice(0, slash) : '';
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = fname;
+        left.appendChild(nameEl);
+        if (fdir) {
+          const dirEl = document.createElement('span');
+          dirEl.className = 'pending-dir';
+          dirEl.textContent = fdir;
+          left.appendChild(dirEl);
+        }
+        const counts = document.createElement('span');
+        counts.className = 'diff-counts';
+        counts.innerHTML = '<span class="diff-add">+' + (e.added || 0) + '</span> <span class="diff-del">-' + (e.removed || 0) + '</span>';
         const rActs = document.createElement('div');
         rActs.className = 'row';
         const df = document.createElement('button');
-        df.className = 'btn btn-copy';
-        df.style.padding = '1px 5px';
+        df.type = 'button';
+        df.className = 'icon-act-btn';
+        df.title = 'Open diff (' + e.path + ')';
         df.textContent = 'Diff';
-        df.onclick = () => vscode.postMessage({ type: 'openDiff', path: e.path });
+        df.onclick = (ev) => { ev.stopPropagation(); openIt(); };
         const ac = document.createElement('button');
-        ac.className = 'btn btn-yes';
-        ac.style.padding = '1px 5px';
+        ac.type = 'button';
+        ac.className = 'icon-act-btn';
+        ac.title = 'Accept ' + fname;
         ac.textContent = '\u2713';
-        ac.title = 'Accept file';
-        ac.onclick = () => vscode.postMessage({ type: 'acceptBaseline', path: e.path });
+        ac.onclick = (ev) => { ev.stopPropagation(); vscode.postMessage({ type: 'acceptBaseline', path: e.path }); };
         const rj = document.createElement('button');
-        rj.className = 'btn btn-no';
-        rj.style.padding = '1px 5px';
+        rj.type = 'button';
+        rj.className = 'icon-act-btn';
+        rj.title = 'Reject ' + fname;
         rj.textContent = '\u2715';
-        rj.title = 'Reject file';
-        rj.onclick = () => vscode.postMessage({ type: 'rejectBaseline', path: e.path });
+        rj.onclick = (ev) => { ev.stopPropagation(); vscode.postMessage({ type: 'rejectBaseline', path: e.path }); };
+        rActs.appendChild(counts);
         rActs.appendChild(df);
         rActs.appendChild(ac);
         rActs.appendChild(rj);
-        row.appendChild(lbl);
+        row.appendChild(left);
         row.appendChild(rActs);
-        pop.appendChild(row);
+        list.appendChild(row);
       }
-      bar.appendChild(pop);
+      bar.appendChild(list);
     }
 
     function sendPrompt() {
