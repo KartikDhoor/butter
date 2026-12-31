@@ -81,3 +81,27 @@ def test_a2_encoding_safety_and_bom_preservation(tmp_path: Path) -> None:
     assert r6.ok
     assert bom_py.read_bytes() == b"\xef\xbb\xbfx = 3\n"
 
+
+def test_a3_write_crlf_preserved_and_subsequent_edit_succeeds(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    wf = WriteFileTool(guard)
+    ef = EditFileTool(guard)
+
+    # New file stays LF as given
+    lf_file = tmp_path / "lf.py"
+    r_new = wf.execute({"path": "lf.py", "content": "a = 1\nb = 2\n"})
+    assert r_new.ok
+    assert lf_file.read_bytes() == b"a = 1\nb = 2\n"
+
+    # Existing CRLF file overwritten with LF content -> converted to CRLF, and subsequent edit works
+    crlf_file = tmp_path / "win.py"
+    crlf_file.write_bytes(b"a = 1\r\nb = 2\r\n")
+    r_ow = wf.execute({"path": "win.py", "content": "a = 10\nb = 20\n"})
+    assert r_ow.ok
+    assert crlf_file.read_bytes() == b"a = 10\r\nb = 20\r\n"
+
+    r_ed = ef.execute({"path": "win.py", "old_text": "b = 20", "new_text": "b = 30"})
+    assert r_ed.ok
+    assert crlf_file.read_bytes() == b"a = 10\r\nb = 30\r\n"
+
+

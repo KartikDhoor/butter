@@ -668,6 +668,7 @@ class WriteFileTool(Tool):
                     "this task started (would clobber a manual change). Call read_file first."
                 ),
             )
+        had_bom = False
         if target.exists() and target.is_file():
             try:
                 existing_raw = target.read_bytes()
@@ -678,6 +679,13 @@ class WriteFileTool(Tool):
                     ok=False,
                     output=f"Refused to overwrite '{relpath}': file contains binary NUL bytes.",
                 )
+            had_bom = existing_raw.startswith(b"\xef\xbb\xbf")
+            if "\r\n" not in content:
+                existing_text = (
+                    existing_raw[3:] if had_bom else existing_raw
+                ).decode("utf-8", errors="replace")
+                if _detect_newline(existing_text) == "\r\n":
+                    content = content.replace("\n", "\r\n")
             stale = READ_STAMPS.stale_message(target)
             if stale:
                 READ_STAMPS.forget(target)
@@ -687,12 +695,6 @@ class WriteFileTool(Tool):
         if issue is not None:
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
 
-        had_bom = False
-        if target.exists() and target.is_file():
-            try:
-                had_bom = target.read_bytes().startswith(b"\xef\xbb\xbf")
-            except OSError:
-                had_bom = False
         add_bom = had_bom and not content.startswith("\ufeff")
         final_content = ("\ufeff" + content) if add_bom else content
 
