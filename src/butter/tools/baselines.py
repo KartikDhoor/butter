@@ -403,7 +403,7 @@ class BaselineStore:
             orig_path = self.session_dir / entry.orig_blob
             if orig_path.is_file():
                 old_txt = orig_path.read_bytes().decode("utf-8", errors="replace")
-        new_txt = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+        new_txt = target.read_bytes().decode("utf-8", errors="replace") if target.is_file() else ""
         return [h.to_dict() for h in compute_hunks(old_txt, new_txt)]
 
     def accept_hunk(self, path_str: str, hunk_id: str) -> dict[str, Any]:
@@ -415,7 +415,7 @@ class BaselineStore:
             return {"ok": False, "error": "No pending baseline for file."}
         orig_path = self.session_dir / entry.orig_blob
         old_txt = orig_path.read_text(encoding="utf-8", errors="replace")
-        new_txt = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+        new_txt = target.read_bytes().decode("utf-8", errors="replace") if target.is_file() else ""
         hunks = compute_hunks(old_txt, new_txt)
         match = next((h for h in hunks if h.hunk_id == hunk_id), None)
         if match is None:
@@ -455,7 +455,7 @@ class BaselineStore:
             return {"ok": False, "error": "No pending baseline for file."}
         orig_path = self.session_dir / entry.orig_blob
         old_txt = orig_path.read_text(encoding="utf-8", errors="replace")
-        new_txt = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+        new_txt = target.read_bytes().decode("utf-8", errors="replace") if target.is_file() else ""
         hunks = compute_hunks(old_txt, new_txt)
         match = next((h for h in hunks if h.hunk_id == hunk_id), None)
         if match is None:
