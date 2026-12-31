@@ -302,6 +302,23 @@ def test_c2_discard_backup_restores_original_and_deletes_new(tmp_path: Path) -> 
     assert not created.exists()
 
 
+def test_b3_path_escape_suggests_relative_on_similar_root(tmp_path: Path) -> None:
+    from butter.agent.profiles import detect_runtime_preflight
+    from butter.permissions.guard import PathEscape
+
+    ws = tmp_path / "ggggggg"
+    ws.mkdir()
+    guard = WorkspaceGuard(ws)
+    typo_abs = (tmp_path / "gggggg" / "string_ops.py").as_posix()
+    with pytest.raises(PathEscape) as exc_info:
+        guard.resolve_inside(typo_abs)
+    assert 'Did you mean "string_ops.py"?' in str(exc_info.value)
+
+    rt = detect_runtime_preflight(ws)
+    assert "use paths relative to the workspace root" in rt
+
+
+
 
 
 

@@ -2,8 +2,26 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 from pathlib import Path
+
+
+def _suggest_relative_if_similar(attempted_path: str, root: Path) -> str | None:
+    """Return a relative-path suggestion if attempted_path looks like a typo of root."""
+    norm = attempted_path.replace("\\", "/").strip()
+    parts = [p for p in norm.split("/") if p]
+    root_name = root.name.lower()
+    if not root_name or len(parts) < 2:
+        return None
+    for idx, seg in enumerate(parts):
+        if seg.lower() == root_name:
+            continue
+        ratio = difflib.SequenceMatcher(None, seg.lower(), root_name).ratio()
+        if ratio >= 0.8:
+            tail = "/".join(parts[idx + 1 :])
+            return tail or "."
+    return None
 
 
 class PathEscape(Exception):
@@ -12,9 +30,11 @@ class PathEscape(Exception):
     def __init__(self, attempted_path: str, root: Path) -> None:
         self.attempted_path = attempted_path
         self.root = root
+        suggestion = _suggest_relative_if_similar(attempted_path, root)
+        extra = f' Did you mean "{suggestion}"?' if suggestion else ""
         super().__init__(
             f"Blocked path traversal escape: '{attempted_path}' resolves outside "
-            f"the workspace root '{root}'. Hint: use a path relative to the workspace root."
+            f"the workspace root '{root}'. Hint: use a path relative to the workspace root.{extra}"
         )
 
 

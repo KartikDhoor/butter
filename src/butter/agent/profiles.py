@@ -100,7 +100,9 @@ def resolve_model_profile(
 
 def detect_runtime_preflight(workspace_root: Path) -> str:
     """Probe available CLI runtimes once and render a compact ``<runtime>`` block."""
-    parts: list[str] = []
+    parts: list[str] = [
+        f"workspace={workspace_root.as_posix()} (use paths relative to the workspace root)"
+    ]
     py_exe = "python" if shutil.which("python") else (
         "python3" if shutil.which("python3") else Path(sys.executable).name
     )
