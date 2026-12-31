@@ -48,6 +48,15 @@ def _is_windows_reserved_name(target: Path) -> bool:
     return stem in _WIN_RESERVED_NAMES
 
 
+def _is_protected_internal_dir(target: Path, root: Path) -> bool:
+    """Return True when target is inside .git/ or .butter/ under workspace root."""
+    try:
+        parts = target.relative_to(root).parts
+    except ValueError:
+        return False
+    return bool(parts) and parts[0].lower() in (".git", ".butter")
+
+
 def _format_write_os_error(relpath: str, exc: OSError) -> str:
     """Map write-path OSErrors to a short, plain user-facing message."""
     err_no = getattr(exc, "errno", None)
@@ -644,6 +653,12 @@ class WriteFileTool(Tool):
         content = str(args["content"])
 
         target = self.guard.resolve_inside(path_str)
+        if _is_protected_internal_dir(target, self.guard.root):
+            rel = target.relative_to(self.guard.root).as_posix()
+            return ToolResult(
+                ok=False,
+                output=f"Refused to write '{rel}': '.git/' and '.butter/' are protected folders.",
+            )
         if target.exists() and target.is_dir():
             return ToolResult(
                 ok=False,
@@ -898,6 +913,12 @@ class EditFileTool(Tool):
         insert_line = args.get("insert_line")
 
         target = self.guard.resolve_inside(path_str)
+        if _is_protected_internal_dir(target, self.guard.root):
+            rel = target.relative_to(self.guard.root).as_posix()
+            return ToolResult(
+                ok=False,
+                output=f"Refused to edit '{rel}': '.git/' and '.butter/' are protected folders.",
+            )
         if not target.exists():
             return ToolResult(ok=False, output=f"File not found: '{path_str}'")
         if target.is_dir():

@@ -224,6 +224,31 @@ def test_a6_truncated_output_blocks_write_and_edit(tmp_path: Path) -> None:
     assert any("Your output was cut off." in m.content for m in tool_msgs)
 
 
+def test_a7_protected_git_and_butter_folders_blocked(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    bstore = BackupStore(tmp_path)
+    wf = WriteFileTool(guard, backup_store=bstore)
+    ef = EditFileTool(guard, backup_store=bstore)
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (tmp_path / ".butter").mkdir(exist_ok=True)
+    (tmp_path / ".butter" / "notes.md").write_text("hi\n", encoding="utf-8")
+
+    for path in (".git/hooks/pre-commit", ".butter/notes.md"):
+        rw = wf.execute({"path": path, "content": "bad"})
+        assert not rw.ok
+        assert "protected" in rw.output
+
+    re_git = ef.execute({"path": ".git/HEAD", "old_text": "main", "new_text": "evil"})
+    assert not re_git.ok
+    assert "protected" in re_git.output
+    re_b = ef.execute({"path": ".butter/notes.md", "old_text": "hi", "new_text": "evil"})
+    assert not re_b.ok
+    assert "protected" in re_b.output
+
+
+
 
 
 
