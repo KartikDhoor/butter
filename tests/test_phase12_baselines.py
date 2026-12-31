@@ -152,3 +152,19 @@ def test_edit_file_empty_old_text_populates_and_appends(tmp_path: Path) -> None:
     assert res2.ok is True
     txt = target.read_text(encoding="utf-8")
     assert "def a():" in txt and "def b():" in txt
+
+
+def test_path_guard_normalizes_slashes_and_drive_case(tmp_path: Path) -> None:
+    import pytest
+
+    from butter.permissions import PathEscape, WorkspaceGuard
+
+    guard = WorkspaceGuard(tmp_path)
+    abs_fwd = (tmp_path / "sub" / "file.py").as_posix()
+    if len(abs_fwd) > 2 and abs_fwd[1] == ":":
+        abs_fwd = abs_fwd[0].swapcase() + abs_fwd[1:]
+    resolved = guard.resolve_inside(abs_fwd)
+    assert resolved == (tmp_path / "sub" / "file.py").resolve()
+
+    with pytest.raises(PathEscape, match="relative to the workspace root"):
+        guard.resolve_inside(tmp_path.parent / "outside.txt")

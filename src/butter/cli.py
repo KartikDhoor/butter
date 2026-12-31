@@ -5123,10 +5123,11 @@ def main(argv: list[str] | None = None) -> int:
                         f"to research: {prompt}"
                         if is_research
                         else (
-                            "Output ONLY 3 to 4 short one-line action steps "
-                            "(format: '1. <short action>'). Combine creating and writing "
-                            "a file into one step (never output 'touch'). No code blocks, "
-                            "no prose, no trailing colons. Include running tests if relevant. "
+                            "Output ONLY 3 to 4 short, plain-language action steps "
+                            "(format: '1. Create string_ops.py with reverse_str'). "
+                            "Never write shell commands like 'touch', 'echo', '&&', shell "
+                            "redirection, or raw code/file contents in step titles; file steps "
+                            "use write_file/edit_file. No code blocks, no prose. "
                             f"Task: {prompt}"
                         )
                     )

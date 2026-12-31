@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
@@ -13,7 +14,7 @@ class PathEscape(Exception):
         self.root = root
         super().__init__(
             f"Blocked path traversal escape: '{attempted_path}' resolves outside "
-            f"the workspace root '{root}'"
+            f"the workspace root '{root}'. Hint: use a path relative to the workspace root."
         )
 
 
@@ -39,7 +40,8 @@ class WorkspaceGuard:
         if not raw_str or raw_str == ".":
             return self.root
 
-        candidate = Path(raw_str)
+        norm_raw = raw_str.replace("\\", os.sep).replace("/", os.sep)
+        candidate = Path(norm_raw)
 
         # If candidate is absolute or drive-specified, resolve directly;
         # otherwise resolve relative to workspace root.
@@ -48,8 +50,10 @@ class WorkspaceGuard:
         else:
             resolved = (self.root / candidate).resolve()
 
-        # Check if resolved path is inside self.root
-        if not resolved.is_relative_to(self.root):
+        # Check if resolved path is inside self.root (case-insensitive on Windows)
+        res_cmp = Path(os.path.normcase(str(resolved)))
+        root_cmp = Path(os.path.normcase(str(self.root)))
+        if not res_cmp.is_relative_to(root_cmp):
             raise PathEscape(raw_str, self.root)
 
         return resolved
