@@ -602,6 +602,31 @@ class WriteFileTool(Tool):
                 ok=False,
                 output=f"Path is a directory, not a file: '{path_str}'",
             )
+        _extensionless_files = {
+            "makefile",
+            "dockerfile",
+            "readme",
+            "license",
+            "procfile",
+            "vagrantfile",
+            "gemfile",
+            "rakefile",
+        }
+        if (
+            not target.exists()
+            and content == ""
+            and not target.suffix
+            and not target.name.startswith(".")
+            and target.name.lower() not in _extensionless_files
+        ):
+            return ToolResult(
+                ok=False,
+                output=(
+                    f"Cannot create a directory with write_file ('{path_str}' has no "
+                    "extension and empty content). To create a directory, use "
+                    f"run_command with 'mkdir {path_str}' instead."
+                ),
+            )
 
         content_bytes = len(content.encode("utf-8"))
         if content_bytes > self.max_content_bytes:

@@ -5231,6 +5231,7 @@ def main(argv: list[str] | None = None) -> int:
                 total_tools = 0
                 completed_notes: list[str] = []
                 serve_tool_logs: list[str] = []
+                step_cmd_failed = [False]
 
                 from butter.agent.profiles import (
                     PlanStateTracker,
@@ -5254,9 +5255,15 @@ def main(argv: list[str] | None = None) -> int:
                     from butter.ui.events import ToolFinished
 
                     if isinstance(ev, ToolFinished):
-                        st_tag = "ok" if ev.result.ok else "failed"
+                        out_txt = str(ev.result.output or "")
+                        is_cmd_fail = (
+                            ev.call.name == "run_command"
+                            and "Exit code:" in out_txt
+                            and "Exit code: 0" not in out_txt
+                        )
+                        st_tag = "ok" if (ev.result.ok and not is_cmd_fail) else "failed"
                         first_ln = (
-                            str(ev.result.output or "").strip().splitlines()
+                            out_txt.strip().splitlines()
                             or ["(no output)"]
                         )[0][:140]
                         serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
@@ -5267,8 +5274,8 @@ def main(argv: list[str] | None = None) -> int:
                                 )
                         if ev.call.name == "run_command":
                             cmd_str = str((ev.call.arguments or {}).get("command", ""))[:60]
-                            out_txt = str(ev.result.output or "")
                             ec = 0 if "Exit code: 0" in out_txt else 1
+                            step_cmd_failed[0] = ec != 0
                             state_tracker.record_command(cmd_str, ec, first_ln if ec else "")
 
                 unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
@@ -5280,6 +5287,7 @@ def main(argv: list[str] | None = None) -> int:
                     for idx, step_text in enumerate(steps):
                         if cancel_ev.is_set():
                             break
+                        step_cmd_failed[0] = False
                         statuses[idx] = "active"
                         agent.event_bus.emit(
                             PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
@@ -5363,7 +5371,7 @@ def main(argv: list[str] | None = None) -> int:
                         completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
                         if cancel_ev.is_set():
                             break
-                        if step_reason not in ("done", "completed", "ok"):
+                        if step_reason not in ("done", "completed", "ok") or step_cmd_failed[0]:
                             statuses[idx] = "failed"
                             agent.event_bus.emit(
                                 PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
@@ -5414,7 +5422,9 @@ def main(argv: list[str] | None = None) -> int:
                     f"Write a concise Markdown overview for goal: {prompt}\n"
                     f"Completed steps:\n" + "\n".join(completed_notes) + "\n"
                     f"Tools & outputs:\n{tools_md}\n"
-                    "Summarize what was done/found, files changed, and test/command results."
+                    "Summarize what was done/found, files changed, and test/command results. "
+                    "Report exact exit codes and tool failures from Tools & outputs; "
+                    "never claim Exit code 0 or success if any step or command failed."
                 )
                 agent.event_bus.emit(
                     ProviderCallStarted(label="Final overview & tool summary")

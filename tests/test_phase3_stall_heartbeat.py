@@ -249,3 +249,12 @@ def test_plan_step_prompt_prefix_identical_between_steps() -> None:
     prefix = f"{static_prefix}\n\nOverall goal: {goal}\n{instr}"
     assert p1.startswith(prefix)
     assert p2.startswith(prefix)
+
+
+def test_write_file_rejects_empty_extensionless_directory_name(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    tool = WriteFileTool(guard)
+    res = tool.execute({"path": "frontend", "content": ""})
+    assert not res.ok
+    assert "mkdir frontend" in res.output
+    assert not (tmp_path / "frontend").exists()
