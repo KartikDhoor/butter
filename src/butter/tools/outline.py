@@ -332,6 +332,24 @@ class FileOutlineTool(Tool):
         except Exception as exc:
             return ToolResult(ok=False, output=f"Path resolution error: {exc}")
 
+        if self.guard is not None:
+            try:
+                rel_parts = target.resolve().relative_to(self.guard.root).parts
+                if rel_parts and rel_parts[0].lower() == ".butter":
+                    return ToolResult(
+                        ok=False,
+                        output=(
+                            f"Refused to outline '{raw_path}': '.butter/' is an internal folder."
+                        ),
+                    )
+            except ValueError:
+                pass
+        elif ".butter" in {p.lower() for p in target.parts}:
+            return ToolResult(
+                ok=False,
+                output=f"Refused to outline '{raw_path}': '.butter/' is an internal folder.",
+            )
+
         if not target.exists():
             return ToolResult(ok=False, output=f"File not found: '{raw_path}'")
         if target.is_dir():

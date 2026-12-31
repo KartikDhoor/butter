@@ -207,6 +207,84 @@ def looks_like_multistep(prompt: str) -> bool:
     return len(verbs) >= 2
 
 
+def is_broad_workspace_question(prompt: str) -> bool:
+    """Return True if prompt asks for a broad overview of the workspace or project files."""
+    low = " ".join(prompt.lower().split())
+    patterns = (
+        r"\bwhat(?:'s| is) in (?:this |the )?(?:workspace|project|repo|folder|directory)\b",
+        r"\bwhat files (?:are|do we have) in (?:this |the )?(?:workspace|project|repo|folder)\b",
+        (
+            r"\b(?:describe|summarize|explain|overview of) "
+            r"(?:this |the )?(?:workspace|project|repo|codebase)\b"
+        ),
+        (
+            r"\bwhat do(?:es)? (?:these|all|the) files "
+            r"(?:in (?:this |the )?(?:workspace|project) )?do\b"
+        ),
+    )
+    return any(re.search(p, low) for p in patterns)
+
+
+def build_broad_workspace_snapshot(
+    workspace_root: Path,
+    profile: ModelProfile | None = None,
+) -> tuple[str, set[str]]:
+    """Build a real disk snapshot (list_files + repo_map + outlines) for broad questions."""
+    from butter.permissions import WorkspaceGuard
+    from butter.tools.outline import SUPPORTED_SUFFIXES, FileOutlineTool
+    from butter.tools.read_tools import ListFilesTool
+
+    root = workspace_root.resolve()
+    guard = WorkspaceGuard(root)
+    list_res = ListFilesTool(guard=guard).execute({"path": "."})
+
+    is_large = bool(
+        profile is not None
+        and (profile.tool_reliability == "high" or profile.effective_window_tokens > 16384)
+    )
+    max_files = 15 if is_large else 6
+    map_budget = profile.repo_map_budget_tokens if profile is not None else 400
+
+    repo_map = build_repo_map(root, budget_tokens=map_budget)
+
+    code_files: list[str] = []
+    for rdir, dirs, fnames in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+        for fn in sorted(fnames):
+            fp = Path(rdir) / fn
+            if fp.suffix.lower() not in SUPPORTED_SUFFIXES:
+                continue
+            rel = fp.relative_to(root).as_posix()
+            if is_sensitive_path(rel):
+                continue
+            code_files.append(rel)
+            if len(code_files) >= max_files:
+                break
+        if len(code_files) >= max_files:
+            break
+
+    outline_tool = FileOutlineTool(guard=guard)
+    outlines: list[str] = []
+    outlined_names: set[str] = set()
+    for rel in code_files:
+        ores = outline_tool.execute({"path": rel})
+        if ores.ok and ores.output.strip():
+            outlines.append(f"--- {rel} ---\n{ores.output.strip()}")
+            outlined_names.add(rel)
+            outlined_names.add(Path(rel).name)
+
+    parts: list[str] = ["<workspace_snapshot>"]
+    if list_res.ok and list_res.output.strip():
+        parts.append(f"Files:\n{list_res.output.strip()}")
+    if repo_map:
+        parts.append(repo_map)
+    if outlines:
+        note = "Outlines only (call read_file for full contents if needed):"
+        parts.append(note + "\n" + "\n\n".join(outlines))
+    parts.append("</workspace_snapshot>")
+    return "\n\n".join(parts), outlined_names
+
+
 def extract_exports(target: Path) -> list[str]:
     """Deterministically extract top-level functions/classes from .py or .js/.ts."""
     if not target.is_file():

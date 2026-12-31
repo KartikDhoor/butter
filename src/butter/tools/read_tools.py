@@ -134,6 +134,22 @@ class ListFilesTool(Tool):
         except Exception as exc:
             return ToolResult(ok=False, output=f"Path resolution error: {exc}")
 
+        if self.guard is not None:
+            try:
+                rel_parts = target_path.resolve().relative_to(self.guard.root).parts
+                if rel_parts and rel_parts[0].lower() == ".butter":
+                    return ToolResult(
+                        ok=False,
+                        output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+                    )
+            except ValueError:
+                pass
+        elif ".butter" in {p.lower() for p in target_path.parts}:
+            return ToolResult(
+                ok=False,
+                output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+            )
+
         if not target_path.exists():
             return ToolResult(ok=False, output=f"Directory not found: '{raw_path}'")
 
@@ -270,6 +286,22 @@ class ReadFileTool(Tool):
         except Exception as exc:
             return ToolResult(ok=False, output=f"Path resolution error: {exc}")
 
+        if self.guard is not None:
+            try:
+                rel_parts = target_path.resolve().relative_to(self.guard.root).parts
+                if rel_parts and rel_parts[0].lower() == ".butter":
+                    return ToolResult(
+                        ok=False,
+                        output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+                    )
+            except ValueError:
+                pass
+        elif ".butter" in {p.lower() for p in target_path.parts}:
+            return ToolResult(
+                ok=False,
+                output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+            )
+
         if not target_path.exists():
             return ToolResult(ok=False, output=f"File not found: '{raw_path}'")
 
@@ -387,6 +419,22 @@ class SearchFilesTool(Tool):
             )
         except Exception as exc:
             return ToolResult(ok=False, output=f"Path resolution error: {exc}")
+
+        if self.guard is not None:
+            try:
+                rel_parts = target_path.resolve().relative_to(self.guard.root).parts
+                if rel_parts and rel_parts[0].lower() == ".butter":
+                    return ToolResult(
+                        ok=False,
+                        output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+                    )
+            except ValueError:
+                pass
+        elif ".butter" in {p.lower() for p in target_path.parts}:
+            return ToolResult(
+                ok=False,
+                output=f"Refused to read '{raw_path}': '.butter/' is an internal folder.",
+            )
 
         if not target_path.exists():
             return ToolResult(ok=False, output=f"Search path not found: '{raw_path}'")

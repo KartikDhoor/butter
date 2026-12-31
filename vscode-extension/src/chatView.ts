@@ -2845,8 +2845,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
               txt.className = 'rule-meta';
               txt.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
               const tagsStr = Array.isArray(entry.tags) && entry.tags.length ? ' [' + entry.tags.join(', ') + ']' : '';
-              txt.textContent = (entry.text || '') + tagsStr;
-              txt.title = entry.text || '';
+              const fileNote = entry.mentions_file ? ' (mentions file · may be stale)' : '';
+              txt.textContent = (entry.text || '') + tagsStr + fileNote;
+              txt.title = (entry.text || '') + fileNote;
               const del = document.createElement('button');
               del.type = 'button';
               del.className = 'btn btn-copy';

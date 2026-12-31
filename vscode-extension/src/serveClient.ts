@@ -245,7 +245,9 @@ export class ButterServeClient {
     return this.requestJson("POST", "/key", { provider, secret });
   }
 
-  getMemory(): Promise<{ facts?: Array<{ id: string; text: string; tags?: string[] }> }> {
+  getMemory(): Promise<{
+    facts?: Array<{ id: string; text: string; tags?: string[]; mentions_file?: boolean }>;
+  }> {
     return this.requestJson("GET", "/memory");
   }
 

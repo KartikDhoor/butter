@@ -818,6 +818,32 @@ class Agent:
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         used_web_in_run = False
         run_allowed_files: set[str] = set()
+        read_files_in_turn: set[str] = set()
+        grounding_nudges = 0
+
+        from butter.agent.profiles import (
+            build_broad_workspace_snapshot,
+            is_broad_workspace_question,
+            resolve_model_profile,
+        )
+
+        if is_broad_workspace_question(user_prompt):
+            prov_name = str(getattr(self.provider, "name", "ollama"))
+            mod_name = str(getattr(self.provider, "model", ""))
+            prof = resolve_model_profile(prov_name, mod_name)
+            snap_text, snap_files = build_broad_workspace_snapshot(self.workspace_root, prof)
+            read_files_in_turn.update(snap_files)
+            if snap_text:
+                self._record(
+                    Message(
+                        role="user",
+                        content=(
+                            f"{snap_text}\n\n"
+                            "Use ONLY the real files and outlines above (or call read_file "
+                            "if you need full contents). Never invent code or function names."
+                        ),
+                    )
+                )
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -1090,6 +1116,48 @@ class Agent:
                         tool_calls_count=total_tool_calls,
                         provider_finish_reason=raw_finish,
                     )
+                if grounding_nudges == 0 and turn < self.config.max_turns:
+                    ans = assistant_msg.content
+                    has_code_or_desc = ("```" in ans) or bool(
+                        re.search(
+                            r"\b(def |class |function |import |prints |returns |contains )\b",
+                            ans,
+                        )
+                    )
+                    if has_code_or_desc:
+                        missing_file = None
+                        for cand in re.findall(
+                            r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css|go|rs)\b",
+                            ans,
+                        ):
+                            cand_norm = cand.replace("\\", "/")
+                            cand_base = Path(cand_norm).name
+                            if cand_norm in read_files_in_turn or cand_base in read_files_in_turn:
+                                continue
+                            try:
+                                resolved_c = (self.workspace_root / cand_norm).resolve()
+                                rel_c = resolved_c.relative_to(self.workspace_root.resolve())
+                                if (
+                                    resolved_c.is_file()
+                                    and rel_c.parts
+                                    and rel_c.parts[0].lower() != ".butter"
+                                ):
+                                    missing_file = rel_c.as_posix()
+                                    break
+                            except (OSError, ValueError):
+                                continue
+                        if missing_file is not None:
+                            grounding_nudges += 1
+                            self._record(
+                                Message(
+                                    role="user",
+                                    content=(
+                                        f"You have not read {missing_file}. "
+                                        "Call read_file first."
+                                    ),
+                                )
+                            )
+                            continue
                 return self._finish(
                     text=assistant_msg.content,
                     finish_reason="done",
@@ -1310,6 +1378,24 @@ class Agent:
                                 and result.changed_files
                             ):
                                 write_generation += 1
+                            if call.name in (
+                                "read_file",
+                                "get_file_outline",
+                                "write_file",
+                                "edit_file",
+                            ) and result.ok:
+                                p_arg = call.arguments.get("path")
+                                if isinstance(p_arg, str) and p_arg.strip():
+                                    p_clean = p_arg.strip().replace("\\", "/")
+                                    read_files_in_turn.add(p_clean)
+                                    read_files_in_turn.add(Path(p_clean).name)
+                            if call.name == "search_files" and result.ok:
+                                for _sf in re.findall(
+                                    r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css|go|rs)\b",
+                                    str(result.output),
+                                ):
+                                    read_files_in_turn.add(_sf.replace("\\", "/"))
+                                    read_files_in_turn.add(Path(_sf).name)
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 step_call_cache[call_cache_key] = (result, write_generation)
                                 p_arg = call.arguments.get("path")

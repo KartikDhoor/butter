@@ -621,6 +621,189 @@ def test_ollama_urlopen_uses_full_timeout_not_connect_timeout(monkeypatch) -> No
     assert seen_timeouts and seen_timeouts[0] >= 120.0
 
 
+def test_grounding_check_nudges_once_when_file_not_read(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.read_tools import ReadFileTool
+    from butter.tools.registry import ToolRegistry
+
+    (tmp_path / "calc.py").write_text("def real_add(a, b):\n    return a + b\n", encoding="utf-8")
+
+    class _HallucinateProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="In calc.py:\n```python\ndef fake_fn(): pass\n```",
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="read_file",
+                                arguments={"path": "calc.py"},
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="calc.py defines `real_add(a, b)`.")
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ReadFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_HallucinateProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    res = agent.run("What does calc.py do?")
+    assert "real_add" in res.text
+    assert any(
+        m.role == "user" and "You have not read calc.py. Call read_file first." in m.content
+        for m in agent.messages
+    )
+
+
+def test_broad_question_and_same_behaviour_cli_and_serve(tmp_path: Path) -> None:
+
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.serve import ServeState
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.read_tools import ListFilesTool, ReadFileTool
+    from butter.tools.registry import ToolRegistry
+    from butter.ui.events import EventBus
+
+    (tmp_path / "calc.py").write_text("def real_add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "greet.py").write_text("def say_hi():\n    return 'hi'\n", encoding="utf-8")
+
+    class _EchoSnapshotProvider:
+        name = "ollama"
+        model = "qwen2.5-coder:7b"
+
+        def chat(self, messages, tools=None, **kwargs):
+            joined = "\n".join(m.content for m in messages)
+            assert "calc.py" in joined and "real_add" in joined
+            assert "greet.py" in joined and "say_hi" in joined
+            return ChatResponse(
+                message=Message(
+                    role="assistant",
+                    content="Workspace has calc.py (real_add) and greet.py (say_hi).",
+                )
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard))
+    reg.register(ReadFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+
+    # CLI / Agent path
+    agent_cli = Agent(
+        provider=_EchoSnapshotProvider(),  # type: ignore[arg-type]
+        executor=exe,
+        config=AgentConfig(max_turns=3),
+    )
+    cli_res = agent_cli.run("What is in this workspace?")
+    assert "calc.py" in cli_res.text and "real_add" in cli_res.text
+    assert "greet.py" in cli_res.text and "say_hi" in cli_res.text
+
+    # ServeState path
+    agent_srv = Agent(
+        provider=_EchoSnapshotProvider(),  # type: ignore[arg-type]
+        executor=exe,
+        config=AgentConfig(max_turns=3),
+    )
+    agent_srv.event_bus = EventBus()
+    st = ServeState(agent_srv)
+    srv_res = st.agent.run("What is in this workspace?")
+    assert "calc.py" in srv_res.text and "real_add" in srv_res.text
+    assert "greet.py" in srv_res.text and "say_hi" in srv_res.text
+
+
+def test_internal_butter_folder_excluded_from_all_tools_and_at_search(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from butter.agent.profiles import build_repo_map
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.serve import ServeState
+    from butter.tools.outline import FileOutlineTool
+    from butter.tools.read_tools import ListFilesTool, ReadFileTool, SearchFilesTool
+    from butter.ui.events import EventBus
+
+    (tmp_path / "app.py").write_text("def real_fn():\n    return 1\n", encoding="utf-8")
+    bdir = tmp_path / ".butter" / "backups"
+    bdir.mkdir(parents=True)
+    (bdir / "app.py").write_text("def secret_backup_fn():\n    return 999\n", encoding="utf-8")
+
+    guard = WorkspaceGuard(tmp_path)
+    lf = ListFilesTool(guard).execute({"path": ".", "recursive": True})
+    assert lf.ok and ".butter" not in lf.output
+
+    sf = SearchFilesTool(guard).execute({"pattern": "secret_backup_fn", "path": "."})
+    assert sf.ok and "No matches found" in sf.output
+
+    rf = ReadFileTool(guard).execute({"path": ".butter/backups/app.py"})
+    assert not rf.ok and "internal folder" in rf.output
+
+    of = FileOutlineTool(guard).execute({"path": ".butter/backups/app.py"})
+    assert not of.ok and "internal folder" in of.output
+
+    rmap = build_repo_map(tmp_path)
+    assert "secret_backup_fn" not in rmap and ".butter" not in rmap
+
+    st = ServeState(
+        SimpleNamespace(
+            workspace_root=tmp_path,
+            event_bus=EventBus(),
+            executor=SimpleNamespace(
+                guard=guard,
+                policy=SimpleNamespace(mode="trusted"),
+                prompt_fn=None,
+            ),
+        )
+    )
+    at_files = st.list_workspace_files(query="app")
+    assert all(".butter" not in f for f in at_files)
+
+
+def test_memory_blocks_file_facts_and_marks_existing_as_low_trust(tmp_path: Path) -> None:
+    from butter.memory.store import MarkdownMemoryStore
+    from butter.tools.memory import MemoryTool
+
+    store = MarkdownMemoryStore(tmp_path)
+    store.add("calc.py defines add(a, b) and subtract(a, b).", source="user")
+    tool = MemoryTool(store)
+
+    res_save = tool.execute({"operation": "remember", "text": "hello.py prints Hello world."})
+    assert not res_save.ok
+    assert "Do not store descriptions or contents of project files" in res_save.output
+
+    res_rec = tool.execute({"operation": "recall", "query": "calc.py"})
+    assert res_rec.ok
+    assert "may be out of date; read the file" in res_rec.output
+
+
+
 
 
 

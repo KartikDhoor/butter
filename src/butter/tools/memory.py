@@ -69,6 +69,19 @@ def migrate_legacy_memory(store: MarkdownMemoryStore) -> tuple[int, str | None]:
     return migrated, note
 
 
+def fact_mentions_file(text: str) -> bool:
+    """Return True if a memory fact references a workspace file or code snippet."""
+    if "```" in text:
+        return True
+    return bool(
+        re.search(
+            r"\b[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css|go|rs)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 class MemoryTool(Tool):
     """Store, search, update, or forget durable project facts."""
 
@@ -211,7 +224,12 @@ class MemoryTool(Tool):
                 shown_ids: list[int] = []
                 for hit in all_hits[:RECALL_MAX_RESULTS]:
                     date_str = (hit.updated or hit.created)[:10] or "unknown"
-                    line = f"{hit.id} | {date_str} | {hit.text}"
+                    stale_note = (
+                        " [may be out of date; read the file]"
+                        if fact_mentions_file(hit.text)
+                        else ""
+                    )
+                    line = f"{hit.id} | {date_str} | {hit.text}{stale_note}"
                     candidate = "\n".join([*lines, line])
                     if lines and len(candidate) > RECALL_MAX_CHARS - 40:
                         break
@@ -230,6 +248,14 @@ class MemoryTool(Tool):
                 text, invalid = resolve_remember_text(args)
                 if invalid:
                     return ToolResult(ok=False, output=invalid)
+                if fact_mentions_file(text):
+                    return ToolResult(
+                        ok=False,
+                        output=(
+                            "Do not store descriptions or contents of project files in memory; "
+                            "read the file on disk instead."
+                        ),
+                    )
                 tags = args.get("tags")
                 fact = self.store.add(text, tags=tags, source="model")
                 self.index.reindex()
@@ -244,6 +270,14 @@ class MemoryTool(Tool):
                 if not isinstance(raw_id, int):
                     return ToolResult(ok=False, output="id (integer) is required for update.")
                 raw_text = args.get("text")
+                if raw_text is not None and fact_mentions_file(str(raw_text)):
+                    return ToolResult(
+                        ok=False,
+                        output=(
+                            "Do not store descriptions or contents of project files in memory; "
+                            "read the file on disk instead."
+                        ),
+                    )
                 tags = args.get("tags")
                 fact = self.store.update(
                     raw_id,

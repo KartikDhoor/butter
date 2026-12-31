@@ -1146,6 +1146,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/memory":
                 from butter.memory import MarkdownMemoryStore
+                from butter.tools.memory import fact_mentions_file
 
                 mstore = MarkdownMemoryStore(state.agent.workspace_root)
                 facts = [
@@ -1153,6 +1154,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                         "id": str(f.id),
                         "text": f.text,
                         "tags": list(getattr(f, "tags", ()) or ()),
+                        "mentions_file": fact_mentions_file(f.text),
                     }
                     for f in mstore.list()
                 ]
