@@ -1122,6 +1122,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/settings":
                 updated = state.update_settings(body)
+                state.emit_context_budget()
                 self._send_json(HTTPStatus.OK, updated)
                 return
             if self.path == "/stop":
@@ -1155,6 +1156,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     state._on_new_session()
                 else:
                     state.agent.messages = []
+                state.emit_context_budget()
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             if self.path == "/load_session":
@@ -1163,7 +1165,9 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing session id"})
                     return
                 try:
-                    self._send_json(HTTPStatus.OK, state.load_session(sid))
+                    loaded = state.load_session(sid)
+                    state.emit_context_budget()
+                    self._send_json(HTTPStatus.OK, loaded)
                 except Exception as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                 return

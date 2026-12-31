@@ -82,6 +82,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "retryTask") {
         await this.client.retryTask();
       } else if (msg.type === "openDiff") {
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const relPath = typeof msg.path === "string" ? msg.path : "";
+        if (folder && relPath) {
+          const pathMod = await import("path");
+          const fsMod = await import("fs");
+          const full = pathMod.resolve(folder, relPath);
+          if (full.startsWith(pathMod.resolve(folder)) && fsMod.existsSync(full)) {
+            await vscode.window.showTextDocument(vscode.Uri.file(full), { preview: true });
+            return;
+          }
+        }
         await vscode.commands.executeCommand("butter.diffLatestBackup");
       } else if (msg.type === "listRuns") {
         try {
@@ -412,6 +423,34 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .diff-counts { font-size: 11px; margin-left: 6px; }
   .diff-add { color: #34d399; }
   .diff-del { color: #f87171; }
+  .diff-line-add { background: rgba(52, 211, 153, 0.14); color: #34d399; display: block; padding: 0 4px; }
+  .diff-line-del { background: rgba(248, 113, 113, 0.14); color: #f87171; display: block; padding: 0 4px; }
+  .thinking-box { border-left: 2px solid #60a5fa; opacity: 0.9; }
+  .thinking-box summary { color: #60a5fa; font-size: 11px; }
+  .spinner {
+    width: 11px;
+    height: 11px;
+    border: 2px solid rgba(96, 165, 250, 0.3);
+    border-top-color: #60a5fa;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    flex-shrink: 0;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .icon-act-btn {
+    background: transparent;
+    color: var(--vscode-descriptionForeground);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 4px;
+    padding: 3px 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .icon-act-btn:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+  .icon-act-btn svg { width: 13px; height: 13px; display: block; }
   .ctx-pill {
     font-size: 10px;
     color: var(--vscode-descriptionForeground);
@@ -876,7 +915,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div id="log" role="log" aria-live="polite"></div>
   <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" title="Jump to latest">&darr; Latest</button>
   <div id="busyBar" class="stage-bar">
-    <span id="stageText">Thinking...</span>
+    <div class="row" style="min-width:0;flex:1;">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="stageText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Thinking...</span>
+    </div>
     <button class="btn btn-stop" id="stopBtn" style="padding:2px 8px;font-size:11px;">Stop</button>
   </div>
   <div class="input-wrap">
@@ -1214,19 +1256,42 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
 
+    const sendBtn = document.getElementById('send');
+    let taskRunning = false;
+    let activeThinkingPre = null;
+
+    function setTaskRunning(running) {
+      taskRunning = running;
+      if (sendBtn) sendBtn.disabled = running;
+      if (running) busyBar.classList.add('open');
+      else {
+        busyBar.classList.remove('open');
+        activeThinkingPre = null;
+      }
+    }
+
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
+      if (taskRunning) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'A task is currently running. Click Stop before sending another message.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       atMenu.classList.remove('open');
       planCopyParts = [];
       isPlanRun = false;
       activePlanBox = null;
+      activeThinkingPre = null;
       const div = document.createElement('div');
       div.className = 'user-msg';
       div.textContent = p;
       log.appendChild(div);
       scrollToBottomIfPinned(true);
-      busyBar.classList.add('open');
+      setTaskRunning(true);
       stageText.textContent = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       const atts = attachedFiles.map((f) => ({ path: f.path }));
       vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
@@ -1331,7 +1396,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     }
     document.getElementById('stopBtn').onclick = () => {
       vscode.postMessage({ type: 'stopTask' });
-      busyBar.classList.remove('open');
+      setTaskRunning(false);
     };
     ctxMeter.onclick = (e) => {
       e.stopPropagation();
@@ -1910,13 +1975,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         hdr.innerHTML = '<strong></strong><span class="diff-counts"><span class="diff-add">+' + (m.data.added || 0) + '</span> <span class="diff-del">-' + (m.data.removed || 0) + '</span></span>';
         hdr.querySelector('strong').textContent = m.data.path || 'file';
         const pre = document.createElement('pre');
-        pre.textContent = String(m.data.diff_preview || '').slice(0, 600);
+        const diffLines = String(m.data.diff_preview || '').slice(0, 800).split('\\n');
+        for (const dl of diffLines) {
+          const sp = document.createElement('span');
+          sp.textContent = dl;
+          if (dl.startsWith('+') && !dl.startsWith('+++')) sp.className = 'diff-line-add';
+          else if (dl.startsWith('-') && !dl.startsWith('---')) sp.className = 'diff-line-del';
+          else sp.style.display = 'block';
+          pre.appendChild(sp);
+        }
         const acts = document.createElement('div');
         acts.className = 'perm-actions';
         const openBtn = document.createElement('button');
         openBtn.className = 'btn btn-no';
-        openBtn.textContent = 'Open diff in editor';
-        openBtn.onclick = () => vscode.postMessage({ type: 'openDiff' });
+        openBtn.textContent = 'Open in editor';
+        openBtn.onclick = () => vscode.postMessage({ type: 'openDiff', path: m.data.path || '' });
         acts.appendChild(openBtn);
         card.appendChild(hdr);
         card.appendChild(pre);
@@ -1925,13 +1998,30 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         scrollToBottomIfPinned(false);
         return;
       }
+      if (m.event === 'thinking_delta' && m.data && m.data.text) {
+        setTaskRunning(true);
+        if (!activeThinkingPre) {
+          const det = document.createElement('details');
+          det.className = 'thinking-box';
+          det.innerHTML = '<summary>Thinking</summary><pre></pre>';
+          activeThinkingPre = det.querySelector('pre');
+          log.appendChild(det);
+        }
+        activeThinkingPre.textContent += m.data.text;
+        scrollToBottomIfPinned(false);
+        return;
+      }
+      if (m.event === 'provider_finished') {
+        activeThinkingPre = null;
+        return;
+      }
       if (m.event === 'provider_started') {
-        busyBar.classList.add('open');
+        setTaskRunning(true);
         stageText.textContent = (m.data.label || 'Working') + ' · ' + (modelPickBtn.title || '');
       } else if (m.event === 'tool_requested') {
         lastToolReq = m.data;
         toolStarts.set(m.data.name, Date.now());
-        busyBar.classList.add('open');
+        setTaskRunning(true);
         stageText.textContent = 'Running ' + (m.data.name || 'tool') + '...';
       } else if (m.event === 'permission_needed') {
         const box = document.createElement('div');
@@ -2010,7 +2100,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           planActive = false;
         }
         if (!planActive) {
-          busyBar.classList.remove('open');
+          setTaskRunning(false);
         }
         if (m.data.text) {
           if (isPlanRun) {
@@ -2026,19 +2116,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
               : m.data.text;
             const bar = document.createElement('div');
             bar.className = 'row';
+            const copySvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5"/></svg>';
+            const checkSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6"/></svg>';
+            const retrySvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5"/><path d="M13 2.5v3h-3"/></svg>';
             const cp = document.createElement('button');
-            cp.className = 'btn btn-copy';
-            cp.textContent = isPlanRun ? 'Copy All' : 'Copy';
+            cp.className = 'icon-act-btn';
+            cp.title = isPlanRun ? 'Copy All' : 'Copy';
+            cp.innerHTML = copySvg;
             cp.onclick = () => {
               navigator.clipboard.writeText(copyText);
-              cp.textContent = 'Copied!';
-              setTimeout(() => { cp.textContent = isPlanRun ? 'Copy All' : 'Copy'; }, 2000);
+              cp.innerHTML = checkSvg;
+              setTimeout(() => { cp.innerHTML = copySvg; }, 1800);
             };
             const retryBtn = document.createElement('button');
-            retryBtn.className = 'btn btn-copy';
-            retryBtn.textContent = 'Retry';
+            retryBtn.className = 'icon-act-btn';
+            retryBtn.title = 'Retry';
+            retryBtn.innerHTML = retrySvg;
             retryBtn.onclick = () => {
-              busyBar.classList.add('open');
+              if (taskRunning) return;
+              setTaskRunning(true);
               vscode.postMessage({ type: 'retryTask' });
             };
             bar.appendChild(cp);
