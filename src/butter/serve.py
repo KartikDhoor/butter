@@ -794,25 +794,57 @@ class ServeState:
                     )
             changed = list(getattr(res, "changed_files", ()) or ())
             if changed:
+                total_added = 0
+                total_removed = 0
+                total_lines = 0
                 for fp in changed:
                     if fp not in self._turn_changed_files:
                         self._turn_changed_files.append(fp)
+                    b_entry = None
                     if bstore is not None:
                         try:
-                            bstore.record_after(fp, message_id=self._turn_message_id)
+                            b_entry = bstore.record_after(fp, message_id=self._turn_message_id)
                         except Exception:
                             pass
+                    if b_entry is not None:
+                        added_n = b_entry.added
+                        removed_n = b_entry.removed
+                        chg_type = b_entry.kind
+                    else:
+                        from butter.tools.baselines import compute_line_stats
+
+                        target_p = (self.agent.workspace_root / fp).resolve()
+                        txt_now = (
+                            target_p.read_text(encoding="utf-8", errors="replace")
+                            if target_p.is_file()
+                            else ""
+                        )
+                        added_n, removed_n = compute_line_stats("", txt_now)
+                        chg_type = "created"
+                    target_file = (self.agent.workspace_root / fp).resolve()
+                    line_cnt = (
+                        len(target_file.read_text(encoding="utf-8", errors="replace").splitlines())
+                        if target_file.is_file()
+                        else 0
+                    )
+                    total_added += added_n
+                    total_removed += removed_n
+                    total_lines += line_cnt
                     self.emit_custom_event(
                         "file_changed",
                         {
                             "path": fp,
-                            "change_type": "edit",
-                            "added": str(getattr(res, "output", "")).count("\n") + 1,
-                            "removed": 0,
+                            "change_type": chg_type,
+                            "added": added_n,
+                            "removed": removed_n,
+                            "lines": line_cnt,
                             "diff_preview": str(getattr(res, "output", ""))[:1200],
                             "requires_approval": False,
                         },
                     )
+                payload["added"] = total_added
+                payload["removed"] = total_removed
+                payload["lines"] = total_lines
                 if bstore is not None:
                     self.emit_custom_event(
                         "baselines_updated", {"entries": self.list_baselines()}

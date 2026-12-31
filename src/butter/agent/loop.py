@@ -811,6 +811,9 @@ class Agent:
         last_call_signature: tuple[str, str] | None = None
         total_tool_calls = 0
         narration_nudges = 0
+        refusal_nudges = 0
+        write_generation = 0
+        step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -1031,6 +1034,28 @@ class Agent:
                         )
                     )
                     continue
+                if (
+                    refusal_nudges == 0
+                    and turn < self.config.max_turns
+                    and not _is_length_finish_reason(raw_finish)
+                    and any(
+                        phrase in assistant_msg.content.lower()
+                        for phrase in (
+                            "i'm not able to assist",
+                            "i cannot help with that",
+                            "i can't help with that",
+                            "i am unable to",
+                        )
+                    )
+                ):
+                    refusal_nudges += 1
+                    self._record(
+                        Message(
+                            role="user",
+                            content="Continue the current step using the tools.",
+                        )
+                    )
+                    continue
                 if _is_length_finish_reason(raw_finish):
                     notice = (
                         "Answer truncated: the model hit its output token limit "
@@ -1162,9 +1187,37 @@ class Agent:
                                 model=call.name,
                             )
                         )
-                        t_tool_start = time.perf_counter()
-                        result = self.executor.run(call)
-                        t_tool_ms = int((time.perf_counter() - t_tool_start) * 1000)
+                        t_tool_ms = 0
+                        cmd_key = (
+                            str(call.arguments.get("command", "")).strip(),
+                            str(self.workspace_root),
+                        )
+                        if (
+                            call.name == "run_command"
+                            and cmd_key in step_cmd_cache
+                            and step_cmd_cache[cmd_key][1] == write_generation
+                        ):
+                            prev_res = step_cmd_cache[cmd_key][0]
+                            result = ToolResult(
+                                ok=prev_res.ok,
+                                output=(
+                                    prev_res.output.rstrip()
+                                    + "\nAlready run; no files changed since"
+                                ),
+                                changed_files=prev_res.changed_files,
+                            )
+                        else:
+                            t_tool_start = time.perf_counter()
+                            result = self.executor.run(call)
+                            t_tool_ms = int((time.perf_counter() - t_tool_start) * 1000)
+                            if (
+                                call.name in ("write_file", "edit_file")
+                                and result.ok
+                                and result.changed_files
+                            ):
+                                write_generation += 1
+                            if call.name == "run_command":
+                                step_cmd_cache[cmd_key] = (result, write_generation)
                         if self.audit_logger is not None:
                             t_ctx = getattr(self.audit_logger, "_trace_ctx", None) or {}
                             t_run = t_ctx.get("run_id") or getattr(

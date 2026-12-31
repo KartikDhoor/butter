@@ -730,8 +730,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     word-break: break-word;
   }
   .ai-msg p { margin: 4px 0; }
-  .ai-msg h1, .ai-msg h2, .ai-msg h3 { margin: 8px 0 4px; font-size: 13px; font-weight: 600; color: var(--vscode-foreground); }
+  .ai-msg h1, .ai-msg h2, .ai-msg h3, .ai-msg h4, .ai-msg h5, .ai-msg h6 { margin: 8px 0 4px; font-weight: 600; color: var(--vscode-foreground); }
+  .ai-msg h1 { font-size: 15px; }
+  .ai-msg h2 { font-size: 14px; }
+  .ai-msg h3 { font-size: 13px; }
+  .ai-msg h4, .ai-msg h5, .ai-msg h6 { font-size: 12px; opacity: 0.92; }
   .ai-msg ul, .ai-msg ol { margin: 4px 0; padding-left: 18px; }
+  .ai-msg li > ul, .ai-msg li > ol { margin: 2px 0; }
+  .ai-msg table { border-collapse: collapse; margin: 6px 0; font-size: 11.5px; width: 100%; }
+  .ai-msg th, .ai-msg td { border: 1px solid var(--vscode-panel-border); padding: 3px 6px; text-align: left; }
+  .ai-msg th { background: var(--vscode-editorWidget-background); font-weight: 600; }
   .ai-msg li { margin: 2px 0; }
   .ai-msg code {
     font-family: var(--vscode-editor-font-family, monospace);
@@ -1669,27 +1677,70 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           continue;
         }
         const lines = parts[idx].split('\\n');
-        let ul = null;
-        for (const line of lines) {
-          const hMatch = line.match(/^(#{1,3})\\s+(.+)$/);
-          const liMatch = line.match(/^\\s*(?:[-*]|\\d+\\.)\\s+(.+)$/);
+        const listStack = [];
+        const resetLists = () => { listStack.length = 0; };
+        const splitRow = (rowStr) => rowStr.trim().replace(/^\\|/, '').replace(/\\|$/, '').split('|').map((c) => c.trim());
+        const isSepRow = (rowStr) => /^\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)+\\|?$/.test(rowStr.trim());
+        for (let liIdx = 0; liIdx < lines.length; liIdx++) {
+          const line = lines[liIdx];
+          const hMatch = line.match(/^(#{1,6})\\s+(.+)$/);
+          const liMatch = line.match(/^(\\s*)(?:([-*])|(\\d+)\\.)\\s+(.+)$/);
           if (hMatch) {
-            ul = null;
+            resetLists();
             const h = document.createElement('h' + hMatch[1].length);
             appendInlineMd(h, hMatch[2]);
             container.appendChild(h);
-          } else if (liMatch) {
-            if (!ul) {
-              ul = document.createElement('ul');
-              container.appendChild(ul);
+          } else if (line.includes('|') && liIdx + 1 < lines.length && isSepRow(lines[liIdx + 1])) {
+            resetLists();
+            const tbl = document.createElement('table');
+            const thead = document.createElement('thead');
+            const hr = document.createElement('tr');
+            for (const cell of splitRow(line)) {
+              const th = document.createElement('th');
+              appendInlineMd(th, cell);
+              hr.appendChild(th);
             }
+            thead.appendChild(hr);
+            tbl.appendChild(thead);
+            const tbody = document.createElement('tbody');
+            liIdx += 2;
+            while (liIdx < lines.length && lines[liIdx].includes('|') && lines[liIdx].trim()) {
+              const tr = document.createElement('tr');
+              for (const cell of splitRow(lines[liIdx])) {
+                const td = document.createElement('td');
+                appendInlineMd(td, cell);
+                tr.appendChild(td);
+              }
+              tbody.appendChild(tr);
+              liIdx++;
+            }
+            liIdx--;
+            tbl.appendChild(tbody);
+            container.appendChild(tbl);
+          } else if (liMatch) {
+            const indent = liMatch[1].length;
+            const tag = liMatch[3] ? 'ol' : 'ul';
+            while (listStack.length > 0 && indent < listStack[listStack.length - 1].indent) {
+              listStack.pop();
+            }
+            if (listStack.length === 0 || indent > listStack[listStack.length - 1].indent || listStack[listStack.length - 1].tag !== tag) {
+              const newList = document.createElement(tag);
+              if (listStack.length > 0 && listStack[listStack.length - 1].lastLi) {
+                listStack[listStack.length - 1].lastLi.appendChild(newList);
+              } else {
+                container.appendChild(newList);
+              }
+              listStack.push({ indent, tag, el: newList, lastLi: null });
+            }
+            const cur = listStack[listStack.length - 1];
             const li = document.createElement('li');
-            appendInlineMd(li, liMatch[1]);
-            ul.appendChild(li);
+            appendInlineMd(li, liMatch[4]);
+            cur.el.appendChild(li);
+            cur.lastLi = li;
           } else if (!line.trim()) {
-            ul = null;
+            resetLists();
           } else {
-            ul = null;
+            resetLists();
             const p = document.createElement('p');
             appendInlineMd(p, line);
             container.appendChild(p);
@@ -1865,18 +1916,24 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       bar.appendChild(list);
     }
 
-    function formatToolTitle(name, args, ok, outText) {
+    function formatToolTitle(name, args, ok, outText, meta) {
       const p = args && args.path ? String(args.path).split('/').pop().split('\\\\').pop() : '';
-      if (name === 'write_file') return 'Wrote ' + (p || 'file');
-      if (name === 'edit_file') return 'Edited ' + (p || 'file');
+      const hasStats = meta && (typeof meta.added === 'number' || typeof meta.removed === 'number');
+      const statsPart = hasStats
+        ? (typeof meta.lines === 'number' && name === 'write_file' ? ' · ' + meta.lines + ' lines' : '') +
+          ' · +' + (meta.added || 0) + ' -' + (meta.removed || 0)
+        : '';
+      if (name === 'write_file') return 'Wrote ' + (p || 'file') + statsPart;
+      if (name === 'edit_file') return 'Edited ' + (p || 'file') + statsPart;
       if (name === 'read_file') return 'Read ' + (p || 'file');
       if (name === 'list_files') return 'Listed ' + (p || '.');
       if (name === 'search_files') return 'Searched ' + (args && args.pattern ? String(args.pattern).slice(0, 28) : 'files');
       if (name === 'file_outline') return 'Outlined ' + (p || 'file');
       if (name === 'run_command') {
-        const cmd = args && args.command ? String(args.command).slice(0, 32) : 'command';
+        const cmd = args && args.command ? String(args.command).slice(0, 36) : 'command';
         const ecMatch = String(outText || '').match(/Exit code:\s*(-?\d+)/);
-        return 'Ran ' + cmd + (ecMatch ? ' · exit ' + ecMatch[1] : '');
+        const ecSuffix = ecMatch && ecMatch[1] !== '0' ? ' · exit ' + ecMatch[1] : '';
+        return 'Ran ' + cmd + ecSuffix;
       }
       if (name === 'web_search') return 'Searched web';
       if (name === 'fetch_url') return 'Fetched URL';
@@ -1884,12 +1941,26 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       return name + (p ? ' ' + p : '');
     }
 
+    function formatReadableArgs(name, args) {
+      if (!args || typeof args !== 'object' || Object.keys(args).length === 0) return '';
+      if (name === 'run_command' && args.command) return '$ ' + String(args.command) + '\\n\\n';
+      if ((name === 'write_file' || name === 'edit_file' || name === 'read_file' || name === 'list_files') && args.path) {
+        return 'File: ' + String(args.path) + '\\n\\n';
+      }
+      const lines = [];
+      for (const [k, v] of Object.entries(args)) {
+        if (k === 'content' || k === 'new_text' || k === 'old_text') continue;
+        lines.push(k + ': ' + String(v));
+      }
+      return lines.length ? lines.join('\\n') + '\\n\\n' : '';
+    }
+
     function friendlyErrorLine(outText) {
       const raw = String(outText || '').split('\\n').find((l) => l.trim() && !l.startsWith('[')) || 'Failed';
       return raw.length > 70 ? raw.slice(0, 70) + '...' : raw;
     }
 
-    function buildToolRowEl(name, args, ok, outText, dur) {
+    function buildToolRowEl(name, args, ok, outText, dur, meta) {
       const det = document.createElement('details');
       det.className = 'tool-row';
       const sum = document.createElement('summary');
@@ -1899,7 +1970,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       icon.textContent = ok ? '\u2713' : '\u2717';
       icon.style.color = ok ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-errorForeground)';
       const lbl = document.createElement('span');
-      lbl.textContent = formatToolTitle(name, args, ok, outText);
+      lbl.textContent = formatToolTitle(name, args, ok, outText, meta);
       left.appendChild(icon);
       left.appendChild(lbl);
       if (!ok) {
@@ -1916,7 +1987,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       det.appendChild(sum);
 
       const preEl = document.createElement('pre');
-      const argsTxt = args && Object.keys(args).length ? JSON.stringify(args) + '\\n---\\n' : '';
+      const argsTxt = formatReadableArgs(name, args);
       const fullTxt = argsTxt + (outText || '(no output)');
       preEl.textContent = fullTxt.length > 1200 ? fullTxt.slice(0, 1200) + '\\n... (truncated)' : fullTxt;
       det.appendChild(preEl);
@@ -2961,6 +3032,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         acts.className = 'perm-actions';
         const openBtn = document.createElement('button');
         openBtn.className = 'btn btn-no';
+        openBtn.style.cssText = 'padding:2px 7px;font-size:11px;';
         openBtn.textContent = 'Open in editor';
         openBtn.onclick = () => vscode.postMessage({ type: 'openDiff', path: m.data.path || '' });
         acts.appendChild(openBtn);
@@ -3066,7 +3138,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const dur = tStart ? ((Date.now() - tStart) / 1000).toFixed(1) + 's' : '';
         const outText = String(m.data.output || '');
         const argsObj = (lastToolReq && lastToolReq.arguments) || {};
-        const det = buildToolRowEl(m.data.name, argsObj, Boolean(m.data.ok), outText, dur);
+        const det = buildToolRowEl(m.data.name, argsObj, Boolean(m.data.ok), outText, dur, m.data);
         if (isPlanRun && activeStepIdx >= 0) {
           const arr = stepToolsMap.get(activeStepIdx) || [];
           arr.push(det);

@@ -156,6 +156,16 @@ def compute_hunks(old_text: str, new_text: str) -> list[HunkInfo]:
     return out
 
 
+def compute_line_stats(old_text: str, new_text: str) -> tuple[int, int]:
+    """Return ``(added_lines, removed_lines)`` between ``old_text`` and ``new_text``."""
+    if old_text == new_text:
+        return 0, 0
+    hunks = compute_hunks(old_text, new_text)
+    added = sum(len(h.new_lines) for h in hunks)
+    removed = sum(len(h.old_lines) for h in hunks)
+    return added, removed
+
+
 def _find_anchored_span(
     lines: list[str],
     target: list[str],
@@ -360,15 +370,14 @@ class BaselineStore:
                 old_txt = orig_path.read_text(encoding="utf-8", errors="replace")
                 new_txt = data.decode("utf-8", errors="replace")
                 if len(new_txt.splitlines()) <= MAX_HUNK_LINES:
-                    hunks = compute_hunks(old_txt, new_txt)
-                    entry.added = sum(len(h.new_lines) for h in hunks)
-                    entry.removed = sum(len(h.old_lines) for h in hunks)
+                    entry.added, entry.removed = compute_line_stats(old_txt, new_txt)
                 else:
                     entry.no_hunks = True
         elif not entry.existed:
             entry.kind = "created"
-            entry.added = len(data.decode("utf-8", errors="replace").splitlines())
-            entry.removed = 0
+            entry.added, entry.removed = compute_line_stats(
+                "", data.decode("utf-8", errors="replace")
+            )
         entries[rel] = entry
         self._save_manifest(entries)
         return entry

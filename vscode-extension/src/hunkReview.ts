@@ -14,6 +14,7 @@ export interface HunkItem {
 
 export class HunkReviewManager implements vscode.CodeLensProvider, vscode.Disposable {
   private client?: ButterServeClient;
+  private unsubscribeEvents?: () => void;
   private readonly onDidChangeCodeLensesEmitter = new vscode.EventEmitter<void>();
   public readonly onDidChangeCodeLenses = this.onDidChangeCodeLensesEmitter.event;
   private readonly addDeco = vscode.window.createTextEditorDecorationType({
@@ -53,8 +54,17 @@ export class HunkReviewManager implements vscode.CodeLensProvider, vscode.Dispos
   }
 
   setClient(client: ButterServeClient): void {
+    if (this.unsubscribeEvents) {
+      this.unsubscribeEvents();
+      this.unsubscribeEvents = undefined;
+    }
     this.client = client;
-    void this.refreshActiveEditor();
+    this.unsubscribeEvents = client.subscribeEvents((ev) => {
+      if (ev.event === "baselines_updated" || ev.event === "file_changed") {
+        void this.refreshAllVisibleEditors();
+      }
+    });
+    void this.refreshAllVisibleEditors();
   }
 
   private relPathFor(doc: vscode.TextDocument): string | undefined {
@@ -65,19 +75,44 @@ export class HunkReviewManager implements vscode.CodeLensProvider, vscode.Dispos
     return rel;
   }
 
+  async refreshAllVisibleEditors(): Promise<void> {
+    const editors = vscode.window.visibleTextEditors;
+    if (!editors.length) {
+      await this.refreshActiveEditor();
+      return;
+    }
+    for (const editor of editors) {
+      await this.refreshEditor(editor);
+    }
+    this.onDidChangeCodeLensesEmitter.fire();
+  }
+
   async refreshActiveEditor(): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || !this.client) return;
+    if (!editor) return;
+    await this.refreshEditor(editor);
+    this.onDidChangeCodeLensesEmitter.fire();
+  }
+
+  private async refreshEditor(editor: vscode.TextEditor): Promise<void> {
+    if (!this.client) return;
     const rel = this.relPathFor(editor.document);
     if (!rel) return;
     try {
       const res = await this.client.getBaselineHunks(rel);
       const hunks = Array.isArray(res.hunks) ? (res.hunks as HunkItem[]) : [];
-      this.cache.set(rel, hunks);
-      this.applyDecorations(editor, hunks);
-      this.onDidChangeCodeLensesEmitter.fire();
+      if (hunks.length === 0) {
+        this.cache.delete(rel);
+        editor.setDecorations(this.addDeco, []);
+        editor.setDecorations(this.delDeco, []);
+      } else {
+        this.cache.set(rel, hunks);
+        this.applyDecorations(editor, hunks);
+      }
     } catch {
       this.cache.delete(rel);
+      editor.setDecorations(this.addDeco, []);
+      editor.setDecorations(this.delDeco, []);
     }
   }
 

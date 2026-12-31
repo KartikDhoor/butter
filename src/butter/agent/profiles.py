@@ -132,6 +132,91 @@ def detect_runtime_preflight(workspace_root: Path) -> str:
     return "<runtime>" + " | ".join(parts) + "</runtime>"
 
 
+def _summary_contradicts_facts(
+    summary: str,
+    goal: str,
+    files_changed: list[dict[str, Any]],
+    commands_run: list[dict[str, Any]],
+) -> bool:
+    """Return True if model_summary names a command or file not in facts/goal."""
+    s = summary.strip()
+    if not s:
+        return True
+    known_files = {str(f.get("path", "")) for f in files_changed}
+    known_basenames = {Path(p).name for p in known_files if p}
+    known_cmds = [str(c.get("command", "")) for c in commands_run]
+    goal_low = goal.lower()
+    cmd_blob = " ".join(known_cmds).lower()
+
+    # Check mentioned code/config filenames
+    for fname in re.findall(r"\b[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml)\b", s):
+        if fname not in known_files and fname not in known_basenames:
+            if fname.lower() not in goal_low and fname.lower() not in cmd_blob:
+                return True
+
+    # Check common test/run command mentions like "python foo.py" or "pytest ..."
+    for m in re.finditer(r"\b(python3?|pytest|npm|npx|unittest)\s+([^\s,;)`'\"]+)", s, re.I):
+        phrase = f"{m.group(1).lower()} {m.group(2).lower()}"
+        if not any(phrase in c.lower() for c in known_cmds):
+            return True
+
+    return False
+
+
+def build_fact_report(
+    *,
+    goal: str,
+    steps: list[tuple[str, str]],
+    files_changed: list[dict[str, Any]],
+    commands_run: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+    model_summary: str = "",
+) -> str:
+    """Build a deterministic Markdown final report from recorded tool facts."""
+    summary = model_summary.strip()
+    if _summary_contradicts_facts(summary, goal, files_changed, commands_run):
+        n_files = len(files_changed)
+        n_cmds = len(commands_run)
+        n_fail = len(failures)
+        summary = (
+            f"Completed {sum(1 for st, _ in steps if st == 'done')}/{len(steps)} "
+            f"steps with {n_files} file change(s), {n_cmds} command(s), "
+            f"and {n_fail} failure(s)."
+        )
+
+    lines: list[str] = ["### Summary", summary, "", "### Plan vs Result"]
+    for st, title in steps:
+        lines.append(f"- [{st}] {title}")
+
+    lines.extend(["", "### Files Changed"])
+    if files_changed:
+        for f in files_changed:
+            kind = f.get("kind", "modified")
+            added = int(f.get("added", 0))
+            removed = int(f.get("removed", 0))
+            lines.append(f"- `{f.get('path', '')}` ({kind}, +{added} -{removed})")
+    else:
+        lines.append("- (none)")
+
+    lines.extend(["", "### Commands Run"])
+    if commands_run:
+        for c in commands_run:
+            ec = c.get("exit_code", "?")
+            dur = c.get("duration_s", 0.0)
+            out = str(c.get("output", "")).strip()
+            out_part = f" — `{out}`" if out else ""
+            lines.append(f"- `{c.get('command', '')}` (exit {ec}, {dur:.1f}s){out_part}")
+    else:
+        lines.append("- (none)")
+
+    if failures:
+        lines.extend(["", "### Failures"])
+        for fail in failures:
+            lines.append(f"- `{fail.get('tool', 'tool')}`: {fail.get('reason', 'failed')}")
+
+    return "\n".join(lines)
+
+
 def _extract_symbols(path: Path) -> list[str]:
     """Return compact top-level class/function signatures for ``path``."""
     try:

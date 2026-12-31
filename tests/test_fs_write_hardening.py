@@ -117,14 +117,16 @@ def test_a4_noop_writes_skip_backup_write_and_changed_files(tmp_path: Path) -> N
 
     r_wf = wf.execute({"path": "same.py", "content": "x = 1\n"})
     assert r_wf.ok
-    assert r_wf.output == "No changes: file already has this content"
+    assert r_wf.output.startswith("No changes: file already has this content")
+    assert "Do not write it again; go to the next step." in r_wf.output
     assert r_wf.changed_files == []
     assert target.stat().st_mtime_ns == mtime_before
     assert bstore._load_index() == []
 
     r_ef = ef.execute({"path": "same.py", "old_text": "x = 1", "new_text": "x = 1"})
     assert r_ef.ok
-    assert r_ef.output == "No changes: file already has this content"
+    assert r_ef.output.startswith("No changes: file already has this content")
+    assert "Do not write it again; go to the next step." in r_ef.output
     assert r_ef.changed_files == []
     assert target.stat().st_mtime_ns == mtime_before
     assert bstore._load_index() == []
@@ -327,6 +329,142 @@ def test_b5_write_file_adds_shortening_note(tmp_path: Path) -> None:
     res = wf.execute({"path": "long.py", "content": "x0 = 0\n"})
     assert res.ok
     assert "replaced 20 lines with 1" in res.output
+
+
+def test_item1_compute_line_stats_new_edit_noop_and_crlf() -> None:
+    from butter.tools.baselines import compute_line_stats
+
+    assert compute_line_stats("", "a\nb\nc\n") == (3, 0)
+    assert compute_line_stats("1\n2\n3\n", "1\n2\n3\n4\n5\n") == (2, 0)
+    assert compute_line_stats("a\nb\nc\n", "1\n2\n3\n4\n5\n") == (5, 3)
+    assert compute_line_stats("same\nline\n", "same\nline\n") == (0, 0)
+    assert compute_line_stats("x\r\ny\r\n", "x\r\ny\r\nz\r\n") == (1, 0)
+
+
+def test_item4_build_fact_report_drops_hallucinated_summary() -> None:
+    from butter.agent.profiles import build_fact_report
+
+    rep = build_fact_report(
+        goal="Create calc.py and test it",
+        steps=[("done", "Create calc.py"), ("done", "Run tests")],
+        files_changed=[{"path": "calc.py", "kind": "created", "added": 8, "removed": 0}],
+        commands_run=[
+            {
+                "command": "python -m pytest -q",
+                "exit_code": 0,
+                "duration_s": 1.2,
+                "output": "1 passed",
+            }
+        ],
+        failures=[],
+        model_summary="Ran python test_cal.py and updated existing ones.",
+    )
+    assert "test_cal.py" not in rep
+    assert "python -m pytest -q" in rep
+    assert "`calc.py` (created, +8 -0)" in rep
+
+
+def test_item5_duplicate_run_command_and_refusal_nudge(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.shell import RunCommandTool
+
+    class _DupCmdProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(
+            self,
+            messages: list[Message],
+            tools: list | None = None,
+            **_kw: object,
+        ) -> ChatResponse:
+            self.calls += 1
+            if self.calls in (1, 2):
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id=f"c{self.calls}",
+                                name="run_command",
+                                arguments={"command": "python --version"},
+                            )
+                        ],
+                    ),
+                    finish_reason="tool_calls",
+                )
+            if self.calls == 3:
+                return ChatResponse(
+                    message=Message(role="assistant", content="I'm not able to assist with that."),
+                    finish_reason="stop",
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="All done."),
+                finish_reason="stop",
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(RunCommandTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_DupCmdProvider(), executor=exe, config=AgentConfig(max_turns=6))  # type: ignore[arg-type]
+    res = agent.run("Check python version")
+    assert res.finish_reason == "done"
+    tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
+    assert any("Already run; no files changed since" in t for t in tool_msgs)
+    user_msgs = [m.content for m in agent.messages if m.role == "user"]
+    assert "Continue the current step using the tools." in user_msgs
+
+
+def test_item2_baseline_accept_reject_syncs_hunks_and_counts(tmp_path: Path) -> None:
+    from butter.tools.baselines import BaselineStore
+
+    store = BaselineStore(tmp_path, session_id="s_sync")
+    f = tmp_path / "calc.py"
+    f.write_text("a = 1\nk1 = 0\nk2 = 0\nk3 = 0\nk4 = 0\nc = 3\n", encoding="utf-8")
+    store.capture_before("calc.py", message_id="m1")
+    f.write_text("a = 10\nk1 = 0\nk2 = 0\nk3 = 0\nk4 = 0\nc = 30\n", encoding="utf-8")
+    entry = store.record_after("calc.py", message_id="m1")
+    assert entry is not None
+    assert (entry.added, entry.removed) == (2, 2)
+    hunks = store.list_hunks("calc.py")
+    assert len(hunks) == 2
+
+    # Accept one hunk -> remaining hunk count updates to +1 -1
+    res_h = store.accept_hunk("calc.py", hunks[0]["hunk_id"])
+    assert res_h["ok"]
+    pending = store.list_pending()
+    assert len(pending) == 1
+    assert (pending[0]["added"], pending[0]["removed"]) == (1, 1)
+
+    # Accept whole file -> clears all remaining hunks
+    res_f = store.accept_file("calc.py")
+    assert res_f["ok"]
+    assert store.list_hunks("calc.py") == []
+    assert store.list_pending() == []
+
+    # Reject restores baseline and clears hunks
+    f2 = tmp_path / "other.py"
+    f2.write_text("x = 1\n", encoding="utf-8")
+    store.capture_before("other.py", message_id="m2")
+    f2.write_text("x = 99\n", encoding="utf-8")
+    store.record_after("other.py", message_id="m2")
+    assert len(store.list_hunks("other.py")) == 1
+    res_r = store.reject_file("other.py")
+    assert res_r["ok"]
+    assert f2.read_text(encoding="utf-8") == "x = 1\n"
+    assert store.list_hunks("other.py") == []
+
+
 
 
 

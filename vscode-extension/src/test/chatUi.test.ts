@@ -47,3 +47,23 @@ test("Pending file row click handler posts openDiff with path", () => {
   assert.ok(fs.existsSync(path.join(tmp, ".butter", "baselines", "s1", "blob.orig")));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test("Markdown renderer supports h1-h6, nested lists, and tables", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("#{1,6}"));
+  assert.ok(html.includes("document.createElement('table')"));
+  assert.ok(html.includes("listStack"));
+});
+
+test("Tool card renders readable args without raw JSON or --- separator", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("formatReadableArgs"));
+  assert.ok(!html.includes("JSON.stringify(args) + '\\n---\\n'"));
+});
+
+test("HunkReviewManager refreshes all visible editors on baselines_updated", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "..", "src", "hunkReview.ts"), "utf8");
+  assert.ok(src.includes('ev.event === "baselines_updated"'));
+  assert.ok(src.includes("refreshAllVisibleEditors"));
+});
+

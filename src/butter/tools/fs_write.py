@@ -749,7 +749,10 @@ class WriteFileTool(Tool):
         if existing_raw is not None and final_content.encode("utf-8") == existing_raw:
             return ToolResult(
                 ok=True,
-                output="No changes: file already has this content",
+                output=(
+                    "No changes: file already has this content. "
+                    "Do not write it again; go to the next step."
+                ),
                 changed_files=[],
             )
 
@@ -1005,7 +1008,10 @@ class EditFileTool(Tool):
         if updated_text == current_text:
             return ToolResult(
                 ok=True,
-                output="No changes: file already has this content",
+                output=(
+                    "No changes: file already has this content. "
+                    "Do not write it again; go to the next step."
+                ),
                 changed_files=[],
             )
         issue = check_syntax(target, updated_text)

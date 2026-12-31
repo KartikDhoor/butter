@@ -5232,6 +5232,10 @@ def main(argv: list[str] | None = None) -> int:
                 completed_notes: list[str] = []
                 serve_tool_logs: list[str] = []
                 step_cmd_failed = [False]
+                fact_files: dict[str, dict[str, Any]] = {}
+                fact_commands: list[dict[str, Any]] = []
+                fact_failures: list[dict[str, Any]] = []
+                tool_t0: dict[str, float] = {}
 
                 from butter.agent.profiles import (
                     PlanStateTracker,
@@ -5252,8 +5256,11 @@ def main(argv: list[str] | None = None) -> int:
                 state_tracker = PlanStateTracker()
 
                 def _serve_log_tool(ev: Any) -> None:
-                    from butter.ui.events import ToolFinished
+                    from butter.ui.events import ToolFinished, ToolRequested
 
+                    if isinstance(ev, ToolRequested):
+                        tool_t0[ev.call.id] = time.perf_counter()
+                        return
                     if isinstance(ev, ToolFinished):
                         out_txt = str(ev.result.output or "")
                         is_cmd_fail = (
@@ -5262,21 +5269,63 @@ def main(argv: list[str] | None = None) -> int:
                             and "Exit code: 0" not in out_txt
                         )
                         st_tag = "ok" if (ev.result.ok and not is_cmd_fail) else "failed"
-                        first_ln = (
-                            out_txt.strip().splitlines()
-                            or ["(no output)"]
-                        )[0][:140]
+                        out_lines = [
+                            ln for ln in out_txt.strip().splitlines()
+                            if ln.strip() and not ln.startswith("Done: Exit code:")
+                        ]
+                        first_ln = (out_lines or ["(no output)"])[0][:140]
                         serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
+                        if st_tag == "failed":
+                            fact_failures.append({"tool": ev.call.name, "reason": first_ln})
                         if ev.result.ok:
+                            bstore = state._get_baseline_store()
+                            pending_map = (
+                                {e["path"]: e for e in bstore.list_pending()}
+                                if bstore is not None
+                                else {}
+                            )
                             for fp in getattr(ev.result, "changed_files", ()) or ():
                                 state_tracker.record_write(
                                     fp, created=ev.call.name == "write_file"
                                 )
+                                be = pending_map.get(fp)
+                                if be is not None:
+                                    fact_files[fp] = {
+                                        "path": fp,
+                                        "kind": be.get("kind", "modified"),
+                                        "added": int(be.get("added", 0)),
+                                        "removed": int(be.get("removed", 0)),
+                                    }
+                                elif fp not in fact_files:
+                                    ch_kind = (
+                                        "created"
+                                        if ev.call.name == "write_file"
+                                        else "modified"
+                                    )
+                                    fact_files[fp] = {
+                                        "path": fp,
+                                        "kind": ch_kind,
+                                        "added": 0,
+                                        "removed": 0,
+                                    }
                         if ev.call.name == "run_command":
-                            cmd_str = str((ev.call.arguments or {}).get("command", ""))[:60]
+                            cmd_str = str((ev.call.arguments or {}).get("command", "")).strip()
                             ec = 0 if "Exit code: 0" in out_txt else 1
                             step_cmd_failed[0] = ec != 0
-                            state_tracker.record_command(cmd_str, ec, first_ln if ec else "")
+                            dur_s = round(
+                                time.perf_counter() - tool_t0.pop(ev.call.id, time.perf_counter()),
+                                2,
+                            )
+                            short_cmd_out = " | ".join(
+                                ln for ln in out_lines if not ln.startswith("Exit code:")
+                            )[:120]
+                            fact_commands.append({
+                                "command": cmd_str,
+                                "exit_code": ec,
+                                "duration_s": dur_s,
+                                "output": short_cmd_out,
+                            })
+                            state_tracker.record_command(cmd_str[:60], ec, first_ln if ec else "")
 
                 unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
                 prev_skip = getattr(agent.config, "skip_post_tool_summary", False)
@@ -5419,12 +5468,10 @@ def main(argv: list[str] | None = None) -> int:
                     else "- (no tool calls)"
                 )
                 summary_prompt = (
-                    f"Write a concise Markdown overview for goal: {prompt}\n"
-                    f"Completed steps:\n" + "\n".join(completed_notes) + "\n"
-                    f"Tools & outputs:\n{tools_md}\n"
-                    "Summarize what was done/found, files changed, and test/command results. "
-                    "Report exact exit codes and tool failures from Tools & outputs; "
-                    "never claim Exit code 0 or success if any step or command failed."
+                    f"Write ONLY a 1 to 2 sentence Summary of what was done for goal: {prompt}\n"
+                    f"Facts:\n{tools_md}\n"
+                    "Use ONLY commands and filenames present in Facts. "
+                    "Do not add headings or lists."
                 )
                 agent.event_bus.emit(
                     ProviderCallStarted(label="Final overview & tool summary")
@@ -5487,9 +5534,17 @@ def main(argv: list[str] | None = None) -> int:
                     final_text = ""
                 finally:
                     agent.event_bus.emit(ProviderCallFinished())
-                if not final_text:
-                    final_text = "Completed:\n" + "\n".join(completed_notes)
                 statuses[-1] = "done"
+                from butter.agent.profiles import build_fact_report
+
+                final_text = build_fact_report(
+                    goal=prompt,
+                    steps=list(zip(statuses[:-1], steps, strict=True)),
+                    files_changed=list(fact_files.values()),
+                    commands_run=fact_commands,
+                    failures=fact_failures,
+                    model_summary=final_text,
+                )
                 agent.event_bus.emit(
                     PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                 )
