@@ -139,6 +139,26 @@ _ACTION_VERBS = frozenset({
 })
 
 
+def needs_plan(prompt: str) -> bool:
+    """Return False for greetings, questions, or explanations needing no file/command work."""
+    p = prompt.strip()
+    if not p:
+        return False
+    low = p.lower()
+    has_file_or_cmd = bool(
+        re.search(r"[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css)\b", p)
+        or re.search(r"\b(pytest|unittest|npm|npx|pip|git|mkdir)\b", low)
+    )
+    if has_file_or_cmd:
+        return True
+    action_words = {
+        "create", "write", "edit", "update", "modify", "implement", "fix",
+        "refactor", "delete", "remove", "rename", "build", "install", "run",
+    }
+    words = set(re.findall(r"[a-z]+", low))
+    return bool(words & action_words)
+
+
 def filter_plan_steps(raw_steps: list[str]) -> list[str]:
     """Keep only actionable steps (verb + file/command target); drop prose closers."""
     kept: list[str] = []

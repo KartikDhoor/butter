@@ -5107,7 +5107,12 @@ def main(argv: list[str] | None = None) -> int:
                     ProviderCallStarted,
                     TaskFinished,
                 )
+                from butter.agent.profiles import filter_plan_steps, needs_plan
                 from butter.ui.fullscreen import PlanUpdated
+
+                if not is_research and not needs_plan(prompt):
+                    agent.run(prompt, cancel_event=cancel_ev)
+                    return
 
                 steps: list[str] = []
                 label = "research" if is_research else "plan"
@@ -5123,11 +5128,12 @@ def main(argv: list[str] | None = None) -> int:
                         f"to research: {prompt}"
                         if is_research
                         else (
-                            "Output ONLY 3 to 4 short, plain-language action steps "
-                            "(format: '1. Create string_ops.py with reverse_str'). "
-                            "Never write shell commands like 'touch', 'echo', '&&', shell "
-                            "redirection, or raw code/file contents in step titles; file steps "
-                            "use write_file/edit_file. No code blocks, no prose. "
+                            "If the request is a greeting, question, or explanation that needs "
+                            "NO file edits or shell commands, output ONLY: NO_PLAN_NEEDED.\n"
+                            "Otherwise, output ONLY 2 to 4 short, plain-language action steps "
+                            "for the CURRENT task below (format: '1. <verb> <target>'). "
+                            "Never invent unrelated files. Never write shell commands like "
+                            "'touch', 'echo', '&&', or raw code in step titles. No prose.\n"
                             f"Task: {prompt}"
                         )
                     )
@@ -5206,19 +5212,16 @@ def main(argv: list[str] | None = None) -> int:
                             },
                         )
                     raw_plan = (plan_resp.message.content or "").strip()
-                    for ln in raw_plan.splitlines():
-                        m = re.match(r"^\s*(?:[-*]\s*)?(?:Step\s*)?\d+[.):]\s+(.+)$", ln, re.I)
-                        if m:
-                            cleaned = m.group(1).strip().strip("*").rstrip(":").strip()
-                            if cleaned:
-                                steps.append(cleaned)
-                    steps = steps[: (4 if is_research else 5)]
-                    if not is_research and steps:
-                        from butter.agent.profiles import filter_plan_steps
-
-                        filtered = filter_plan_steps(steps)
-                        if filtered:
-                            steps = filtered
+                    if "NO_PLAN_NEEDED" not in raw_plan.upper():
+                        for ln in raw_plan.splitlines():
+                            m = re.match(r"^\s*(?:[-*]\s*)?(?:Step\s*)?\d+[.):]\s+(.+)$", ln, re.I)
+                            if m:
+                                cleaned = m.group(1).strip().strip("*").rstrip(":").strip()
+                                if cleaned:
+                                    steps.append(cleaned)
+                        steps = steps[: (4 if is_research else 5)]
+                        if not is_research and steps:
+                            steps = filter_plan_steps(steps)
                 finally:
                     agent.event_bus.emit(ProviderCallFinished())
 
@@ -5475,12 +5478,18 @@ def main(argv: list[str] | None = None) -> int:
                     unsub_stl()
 
                 if cancel_ev.is_set():
+                    for s_i, s_val in enumerate(statuses):
+                        if s_val == "active":
+                            statuses[s_i] = "stopped"
+                    agent.event_bus.emit(
+                        PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
+                    )
                     agent.event_bus.emit(
                         TaskFinished(
                             reason="cancelled",
                             turns=len(all_steps),
                             tool_calls_count=total_tools,
-                            text="Stopped by user.",
+                            text="Stopped",
                         )
                     )
                     return

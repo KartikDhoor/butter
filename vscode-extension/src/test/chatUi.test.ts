@@ -76,4 +76,19 @@ test("Latest pill is in normal flow and failed/no-change tool cards render clean
   assert.ok(html.includes("repeated calls skipped"));
 });
 
+test("Stop state updates plan card to Stopped and suppresses duplicate Cancelled message", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("'Stopped - '"));
+  assert.ok(html.includes("st.status === 'stopped'"));
+  assert.ok(html.includes("m.data.reason === 'cancelled' ? 'Stopped' : m.data.text"));
+});
+
+test("Cloud custom modes show cloud badge and block run when API key is missing", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("customModeCloudInfo"));
+  assert.ok(html.includes("cloud · needs API key"));
+  assert.ok(html.includes("needs ' + ci.missingKey + ' API key"));
+});
+
+
 

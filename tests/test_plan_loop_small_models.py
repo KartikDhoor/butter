@@ -153,3 +153,22 @@ def test_build_fact_report_outcome_and_contradiction_guard() -> None:
     assert "Command/tests pass on the last run (4 passed)." in rep
     assert "Earlier: 1 failed run, 3 writes of test_calc.py." in rep
     assert "The tests failed with NameError." not in rep
+
+
+def test_needs_plan_skips_greetings_and_questions() -> None:
+    from butter.agent.profiles import needs_plan
+
+    assert needs_plan("Say hello and tell me which tools you can use.") is False
+    assert needs_plan("hi") is False
+    assert needs_plan("Explain how Python dicts work?") is False
+    assert needs_plan("Create calc.py with add(a, b)") is True
+    assert needs_plan("Run pytest on tests/") is True
+
+
+def test_planner_prompt_has_no_stale_example_and_supports_no_plan() -> None:
+    cli_src = (Path(__file__).resolve().parents[1] / "src" / "butter" / "cli.py").read_text(
+        encoding="utf-8"
+    )
+    assert "Create string_ops.py with reverse_str" not in cli_src
+    assert "NO_PLAN_NEEDED" in cli_src
+

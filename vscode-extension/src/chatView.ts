@@ -2028,6 +2028,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       const steps = lastPlanSteps || [];
       const doneCount = steps.filter((s) => s.status === 'done').length;
+      const stoppedCount = steps.filter((s) => s.status === 'stopped').length;
       const total = steps.length;
       const allDone = total > 0 && doneCount === total;
       let hasRemaining = false;
@@ -2036,13 +2037,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (steps[i].status === 'active') activeStepIdx = i;
         if (steps[i].status === 'active' || steps[i].status === 'pending') hasRemaining = true;
       }
-      planActive = hasRemaining;
+      planActive = stoppedCount === 0 && hasRemaining;
+      if (stoppedCount > 0) setTaskRunning(false);
       if (allDone) activePlanBox.open = false;
 
       activePlanBox.innerHTML = '';
       const sum = document.createElement('summary');
       const titleSpan = document.createElement('span');
-      titleSpan.textContent = 'Plan - ' + doneCount + ' of ' + total + ' done';
+      titleSpan.textContent = (stoppedCount > 0 ? 'Stopped - ' : 'Plan - ') + doneCount + ' of ' + total + ' done';
       const chev = document.createElement('span');
       chev.className = 'rule-meta';
       chev.textContent = activePlanBox.open ? '\u25BE' : '\u25B8';
@@ -2069,10 +2071,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           stIcon.className = 'spinner';
           stIcon.style.cssText = 'width:9px;height:9px;';
         } else {
-          stIcon.textContent = st.status === 'done' ? '\u2713' : (st.status === 'failed' ? '\u2717' : (st.status === 'skipped' ? '\u2014' : '\u25CB'));
+          stIcon.textContent = st.status === 'done'
+            ? '\u2713'
+            : (st.status === 'failed'
+              ? '\u2717'
+              : (st.status === 'stopped' ? '\u25A0' : (st.status === 'skipped' ? '\u2014' : '\u25CB')));
         }
         const stTxt = document.createElement('span');
-        stTxt.textContent = st.text || '';
+        stTxt.textContent = (st.text || '') + (st.status === 'stopped' ? ' (Stopped)' : '');
         row.appendChild(stIcon);
         row.appendChild(stTxt);
         wrap.appendChild(row);
@@ -2100,6 +2106,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.appendChild(warn);
         scrollToBottomIfPinned(true);
         return;
+      }
+      const curCustom = cachedModes.find((m) => m.id === currentWorkMode);
+      if (curCustom) {
+        const ci = customModeCloudInfo(curCustom);
+        if (ci.missingKey) {
+          const warn = document.createElement('div');
+          warn.className = 'notice';
+          warn.textContent = 'Cannot run ' + curCustom.label + ': needs ' + ci.missingKey + ' API key (add it in Settings).';
+          log.appendChild(warn);
+          scrollToBottomIfPinned(true);
+          return;
+        }
       }
       atMenu.classList.remove('open');
       planCopyParts = [];
@@ -2471,20 +2489,55 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         modeMenu.appendChild(b);
       }
       for (const cm of cachedModes) {
+        const ci = customModeCloudInfo(cm);
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'up-item' + (currentWorkMode === cm.id ? ' active' : '');
         b.setAttribute('role', 'menuitem');
+        const topRow = document.createElement('div');
+        topRow.className = 'row';
+        topRow.style.justifyContent = 'space-between';
         const st = document.createElement('strong');
         st.textContent = cm.label;
+        topRow.appendChild(st);
+        if (ci.isCloud) {
+          const badge = document.createElement('span');
+          badge.className = 'cloud-badge';
+          badge.textContent = ci.missingKey ? 'cloud · needs API key' : 'cloud';
+          if (ci.missingKey) badge.style.color = 'var(--vscode-editorWarning-foreground)';
+          topRow.appendChild(badge);
+        }
         const ds = document.createElement('span');
         ds.className = 'up-item-desc';
         ds.textContent = (cm.planner && cm.planner.model) + ' -> ' + (cm.worker && cm.worker.model);
-        b.appendChild(st);
+        b.appendChild(topRow);
         b.appendChild(ds);
-        b.onclick = () => selectWorkMode(cm.id, cm.label);
+        b.onclick = () => {
+          if (ci.missingKey) {
+            closeAllComposerMenus();
+            const warn = document.createElement('div');
+            warn.className = 'notice';
+            warn.textContent = cm.label + ' needs ' + ci.missingKey + ' API key. Add it in Settings before running.';
+            log.appendChild(warn);
+            scrollToBottomIfPinned(true);
+            return;
+          }
+          selectWorkMode(cm.id, cm.label);
+        };
         modeMenu.appendChild(b);
       }
+    }
+
+    function customModeCloudInfo(cm) {
+      const localProvs = new Set(['', 'ollama', 'llama', 'llama_cpp', 'llama-server']);
+      const roles = [cm && cm.planner, cm && cm.worker, cm && cm.reviewer, cm && cm.researcher];
+      const cloudProvs = [];
+      for (const r of roles) {
+        const p = String((r && r.provider) || '').toLowerCase();
+        if (p && !localProvs.has(p) && !cloudProvs.includes(p)) cloudProvs.push(p);
+      }
+      const missingKey = cloudProvs.find((p) => !isKeySet(p)) || '';
+      return { isCloud: cloudProvs.length > 0, missingKey };
     }
 
     function renderPermMenu() {
@@ -3223,6 +3276,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         box.appendChild(acts);
         log.appendChild(box);
       } else if (m.event === 'task_finished') {
+        if (m.data.reason === 'cancelled' && isPlanRun && m.data.text === 'Cancelled.') {
+          return;
+        }
+        const outMsg = m.data.reason === 'cancelled' ? 'Stopped' : m.data.text;
         const lastStepDone = isPlanRun && lastPlanSteps.length > 0 && lastPlanSteps[lastPlanSteps.length - 1].status === 'done';
         if (m.data.reason === 'error' || m.data.reason === 'cancelled' || lastStepDone || !isPlanRun) {
           planActive = false;
@@ -3230,14 +3287,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (!planActive) {
           setTaskRunning(false);
         }
-        if (m.data.text) {
+        if (outMsg) {
           if (isPlanRun) {
-            planCopyParts.push(m.data.text);
+            planCopyParts.push(outMsg);
           }
           if (!planActive) {
             const wrap = document.createElement('div');
             wrap.className = 'ai-msg';
-            renderMarkdownTo(wrap, m.data.text);
+            renderMarkdownTo(wrap, outMsg);
             log.appendChild(wrap);
             const copyText = isPlanRun && planCopyParts.length > 0
               ? planCopyParts.join('\\n\\n---\\n\\n')
