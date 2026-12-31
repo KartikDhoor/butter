@@ -594,6 +594,34 @@ def test_ollama_timeout_raises_provider_unavailable(monkeypatch) -> None:
         p.chat([Message(role="user", content="hi")])
 
 
+def test_ollama_urlopen_uses_full_timeout_not_connect_timeout(monkeypatch) -> None:
+    from io import BytesIO
+
+    from butter.core import Message
+    from butter.providers.ollama import OllamaProvider
+
+    seen_timeouts: list[float] = []
+
+    class _FakeResp(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake_urlopen(_req, timeout=None):
+        seen_timeouts.append(float(timeout))
+        return _FakeResp(
+            b'{"message":{"role":"assistant","content":"hi"},"done":true,"done_reason":"stop"}\n'
+        )
+
+    p = OllamaProvider(model="qwen2.5-coder:7b", timeout=120.0, connect_timeout=10.0)
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    p.chat([Message(role="user", content="hi")])
+    assert seen_timeouts and seen_timeouts[0] >= 120.0
+
+
+
 
 
 

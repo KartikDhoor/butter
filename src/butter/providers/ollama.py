@@ -189,7 +189,8 @@ class OllamaProvider:
         try:
             if on_stage is not None:
                 on_stage("reading prompt")
-            with urllib.request.urlopen(req, timeout=self.connect_timeout) as resp:
+            req_timeout = max(self.timeout, self.first_token_timeout)
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 raw_sock = getattr(getattr(resp, "fp", None), "raw", None)
                 sock_obj = getattr(raw_sock, "_sock", None)
                 has_real_sock = isinstance(sock_obj, socket.socket)
