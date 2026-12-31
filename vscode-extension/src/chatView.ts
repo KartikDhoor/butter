@@ -578,10 +578,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     padding: 4px 12px;
     font-size: 11px;
     color: var(--vscode-descriptionForeground);
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
   }
   .stage-bar.open { display: flex; }
+  .stage-bar .spinner { margin-top: 2px; }
+  .stage-warn { color: var(--vscode-editorWarning-foreground); font-weight: 500; }
   .conn-dot {
     width: 8px;
     height: 8px;
@@ -594,6 +596,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .conn-dot.err { background: var(--vscode-errorForeground); }
   .plan-box {
     flex-shrink: 0;
+    max-width: 100%;
+    overflow: hidden;
     border: 1px solid var(--vscode-panel-border);
     border-radius: 6px;
     background: var(--vscode-editorWidget-background);
@@ -622,16 +626,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     background: var(--vscode-testing-iconPassed);
     transition: width 0.2s ease;
   }
-  .plan-step { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; line-height: 1.35; overflow-wrap: anywhere; }
-  .plan-step-row { display: flex; gap: 6px; align-items: center; }
+  .plan-step { display: flex; flex-direction: column; gap: 2px; padding: 2px 0; line-height: 1.35; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+  .plan-step-row { display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
   .plan-step.pending { color: var(--vscode-descriptionForeground); }
   .plan-step.active { color: var(--vscode-foreground); font-weight: 600; }
   .plan-step.done { color: var(--vscode-testing-iconPassed); }
   .plan-step.failed { color: var(--vscode-errorForeground); }
-  .step-tools { margin-left: 18px; border: none; padding: 2px 0; background: transparent; font-size: 11px; }
+  .step-tools { width: auto; max-width: 100%; overflow: hidden; margin-left: 18px; border: none; padding: 2px 0; background: transparent; font-size: 11px; }
   .step-tools > summary { color: var(--vscode-descriptionForeground); font-weight: 400; font-size: 11px; }
   .tool-row {
     flex-shrink: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
     border: 1px solid var(--vscode-panel-border);
     border-radius: 6px;
     padding: 4px 8px;
@@ -1228,7 +1235,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div id="pendingBar" class="pending-bar"></div>
   <div id="busyBar" class="stage-bar" aria-live="polite">
     <span class="spinner" aria-hidden="true"></span>
-    <span id="stageText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Thinking...</span>
+    <span id="stageText" style="min-width:0;flex:1;white-space:normal;overflow-wrap:anywhere;line-height:1.35;">Thinking...</span>
   </div>
   <div class="input-wrap">
     <div id="ctxPopover" class="ctx-popover"></div>
@@ -1703,8 +1710,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (!taskRunning) return;
       const elapsed = Math.floor((Date.now() - busyStartedAt) / 1000);
       const idle = Math.floor((Date.now() - lastEventAt) / 1000);
-      const warn = idle >= 45 ? ' · slow response, Stop to cancel' : '';
-      stageText.textContent = baseStageLabel + ' (' + elapsed + 's)' + warn;
+      stageText.textContent = '';
+      const main = document.createElement('span');
+      main.textContent = baseStageLabel + ' (' + elapsed + 's)';
+      stageText.appendChild(main);
+      if (idle >= 30) {
+        const warn = document.createElement('span');
+        warn.className = 'stage-warn';
+        warn.textContent = ' · No activity for ' + idle + 's (may be stuck — click Stop to cancel)';
+        stageText.appendChild(warn);
+      }
     }
 
     const sendSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>';
@@ -2831,6 +2846,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type !== 'serveEvent') return;
+      if (taskRunning) {
+        lastEventAt = Date.now();
+      }
       if (m.event === 'baselines_updated' && m.data && Array.isArray(m.data.entries)) {
         renderPendingBar(m.data.entries);
         return;
@@ -2839,12 +2857,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         isPlanRun = true;
         lastPlanSteps = m.data.steps;
         renderPlanCard();
+        if (activeStepIdx >= 0 && lastPlanSteps[activeStepIdx]) {
+          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + (lastPlanSteps[activeStepIdx].text || 'Working');
+          updateBusyLabel();
+        }
         scrollToBottomIfPinned(false);
         return;
       }
       if (m.event === 'context_notice' && m.data.message) {
         const msgStr = String(m.data.message);
-        if (isPlanRun && (msgStr.indexOf('[plan] ') === 0 || msgStr.indexOf('[research] ') === 0) && (msgStr.indexOf('steps queued') >= 0 || msgStr.indexOf('Step ') >= 0)) {
+        if ((msgStr.indexOf('[plan] ') === 0 || msgStr.indexOf('[research] ') === 0) && (msgStr.indexOf('steps queued') >= 0 || msgStr.indexOf('Step ') >= 0)) {
           return;
         }
         const empOrSplash = log.querySelector('.empty-box, .splash-box');
@@ -3001,6 +3023,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (isPlanRun) {
           planCopyParts.push('[' + m.data.name + ']\\n' + outText);
         }
+        if (isPlanRun && activeStepIdx >= 0 && lastPlanSteps[activeStepIdx]) {
+          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + (lastPlanSteps[activeStepIdx].text || 'Working');
+        } else {
+          baseStageLabel = 'Working · ' + (modelPickBtn.title || '');
+        }
+        updateBusyLabel();
       } else if (m.event === 'auto_review_needed' && Array.isArray(m.data.files)) {
         const box = document.createElement('div');
         box.className = 'perm';
