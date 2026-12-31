@@ -318,6 +318,18 @@ def test_b3_path_escape_suggests_relative_on_similar_root(tmp_path: Path) -> Non
     assert "use paths relative to the workspace root" in rt
 
 
+def test_b5_write_file_adds_shortening_note(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    wf = WriteFileTool(guard)
+    target = tmp_path / "long.py"
+    target.write_text("\n".join(f"x{i} = {i}" for i in range(20)) + "\n", encoding="utf-8")
+
+    res = wf.execute({"path": "long.py", "content": "x0 = 0\n"})
+    assert res.ok
+    assert "replaced 20 lines with 1" in res.output
+
+
+
 
 
 

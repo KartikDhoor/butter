@@ -769,11 +769,17 @@ class WriteFileTool(Tool):
 
         self.backup_store.record_write(backup_entry, target)
         READ_STAMPS.record_content(target, final_content)
+        short_note = ""
+        if existing_raw is not None:
+            old_line_count = len(existing_raw.splitlines())
+            new_line_count = len(final_content.splitlines())
+            if old_line_count >= 10 and new_line_count < (old_line_count / 2):
+                short_note = f" (replaced {old_line_count} lines with {new_line_count})"
         return ToolResult(
             ok=True,
             output=(
                 f"Wrote {relpath} ({len(content)} chars, "
-                f"backup #{backup_entry.id})."
+                f"backup #{backup_entry.id}).{short_note}"
             ),
             changed_files=[relpath],
         )
