@@ -134,3 +134,21 @@ def test_hunk_reject_last_after_nearby_user_edit(tmp_path: Path) -> None:
     assert "line_17_USER_EDIT\n" in final_txt
     assert "line_20\n" in final_txt
     assert len(compute_hunks("a\n", "b\n")) == 1
+
+
+def test_edit_file_empty_old_text_populates_and_appends(tmp_path: Path) -> None:
+    from butter.permissions import WorkspaceGuard
+    from butter.tools.fs_write import EditFileTool
+
+    target = tmp_path / "ops.py"
+    target.write_text("", encoding="utf-8")
+    tool = EditFileTool(guard=WorkspaceGuard(tmp_path))
+
+    res1 = tool.execute({"path": "ops.py", "old_text": "", "new_text": "def a():\n    return 1\n"})
+    assert res1.ok is True
+    assert "def a():" in target.read_text(encoding="utf-8")
+
+    res2 = tool.execute({"path": "ops.py", "old_text": "", "new_text": "def b():\n    return 2\n"})
+    assert res2.ok is True
+    txt = target.read_text(encoding="utf-8")
+    assert "def a():" in txt and "def b():" in txt

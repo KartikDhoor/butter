@@ -761,12 +761,20 @@ class EditFileTool(Tool):
         if target.is_dir():
             return f"edit_file({relpath}): path is a directory"
         if not old_text:
-            if insert_line is None:
-                return f"edit_file({relpath}): old_text is empty"
             current_text = _read_text_preserving_newlines(target)
-            updated, err = _apply_insert_line(current_text, insert_line, new_text)
-            if err is not None or updated is None:
-                return f"edit_file({relpath}): {err}"
+            if insert_line is None:
+                if not new_text:
+                    return f"edit_file({relpath}): old_text and new_text are both empty"
+                if not current_text.strip():
+                    updated = new_text
+                else:
+                    sep = "" if current_text.endswith("\n") else "\n"
+                    updated = current_text + sep + new_text
+            else:
+                updated_opt, err = _apply_insert_line(current_text, insert_line, new_text)
+                if err is not None or updated_opt is None:
+                    return f"edit_file({relpath}): {err}"
+                updated = updated_opt
             body = _render_unified_diff(relpath, current_text, updated)
             return f"On disk: modified {_mtime_label(target)}\n{body}"
         body = self._preview_with_target(target, relpath, old_text, new_text)
@@ -787,13 +795,12 @@ class EditFileTool(Tool):
                 ok=False,
                 output=f"Path is a directory, not a file: '{path_str}'",
             )
-        if not old_text and insert_line is None:
+        if not old_text and insert_line is None and not new_text:
             return ToolResult(
                 ok=False,
                 output=(
-                    "old_text must be non-empty (or pass insert_line=1 to insert at the top). "
-                    "To insert with old_text, anchor old_text on an existing line and include "
-                    "it in new_text."
+                    "old_text and new_text cannot both be empty "
+                    "(or pass insert_line=1 to insert at the top)."
                 ),
             )
 
@@ -810,6 +817,12 @@ class EditFileTool(Tool):
             if insert_err is not None or inserted_text is None:
                 return ToolResult(ok=False, output=insert_err or "Invalid insert_line.")
             updated_text = inserted_text
+        elif not old_text:
+            if not current_text.strip():
+                updated_text = new_text
+            else:
+                sep = "" if current_text.endswith("\n") else "\n"
+                updated_text = current_text + sep + new_text
         else:
             resolution = resolve_edit_text(
                 current_text, old_text, new_text, self.fuzzy_threshold
