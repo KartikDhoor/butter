@@ -101,7 +101,7 @@ def resolve_model_profile(
 def detect_runtime_preflight(workspace_root: Path) -> str:
     """Probe available CLI runtimes once and render a compact ``<runtime>`` block."""
     parts: list[str] = [
-        f"workspace={workspace_root.as_posix()} (use paths relative to the workspace root)"
+        "Use paths relative to the workspace (for example src/app.py). Never use absolute paths."
     ]
     py_exe = "python" if shutil.which("python") else (
         "python3" if shutil.which("python3") else Path(sys.executable).name
@@ -160,7 +160,7 @@ def needs_plan(prompt: str) -> bool:
 
 
 def filter_plan_steps(raw_steps: list[str]) -> list[str]:
-    """Keep only actionable steps (verb + file/command target); drop prose closers."""
+    """Keep only actionable steps (verb + file/command target); drop prose/code-only steps."""
     kept: list[str] = []
     for raw in raw_steps:
         s = raw.strip().rstrip(".")
@@ -175,9 +175,36 @@ def filter_plan_steps(raw_steps: list[str]) -> list[str]:
             re.search(r"[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css)\b", s)
             or re.search(r"\b(pytest|unittest|python|npm|npx|node|pip|git|mkdir)\b", low)
         )
-        if has_verb and (has_target or len(words) <= 8):
+        if not has_target and "`" in s:
+            continue
+        if has_verb and (has_target or len(words) <= 6):
             kept.append(raw.strip())
     return kept
+
+
+def plan_missing_verify_step(prompt: str, steps: list[str]) -> bool:
+    """Return True if prompt asks to run/test/fix but no step runs a command."""
+    p_low = prompt.lower()
+    wants_verify = bool(re.search(r"\b(run|test|tests|pytest|unittest|fix)\b", p_low))
+    if not wants_verify:
+        return False
+    has_cmd_step = any(
+        re.search(r"\b(run|test|pytest|unittest|python|npm|npx|node)\b", st.lower())
+        for st in steps
+    )
+    return not has_cmd_step
+
+
+def looks_like_multistep(prompt: str) -> bool:
+    """Return True if a prompt appears to ask for 2+ distinct actions."""
+    low = prompt.lower()
+    verbs = set(
+        re.findall(
+            r"\b(create|write|edit|update|fix|test|run|install|build)\b",
+            low,
+        )
+    )
+    return len(verbs) >= 2
 
 
 def extract_exports(target: Path) -> list[str]:
@@ -296,10 +323,14 @@ def _summary_contradicts_facts(
         if not any(phrase in c.lower() for c in known_cmds):
             return True
 
-    # Check if summary contradicts last command pass/fail state
+    # Check if summary contradicts last command pass/fail state or claims runs when none happened
+    s_low = s.lower()
+    if not commands_run and re.search(
+        r"\b(ran |tested|all tests pass|pytest|unittest|exit code)\b", s_low
+    ):
+        return True
     if commands_run:
         last_ok = int(commands_run[-1].get("exit_code", 1)) == 0
-        s_low = s.lower()
         claims_fail = bool(re.search(r"\b(failed|failing|did not pass|errors?)\b", s_low))
         claims_pass = bool(re.search(r"\b(passed|all tests pass|succeeded)\b", s_low))
         if last_ok and claims_fail and not claims_pass:

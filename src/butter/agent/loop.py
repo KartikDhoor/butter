@@ -89,6 +89,7 @@ class AgentConfig:
     memory_soft_cap: int = 200
     skip_post_tool_summary: bool = False
     heartbeat_interval_s: float = 1.5
+    allowed_existing_write_files: set[str] | None = None
 
 
 @dataclass
@@ -815,9 +816,11 @@ class Agent:
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
+        used_web_in_run = False
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
+            recall_count_this_turn = 0
             if cancel_event and cancel_event.is_set():
                 return self._finish(
                     text="Cancelled.",
@@ -1046,14 +1049,25 @@ class Agent:
                             "i cannot help with that",
                             "i can't help with that",
                             "i am unable to",
+                            "i apologize, but i'm not able",
+                            "i need more information",
+                            "please provide",
                         )
                     )
                 ):
                     refusal_nudges += 1
+                    nudge_text = (
+                        (
+                            "Use the tool results above to answer the user's question "
+                            "and name the source."
+                        )
+                        if total_tool_calls > 0
+                        else "Continue the current step using the tools."
+                    )
                     self._record(
                         Message(
                             role="user",
-                            content="Continue the current step using the tools.",
+                            content=nudge_text,
                         )
                     )
                     continue
@@ -1167,6 +1181,57 @@ class Agent:
                             ),
                         )
                     elif (
+                        call.name == "memory"
+                        and str(call.arguments.get("operation", "")).strip() == "recall"
+                        and recall_count_this_turn >= 1
+                    ):
+                        result = ToolResult(
+                            ok=False,
+                            output=(
+                                "Only one memory recall is allowed per turn; "
+                                "use the recalled facts above."
+                            ),
+                        )
+                        self._emit(ToolFinished(call=call, result=result))
+                    elif (
+                        is_remember
+                        and used_web_in_run
+                        and not any(
+                            kw in user_prompt.lower()
+                            for kw in ("remember", "save to memory", "save this fact", "save fact")
+                        )
+                    ):
+                        result = ToolResult(
+                            ok=False,
+                            output=(
+                                "Do not save web-derived facts to memory automatically; "
+                                "only save when the user explicitly asks."
+                            ),
+                        )
+                        self._emit(ToolFinished(call=call, result=result))
+                    elif (
+                        self.config.allowed_existing_write_files is not None
+                        and call.name in ("write_file", "edit_file")
+                        and isinstance(call.arguments.get("path"), str)
+                    ):
+                        target_chk = (self.workspace_root / str(call.arguments["path"])).resolve()
+                        if (
+                            target_chk.exists()
+                            and target_chk.name not in self.config.allowed_existing_write_files
+                        ):
+                            allowed_s = ", ".join(sorted(self.config.allowed_existing_write_files))
+                            result = ToolResult(
+                                ok=False,
+                                output=(
+                                    f"This step is for {allowed_s}; "
+                                    f"{target_chk.name} was not part of it."
+                                ),
+                            )
+                            self._emit(ToolFinished(call=call, result=result))
+                        else:
+                            t_tool_start = time.perf_counter()
+                            result = self.executor.run(call)
+                    elif (
                         _is_length_finish_reason(chat_response.finish_reason)
                         and call.name in ("write_file", "edit_file", "run_command")
                     ):
@@ -1230,6 +1295,13 @@ class Agent:
                             t_tool_start = time.perf_counter()
                             result = self.executor.run(call)
                             t_tool_ms = int((time.perf_counter() - t_tool_start) * 1000)
+                            if call.name in ("web_search", "fetch_url") and result.ok:
+                                used_web_in_run = True
+                            if (
+                                call.name == "memory"
+                                and str(call.arguments.get("operation", "")).strip() == "recall"
+                            ):
+                                recall_count_this_turn += 1
                             if (
                                 call.name in ("write_file", "edit_file")
                                 and result.ok

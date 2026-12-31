@@ -267,6 +267,27 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         } catch {
           webviewView.webview.postMessage({ type: "tools", tools: [], mcp_hint: "" });
         }
+      } else if (msg.type === "listMemory") {
+        try {
+          const res = await this.client.getMemory();
+          webviewView.webview.postMessage({
+            type: "memory",
+            entries: res.facts ?? [],
+          });
+        } catch {
+          webviewView.webview.postMessage({ type: "memory", entries: [] });
+        }
+      } else if (msg.type === "deleteMemory" && typeof msg.id === "string") {
+        try {
+          await this.client.deleteMemory(msg.id);
+          const res = await this.client.getMemory();
+          webviewView.webview.postMessage({
+            type: "memory",
+            entries: res.facts ?? [],
+          });
+        } catch {
+          // Ignore
+        }
       } else if (msg.type === "saveMode" && typeof msg.mode === "object" && msg.mode !== null) {
         try {
           const m = msg.mode as Record<string, unknown>;
@@ -1120,6 +1141,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <pre id="mcpSnippet" style="background:var(--vscode-editor-background);padding:6px;border-radius:4px;border:1px solid var(--vscode-panel-border);font-size:11px;"></pre>
       <button type="button" class="btn btn-copy" id="copyMcpBtn" style="align-self:flex-start;">Copy MCP Config</button>
     </div>
+    <strong style="margin-top:8px;">Project Memory</strong>
+    <div id="memoryList" class="rule-meta">Loading memory...</div>
   </div>
   <div id="historyPanel">
     <div class="page-hdr">
@@ -2133,6 +2156,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.className = 'user-msg';
       div.textContent = p;
       log.appendChild(div);
+      if (modeSel && modeSel.value === 'chat') {
+        const lowerP = p.toLowerCase();
+        const verbs = ['create', 'write', 'add', 'edit', 'update', 'fix', 'test', 'run', 'pytest', 'unittest', 'build', 'install'];
+        let hits = 0;
+        for (const v of verbs) {
+          if (new RegExp('\\b' + v + '\\b').test(lowerP)) hits++;
+        }
+        if (hits >= 2 || (lowerP.indexOf(' and ') >= 0 && hits >= 1 && (lowerP.indexOf('.py') >= 0 || lowerP.indexOf('.ts') >= 0 || lowerP.indexOf('.js') >= 0))) {
+          const tip = document.createElement('div');
+          tip.className = 'notice';
+          tip.textContent = 'Tip: This looks like a multi-step task. Use Plan mode?';
+          log.appendChild(tip);
+        }
+      }
       scrollToBottomIfPinned(true);
       baseStageLabel = currentWorkMode + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       setTaskRunning(true);
@@ -2389,6 +2426,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       showPage('cmdPanel');
       if (cmdPanel.classList.contains('open')) {
         vscode.postMessage({ type: 'listTools' });
+        vscode.postMessage({ type: 'listMemory' });
       }
     };
     for (const btn of cmdPanel.querySelectorAll('[data-cmd]')) {
@@ -2793,6 +2831,37 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         return;
       }
+      if (m.type === 'memory' && Array.isArray(m.entries)) {
+        const ml = document.getElementById('memoryList');
+        if (ml) {
+          ml.innerHTML = '';
+          if (m.entries.length === 0) {
+            ml.textContent = 'No project memory facts saved.';
+          } else {
+            for (const entry of m.entries) {
+              const row = document.createElement('div');
+              row.className = 'rule-row';
+              const txt = document.createElement('span');
+              txt.className = 'rule-meta';
+              txt.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+              const tagsStr = Array.isArray(entry.tags) && entry.tags.length ? ' [' + entry.tags.join(', ') + ']' : '';
+              txt.textContent = (entry.text || '') + tagsStr;
+              txt.title = entry.text || '';
+              const del = document.createElement('button');
+              del.type = 'button';
+              del.className = 'btn btn-copy';
+              del.textContent = 'Delete';
+              del.onclick = () => {
+                vscode.postMessage({ type: 'deleteMemory', id: entry.id });
+              };
+              row.appendChild(txt);
+              row.appendChild(del);
+              ml.appendChild(row);
+            }
+          }
+        }
+        return;
+      }
       if (m.type === 'modes' && Array.isArray(m.modes)) {
         cachedModes = m.modes;
         if (modesList) {
@@ -3006,7 +3075,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         lastPlanSteps = m.data.steps;
         renderPlanCard();
         if (activeStepIdx >= 0 && lastPlanSteps[activeStepIdx]) {
-          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + (lastPlanSteps[activeStepIdx].text || 'Working');
+          const st = lastPlanSteps[activeStepIdx];
+          if (st.is_overview || (st.text || '').toLowerCase().indexOf('final overview') === 0) {
+            baseStageLabel = 'Final overview';
+          } else {
+            const actionCount = lastPlanSteps.filter((s) => !s.is_overview).length || lastPlanSteps.length;
+            const stepNum = Math.min(activeStepIdx + 1, actionCount);
+            baseStageLabel = 'Step ' + stepNum + '/' + actionCount + ' · ' + (st.text || 'Working');
+          }
           updateBusyLabel();
         }
         scrollToBottomIfPinned(false);

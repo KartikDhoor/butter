@@ -317,7 +317,8 @@ def test_b3_path_escape_suggests_relative_on_similar_root(tmp_path: Path) -> Non
     assert 'Did you mean "string_ops.py"?' in str(exc_info.value)
 
     rt = detect_runtime_preflight(ws)
-    assert "use paths relative to the workspace root" in rt
+    assert "Use paths relative to the workspace" in rt
+    assert str(ws) not in rt
 
 
 def test_b5_write_file_adds_shortening_note(tmp_path: Path) -> None:
@@ -422,7 +423,10 @@ def test_item5_duplicate_run_command_and_refusal_nudge(tmp_path: Path) -> None:
     tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
     assert any("Already run; no files changed since" in t for t in tool_msgs)
     user_msgs = [m.content for m in agent.messages if m.role == "user"]
-    assert "Continue the current step using the tools." in user_msgs
+    assert (
+        "Use the tool results above to answer the user's question and name the source."
+        in user_msgs
+    )
 
 
 def test_item2_baseline_accept_reject_syncs_hunks_and_counts(tmp_path: Path) -> None:

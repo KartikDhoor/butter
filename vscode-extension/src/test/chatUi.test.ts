@@ -90,5 +90,14 @@ test("Cloud custom modes show cloud badge and block run when API key is missing"
   assert.ok(html.includes("needs ' + ci.missingKey + ' API key"));
 });
 
+test("Memory list, Final overview label, and multi-step Chat tip are present", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes('id="memoryList"'));
+  assert.ok(html.includes("deleteMemory"));
+  assert.ok(html.includes("Final overview"));
+  assert.ok(html.includes("Tip: This looks like a multi-step task. Use Plan mode?"));
+});
+
+
 
 

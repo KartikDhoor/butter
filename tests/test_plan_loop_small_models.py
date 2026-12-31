@@ -172,3 +172,264 @@ def test_planner_prompt_has_no_stale_example_and_supports_no_plan() -> None:
     assert "Create string_ops.py with reverse_str" not in cli_src
     assert "NO_PLAN_NEEDED" in cli_src
 
+
+def test_filter_plan_steps_drops_code_only_and_detects_missing_verify() -> None:
+    from butter.agent.profiles import filter_plan_steps, plan_missing_verify_step
+
+    steps = filter_plan_steps([
+        "Create calc.py with add(a, b)",
+        "Write `print(5/0)`",
+        "Run pytest on tests/",
+    ])
+    assert steps == ["Create calc.py with add(a, b)", "Run pytest on tests/"]
+    assert plan_missing_verify_step("Create calc.py and run pytest", ["Create calc.py"]) is True
+    assert plan_missing_verify_step("Create calc.py and run pytest", steps) is False
+
+
+def test_plan_scope_guard_blocks_unrelated_existing_file(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.registry import ToolRegistry
+
+    (tmp_path / "hello.py").write_text("print('hi')\n", encoding="utf-8")
+
+    class _ScopeProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={"path": "hello.py", "content": "x = 1\n"},
+                            ),
+                            ToolCall(
+                                id="2",
+                                name="write_file",
+                                arguments={"path": "new_file.py", "content": "y = 2\n"},
+                            ),
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Done."))
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    cfg = AgentConfig(max_turns=4, allowed_existing_write_files={"broken.py"})
+    agent = Agent(provider=_ScopeProvider(), executor=exe, config=cfg)  # type: ignore[arg-type]
+    agent.run("Fix broken.py")
+    tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
+    assert any("This step is for broken.py; hello.py was not part of it." in t for t in tool_msgs)
+    assert (tmp_path / "hello.py").read_text(encoding="utf-8") == "print('hi')\n"
+    assert (tmp_path / "new_file.py").exists()
+
+
+def test_web_search_ranks_official_above_social() -> None:
+    from butter.search_backend import SearchResult
+    from butter.tools.web_search import WebSearchTool
+
+    class _FakeSearchBackend:
+        def search(self, query: str, max_results: int = 5) -> list[SearchResult]:
+            return [
+                SearchResult(
+                    title="Quora answer",
+                    url="https://www.quora.com/what-is-python",
+                    snippet="old",
+                ),
+                SearchResult(
+                    title="Python Docs",
+                    url="https://docs.python.org/3/",
+                    snippet="official 2026-01-01",
+                ),
+            ]
+
+    tool = WebSearchTool(backend=_FakeSearchBackend())  # type: ignore[arg-type]
+    res = tool.execute({"query": "python docs"})
+    assert res.ok
+    assert res.output.index("docs.python.org") < res.output.index("quora.com")
+    assert "[docs.python.org · 2026-01-01]" in res.output
+
+
+def test_memory_recall_limit_and_web_save_block(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.memory.store import MarkdownMemoryStore
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.search_backend import SearchResult
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.memory import MemoryTool
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.web_search import WebSearchTool
+
+    class _FakeSearchBackend:
+        def search(self, query: str, max_results: int = 5) -> list[SearchResult]:
+            return [SearchResult(title="Py", url="https://python.org", snippet="3.13")]
+
+    class _MemProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="memory",
+                                arguments={"operation": "recall", "query": "py"},
+                            ),
+                            ToolCall(
+                                id="2",
+                                name="memory",
+                                arguments={"operation": "recall", "query": "py"},
+                            ),
+                            ToolCall(
+                                id="3",
+                                name="web_search",
+                                arguments={"query": "python"},
+                            ),
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="4",
+                                name="memory",
+                                arguments={
+                                    "operation": "remember",
+                                    "text": "Python 3.13 is latest.",
+                                },
+                            ),
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Done."))
+
+    ws = WebSearchTool(backend=_FakeSearchBackend())  # type: ignore[arg-type]
+    store = MarkdownMemoryStore(tmp_path)
+    reg = ToolRegistry()
+    reg.register(MemoryTool(store))
+    reg.register(ws)
+    guard = WorkspaceGuard(tmp_path)
+    exe = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+        prompt_fn=lambda _req: "y",
+    )
+    agent = Agent(provider=_MemProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    agent.run("What is the latest python version?")
+    tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
+    assert any("Only one memory recall is allowed per turn" in t for t in tool_msgs)
+    assert any("Do not save web-derived facts to memory automatically" in t for t in tool_msgs)
+
+
+def test_refusal_nudge_after_tool_results(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.read_tools import ListFilesTool
+    from butter.tools.registry import ToolRegistry
+
+    class _RefusalProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(id="1", name="list_files", arguments={"path": "."})
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="I apologize, but I'm not able to assist with that.",
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="Here are the files from list_files.")
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_RefusalProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    out = agent.run("List files")
+    assert "Here are the files" in out.text
+    assert any(
+        m.role == "user"
+        and "Use the tool results above to answer the user's question" in m.content
+        for m in agent.messages
+    )
+
+
+def test_serve_state_resets_turn_tracking_on_start_task(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from butter.serve import ServeState
+    from butter.ui.events import EventBus
+
+    fake_agent = SimpleNamespace(
+        workspace_root=tmp_path,
+        event_bus=EventBus(),
+        executor=SimpleNamespace(
+            guard=None,
+            policy=SimpleNamespace(mode="trusted"),
+            prompt_fn=None,
+        ),
+    )
+    st = ServeState(fake_agent, task_runner=lambda *a, **kw: None)
+    st._turn_changed_files = ["old.py"]
+    st._turn_tool_names = ["write_file"]
+    st.start_task(prompt="hi")
+    assert st._turn_changed_files == []
+    assert st._turn_tool_names == []
+
+
+

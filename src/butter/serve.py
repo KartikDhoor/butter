@@ -886,6 +886,9 @@ class ServeState:
                 return False
             self._task_running = True
             self._last_prompt = prompt
+            self._turn_changed_files = []
+            self._turn_tool_names = []
+            self._turn_message_id = secrets.token_hex(6)
             cancel_ev = threading.Event()
             self._cancel_event = cancel_ev
 
@@ -1141,6 +1144,20 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/tools":
                 self._send_json(HTTPStatus.OK, state.list_tools_info())
                 return
+            if self.path == "/memory":
+                from butter.memory import MarkdownMemoryStore
+
+                mstore = MarkdownMemoryStore(state.agent.workspace_root)
+                facts = [
+                    {
+                        "id": str(f.id),
+                        "text": f.text,
+                        "tags": list(getattr(f, "tags", ()) or ()),
+                    }
+                    for f in mstore.list()
+                ]
+                self._send_json(HTTPStatus.OK, {"facts": facts})
+                return
             if self.path == "/baselines":
                 self._send_json(HTTPStatus.OK, {"entries": state.list_baselines()})
                 return
@@ -1377,6 +1394,22 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 res = bstore.reject_hunk(str(body.get("path", "")), str(body.get("hunk_id", "")))
                 state.emit_custom_event("baselines_updated", {"entries": state.list_baselines()})
                 self._send_json(HTTPStatus.OK, res)
+                return
+            if self.path == "/memory/delete":
+                from butter.memory import MarkdownMemoryStore
+
+                fid_raw = str(body.get("id", "")).strip()
+                if not fid_raw:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing id"})
+                    return
+                try:
+                    fid = int(fid_raw)
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid id"})
+                    return
+                mstore = MarkdownMemoryStore(state.agent.workspace_root)
+                ok_del = mstore.delete(fid)
+                self._send_json(HTTPStatus.OK, {"ok": bool(ok_del)})
                 return
             if self.path == "/rules":
                 try:

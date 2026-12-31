@@ -40,6 +40,23 @@ class ButterConfig:
     offline: bool = False
     no_web: bool = False
     search_backend: str = ""
+    search_boost_domains: tuple[str, ...] = (
+        "python.org",
+        "docs.",
+        "pypi.org",
+        "npmjs.com",
+        "github.com",
+        "developer.mozilla.org",
+        "readthedocs.io",
+        "stackoverflow.com",
+    )
+    search_demote_domains: tuple[str, ...] = (
+        "facebook.com",
+        "instagram.com",
+        "tiktok.com",
+        "pinterest.com",
+        "quora.com",
+    )
     tavily_api_key: str = ""
     exa_api_key: str = ""
     memory_inject: bool = True

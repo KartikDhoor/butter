@@ -245,6 +245,14 @@ export class ButterServeClient {
     return this.requestJson("POST", "/key", { provider, secret });
   }
 
+  getMemory(): Promise<{ facts?: Array<{ id: string; text: string; tags?: string[] }> }> {
+    return this.requestJson("GET", "/memory");
+  }
+
+  deleteMemory(id: string): Promise<{ ok?: boolean }> {
+    return this.requestJson("POST", "/memory/delete", { id });
+  }
+
   subscribeEvents(onEvent: (ev: ServeEvent) => void, onError?: (err: Error) => void): () => void {
     let closed = false;
     let activeReq: http.ClientRequest | undefined;

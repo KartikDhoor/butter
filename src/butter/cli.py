@@ -5222,6 +5222,38 @@ def main(argv: list[str] | None = None) -> int:
                         steps = steps[: (4 if is_research else 5)]
                         if not is_research and steps:
                             steps = filter_plan_steps(steps)
+                    if not is_research and steps:
+                        from butter.agent.profiles import plan_missing_verify_step
+
+                        if plan_missing_verify_step(prompt, steps):
+                            revise_prompt = (
+                                "Your plan missed running/testing/fixing. Output updated "
+                                "numbered steps that include running and fixing:\n"
+                                + "\n".join(f"{i+1}. {s}" for i, s in enumerate(steps))
+                                + f"\nTask: {prompt}"
+                            )
+                            try:
+                                rev_resp = agent.provider.chat(
+                                    messages=[Message(role="user", content=revise_prompt)],
+                                    tools=None,
+                                    cancel=cancel_ev,
+                                )
+                                rev_steps: list[str] = []
+                                for ln in (rev_resp.message.content or "").splitlines():
+                                    m = re.match(
+                                        r"^\s*(?:[-*]\s*)?(?:Step\s*)?\d+[.):]\s+(.+)$",
+                                        ln,
+                                        re.I,
+                                    )
+                                    if m and m.group(1).strip():
+                                        rev_steps.append(m.group(1).strip().strip("*").rstrip(":").strip())
+                                rev_steps = filter_plan_steps(rev_steps[:5])
+                                if rev_steps:
+                                    steps = rev_steps
+                            except Exception:
+                                pass
+                            if plan_missing_verify_step(prompt, steps):
+                                steps.append("Run and verify the code")
                 finally:
                     agent.event_bus.emit(ProviderCallFinished())
 
@@ -5398,11 +5430,23 @@ def main(argv: list[str] | None = None) -> int:
                                     "role": "worker",
                                 },
                             )
+                        mentioned_files = re.findall(
+                            r"[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md)\b", step_text
+                        )
+                        prev_allowed = getattr(agent.config, "allowed_existing_write_files", None)
+                        agent.config.allowed_existing_write_files = (
+                            {Path(mf).name for mf in mentioned_files}
+                            if mentioned_files
+                            else None
+                        )
                         try:
-                            step_res = agent.run(
-                                step_prompt,
-                                cancel_event=cancel_ev,
-                            )
+                            try:
+                                step_res = agent.run(
+                                    step_prompt,
+                                    cancel_event=cancel_ev,
+                                )
+                            finally:
+                                agent.config.allowed_existing_write_files = prev_allowed
                         except Exception as exc:
                             import traceback as _tb
 
@@ -5513,63 +5557,66 @@ def main(argv: list[str] | None = None) -> int:
                     ProviderCallStarted(label="Final overview & tool summary")
                 )
                 final_text = ""
-                if agent.audit_logger is not None:
-                    setattr(
-                        agent.audit_logger,
-                        "_trace_ctx",
-                        {
-                            "run_id": plan_run_id,
-                            "step": len(all_steps),
-                            "role": "reviewer",
-                        },
-                    )
-                try:
-                    rev_msgs = [Message(role="user", content=summary_prompt)]
-                    rev_est = agent.token_estimator.estimate_messages(
-                        rev_msgs,
-                        tools=None,
-                        model=getattr(agent.provider, "model", None) or agent.provider.name,
-                    )
-                    rev_t0 = time.perf_counter()
-                    final_resp = agent.provider.chat(
-                        messages=rev_msgs,
-                        tools=None,
-                        cancel=cancel_ev,
-                    )
-                    rev_ms = int((time.perf_counter() - rev_t0) * 1000)
+                if m_prof.tool_reliability != "high":
+                    final_text = ""
+                else:
                     if agent.audit_logger is not None:
-                        rm = getattr(final_resp, "metrics", None) or {}
-                        r_model = getattr(agent.provider, "model", None) or agent.provider.name
-                        r_ctx = rm.get("num_ctx", getattr(agent.provider, "num_ctx", None))
-                        agent.audit_logger.log_event(
-                            "provider_call",
+                        setattr(
+                            agent.audit_logger,
+                            "_trace_ctx",
                             {
                                 "run_id": plan_run_id,
                                 "step": len(all_steps),
                                 "role": "reviewer",
-                                "turn": 1,
-                                "model": r_model,
-                                "num_ctx": r_ctx,
-                                "num_messages": 1,
-                                "num_tools": 0,
-                                "est_prompt_tokens": rev_est,
-                                "ttfb_ms": rm.get("ttfb_ms"),
-                                "ttft_ms": rm.get("ttft_ms"),
-                                "total_ms": rm.get("total_ms", rev_ms),
-                                "load_duration": rm.get("load_duration"),
-                                "prompt_eval_count": rm.get("prompt_eval_count"),
-                                "prompt_eval_duration": rm.get("prompt_eval_duration"),
-                                "eval_count": rm.get("eval_count"),
-                                "eval_duration": rm.get("eval_duration"),
-                                "total_duration": rm.get("total_duration"),
-                                "done_reason": rm.get("done_reason", final_resp.finish_reason),
                             },
                         )
-                    final_text = (final_resp.message.content or "").strip()
-                except Exception:
-                    final_text = ""
-                finally:
-                    agent.event_bus.emit(ProviderCallFinished())
+                    try:
+                        rev_msgs = [Message(role="user", content=summary_prompt)]
+                        rev_est = agent.token_estimator.estimate_messages(
+                            rev_msgs,
+                            tools=None,
+                            model=getattr(agent.provider, "model", None) or agent.provider.name,
+                        )
+                        rev_t0 = time.perf_counter()
+                        final_resp = agent.provider.chat(
+                            messages=rev_msgs,
+                            tools=None,
+                            cancel=cancel_ev,
+                        )
+                        rev_ms = int((time.perf_counter() - rev_t0) * 1000)
+                        if agent.audit_logger is not None:
+                            rm = getattr(final_resp, "metrics", None) or {}
+                            r_model = getattr(agent.provider, "model", None) or agent.provider.name
+                            r_ctx = rm.get("num_ctx", getattr(agent.provider, "num_ctx", None))
+                            agent.audit_logger.log_event(
+                                "provider_call",
+                                {
+                                    "run_id": plan_run_id,
+                                    "step": len(all_steps),
+                                    "role": "reviewer",
+                                    "turn": 1,
+                                    "model": r_model,
+                                    "num_ctx": r_ctx,
+                                    "num_messages": 1,
+                                    "num_tools": 0,
+                                    "est_prompt_tokens": rev_est,
+                                    "ttfb_ms": rm.get("ttfb_ms"),
+                                    "ttft_ms": rm.get("ttft_ms"),
+                                    "total_ms": rm.get("total_ms", rev_ms),
+                                    "load_duration": rm.get("load_duration"),
+                                    "prompt_eval_count": rm.get("prompt_eval_count"),
+                                    "prompt_eval_duration": rm.get("prompt_eval_duration"),
+                                    "eval_count": rm.get("eval_count"),
+                                    "eval_duration": rm.get("eval_duration"),
+                                    "total_duration": rm.get("total_duration"),
+                                    "done_reason": rm.get("done_reason", final_resp.finish_reason),
+                                },
+                            )
+                        final_text = (final_resp.message.content or "").strip()
+                    except Exception:
+                        final_text = ""
+                    finally:
+                        agent.event_bus.emit(ProviderCallFinished())
                 statuses[-1] = "done"
                 from butter.agent.profiles import build_fact_report
 
