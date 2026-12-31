@@ -410,6 +410,10 @@ class RepairLadder:
             )
         if name == "re_apply":
             return "Suggested next step: re-apply the edit now that the file was re-read."
+        if name == "fix_line":
+            path = self._resolve(args.get("path"))
+            if path is not None and not path.exists():
+                return "Suggested next step: Re-issue write_file with the fixed line."
         suggestion = _STATIC_SUGGEST.get(
             name, NEXT_ACTIONS.get(error_class, "")
         )

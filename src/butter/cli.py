@@ -5192,8 +5192,11 @@ def main(argv: list[str] | None = None) -> int:
                             or ["(no output)"]
                         )[0][:140]
                         serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
-                        for fp in getattr(ev.result, "changed_files", ()) or ():
-                            state_tracker.record_write(fp, created=ev.call.name == "write_file")
+                        if ev.result.ok:
+                            for fp in getattr(ev.result, "changed_files", ()) or ():
+                                state_tracker.record_write(
+                                    fp, created=ev.call.name == "write_file"
+                                )
                         if ev.call.name == "run_command":
                             cmd_str = str((ev.call.arguments or {}).get("command", ""))[:60]
                             out_txt = str(ev.result.output or "")
