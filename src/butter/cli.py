@@ -5101,13 +5101,13 @@ def main(argv: list[str] | None = None) -> int:
 
                 import re
 
+                from butter.agent.profiles import filter_plan_steps, needs_plan
                 from butter.core import Message
                 from butter.ui.events import (
                     ProviderCallFinished,
                     ProviderCallStarted,
                     TaskFinished,
                 )
-                from butter.agent.profiles import filter_plan_steps, needs_plan
                 from butter.ui.fullscreen import PlanUpdated
 
                 if not is_research and not needs_plan(prompt):
