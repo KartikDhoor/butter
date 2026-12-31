@@ -951,6 +951,20 @@ class EditFileTool(Tool):
                 return ToolResult(ok=False, output=insert_err or "Invalid insert_line.")
             updated_text = inserted_text
         elif not old_text:
+            non_blank_new = [ln.strip() for ln in new_text.splitlines() if ln.strip()]
+            cur_norm = "\n".join(ln.strip() for ln in current_text.splitlines())
+            head3 = "\n".join(non_blank_new[:3])
+            is_dup = (bool(new_text.strip()) and new_text.strip() in current_text) or (
+                len(non_blank_new) >= 3 and head3 in cur_norm
+            )
+            if is_dup:
+                return ToolResult(
+                    ok=False,
+                    output=(
+                        "This text is already in the file; use write_file to replace "
+                        "the whole file or edit_file with old_text"
+                    ),
+                )
             if not current_text.strip():
                 updated_text = new_text
             else:

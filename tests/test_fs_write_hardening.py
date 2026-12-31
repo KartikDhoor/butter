@@ -248,6 +248,33 @@ def test_a7_protected_git_and_butter_folders_blocked(tmp_path: Path) -> None:
     assert "protected" in re_b.output
 
 
+def test_a8_duplicate_append_refused_and_unique_append_allowed(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    ef = EditFileTool(guard)
+    target = tmp_path / "mod.py"
+    target.write_text("def a():\n    return 1\n\ndef b():\n    return 2\n", encoding="utf-8")
+
+    # Whole text already present
+    r1 = ef.execute({"path": "mod.py", "old_text": "", "new_text": "def a():\n    return 1"})
+    assert not r1.ok
+    assert "This text is already in the file;" in r1.output
+
+    # First 3 non-blank lines already present
+    r2 = ef.execute({
+        "path": "mod.py",
+        "old_text": "",
+        "new_text": "def a():\n    return 1\n\ndef b():\n    return 99",
+    })
+    assert not r2.ok
+    assert "This text is already in the file;" in r2.output
+
+    # New unique function appends normally
+    r3 = ef.execute({"path": "mod.py", "old_text": "", "new_text": "def c():\n    return 3\n"})
+    assert r3.ok
+    assert "def c():" in target.read_text(encoding="utf-8")
+
+
+
 
 
 
