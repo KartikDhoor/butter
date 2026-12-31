@@ -81,6 +81,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (msg.type === "stopTask") {
         await this.client.stopTask();
+      } else if (msg.type === "startServer") {
+        this.onEnsureServer?.();
+      } else if (msg.type === "viewLogs") {
+        await vscode.commands.executeCommand("workbench.action.output.show");
       } else if (msg.type === "retryTask") {
         await this.client.retryTask();
       } else if (msg.type === "openDiff") {
@@ -658,6 +662,34 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     flex-direction: column;
     gap: 8px;
   }
+  .splash-box, .empty-box {
+    flex-shrink: 0;
+    margin: auto 0;
+    padding: 12px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .skel-line {
+    height: 10px;
+    border-radius: 4px;
+    background: var(--vscode-panel-border);
+    opacity: 0.5;
+  }
+  .ex-prompt {
+    text-align: left;
+    background: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .ex-prompt:hover { background: var(--vscode-list-hoverBackground); }
   .scroll-bottom-btn {
     display: none;
     position: fixed;
@@ -1422,6 +1454,110 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     let fullPermConfirmed = false;
     let modelSearchQuery = '';
     const statusLine = document.getElementById('statusLine');
+    let connState = 'connecting';
+    let connTimeoutTimer = null;
+    let splashSteps = { server: 'active', ollama: 'pending', models: 'pending', ready: 'pending' };
+
+    function renderInitialSplash(errText, detailText) {
+      if (log.querySelector('.user-msg, .ai-msg, .plan-box')) return;
+      log.innerHTML = '';
+      if (connState === 'connected') {
+        const emp = document.createElement('div');
+        emp.className = 'empty-box';
+        emp.innerHTML = '<strong>Butter</strong><span class="rule-meta">Ask anything about this workspace, or pick an example:</span>';
+        const examples = [
+          'Explain the structure of this project and list key files.',
+          'Create a helper module with unit tests and run them.',
+          'Check for bugs or edge cases in my open file.'
+        ];
+        for (const ex of examples) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ex-prompt';
+          b.textContent = ex;
+          b.onclick = () => { promptEl.value = ex; autoResizePrompt(); sendPrompt(); };
+          emp.appendChild(b);
+        }
+        log.appendChild(emp);
+        return;
+      }
+      const sp = document.createElement('div');
+      sp.className = 'splash-box';
+      const hdr = document.createElement('div');
+      hdr.className = 'row';
+      hdr.innerHTML = '<span class="badge">B</span><strong>Butter</strong>';
+      sp.appendChild(hdr);
+      if (connState === 'disconnected' || connState === 'error') {
+        const msg = document.createElement('div');
+        msg.style.color = 'var(--vscode-errorForeground)';
+        msg.textContent = errText || 'Disconnected from Butter server.';
+        sp.appendChild(msg);
+        const acts = document.createElement('div');
+        acts.className = 'row';
+        const rBtn = document.createElement('button');
+        rBtn.type = 'button';
+        rBtn.className = 'btn btn-yes';
+        rBtn.textContent = 'Retry';
+        rBtn.onclick = () => {
+          connState = 'connecting';
+          renderInitialSplash();
+          vscode.postMessage({ type: 'startServer' });
+        };
+        const sBtn = document.createElement('button');
+        sBtn.type = 'button';
+        sBtn.className = 'btn btn-no';
+        sBtn.textContent = 'Start server';
+        sBtn.onclick = () => vscode.postMessage({ type: 'startServer' });
+        const lBtn = document.createElement('button');
+        lBtn.type = 'button';
+        lBtn.className = 'btn btn-no';
+        lBtn.textContent = 'View logs';
+        lBtn.onclick = () => vscode.postMessage({ type: 'viewLogs' });
+        acts.appendChild(rBtn);
+        acts.appendChild(sBtn);
+        acts.appendChild(lBtn);
+        sp.appendChild(acts);
+        if (detailText) {
+          const det = document.createElement('details');
+          det.innerHTML = '<summary>Show details</summary><pre></pre>';
+          det.querySelector('pre').textContent = detailText;
+          sp.appendChild(det);
+        }
+      } else {
+        const items = [
+          ['Starting server', splashSteps.server],
+          ['Checking Ollama', splashSteps.ollama],
+          ['Loading models', splashSteps.models],
+          ['Ready', splashSteps.ready]
+        ];
+        for (const [lbl, st] of items) {
+          const r = document.createElement('div');
+          r.className = 'plan-step-row';
+          const ic = document.createElement('span');
+          if (st === 'active') { ic.className = 'spinner'; ic.style.cssText = 'width:9px;height:9px;'; }
+          else ic.textContent = st === 'done' ? '\u2713' : '\u25CB';
+          const t = document.createElement('span');
+          t.className = 'rule-meta';
+          t.textContent = lbl;
+          r.appendChild(ic);
+          r.appendChild(t);
+          sp.appendChild(r);
+        }
+        const sk1 = document.createElement('div'); sk1.className = 'skel-line'; sk1.style.width = '85%';
+        const sk2 = document.createElement('div'); sk2.className = 'skel-line'; sk2.style.width = '65%';
+        sp.appendChild(sk1);
+        sp.appendChild(sk2);
+      }
+      log.appendChild(sp);
+    }
+
+    connTimeoutTimer = setTimeout(() => {
+      if (connState === 'connecting') {
+        connState = 'disconnected';
+        renderInitialSplash('Server startup timed out (15s). Check Python/Ollama and try again.', 'Run butter doctor in terminal or click View logs.');
+      }
+    }, 15000);
+    renderInitialSplash();
     const atMenu = document.getElementById('atMenu');
     const chipsBar = document.getElementById('chipsBar');
     let attachedFiles = [];
@@ -1870,6 +2006,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       stepToolsMap = new Map();
       lastPlanSteps = [];
       activeThinkingPre = null;
+      const empOrSplash = log.querySelector('.empty-box, .splash-box');
+      if (empOrSplash) empOrSplash.remove();
       const div = document.createElement('div');
       div.className = 'user-msg';
       div.textContent = p;
@@ -2026,6 +2164,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       planActive = false;
       planCopyParts = [];
       isPlanRun = false;
+      renderInitialSplash();
       vscode.postMessage({ type: 'newSession' });
     };
     document.getElementById('settingsBtn').onclick = () => {
@@ -2395,22 +2534,39 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const m = ev.data;
       if (m.type === 'status') {
         const connDot = document.getElementById('connDot');
+        const txt = String(m.text || '');
+        const ok = txt.indexOf('Connected') === 0;
         if (connDot) {
-          connDot.title = m.text || '';
-          const ok = (m.text || '').indexOf('Connected') === 0;
+          connDot.title = txt;
           connDot.className = 'conn-dot' + (m.isError ? ' err' : (ok ? ' ok' : ''));
         }
-        statusLine.textContent = m.text || '';
+        if (ok) {
+          connState = 'connected';
+          if (connTimeoutTimer) { clearTimeout(connTimeoutTimer); connTimeoutTimer = null; }
+          splashSteps = { server: 'done', ollama: 'done', models: 'done', ready: 'done' };
+          renderInitialSplash();
+        } else if (m.isError) {
+          connState = 'error';
+          if (connTimeoutTimer) { clearTimeout(connTimeoutTimer); connTimeoutTimer = null; }
+          renderInitialSplash('Connection error', txt);
+        } else if (txt.indexOf('Ollama') >= 0) {
+          splashSteps.server = 'done';
+          splashSteps.ollama = 'active';
+          renderInitialSplash();
+        }
+        statusLine.textContent = txt;
         statusLine.className = m.isError ? 'status-line err' : 'status-line';
         if (m.isError) setTaskRunning(false);
-        if ((m.text || '').indexOf('Connected') === 0) {
+        if (ok) {
           vscode.postMessage({ type: 'setMode', mode: currentWorkMode });
           vscode.postMessage({ type: 'setPermission', permission: currentPermLevel });
         }
         return;
       }
       if (m.type === 'notice') {
-        const div = document.createElement('div');
+        const empOrSplash = log.querySelector('.empty-box, .splash-box');
+      if (empOrSplash) empOrSplash.remove();
+      const div = document.createElement('div');
         div.className = 'notice';
         div.textContent = m.message;
         log.appendChild(div);
@@ -2649,7 +2805,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.innerHTML = '';
         if (Array.isArray(m.messages)) {
           for (const msg of m.messages) {
-            const div = document.createElement('div');
+            const empOrSplash = log.querySelector('.empty-box, .splash-box');
+      if (empOrSplash) empOrSplash.remove();
+      const div = document.createElement('div');
             div.className = msg.role === 'user' ? 'user-msg' : 'ai-msg';
             div.textContent = msg.text || '';
             log.appendChild(div);
@@ -2689,7 +2847,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (isPlanRun && (msgStr.indexOf('[plan] ') === 0 || msgStr.indexOf('[research] ') === 0) && (msgStr.indexOf('steps queued') >= 0 || msgStr.indexOf('Step ') >= 0)) {
           return;
         }
-        const div = document.createElement('div');
+        const empOrSplash = log.querySelector('.empty-box, .splash-box');
+      if (empOrSplash) empOrSplash.remove();
+      const div = document.createElement('div');
         div.className = 'notice';
         div.textContent = m.data.message;
         log.appendChild(div);
