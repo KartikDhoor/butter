@@ -139,9 +139,9 @@ def check_syntax(target: Path, content: str) -> SyntaxIssue | None:
 
 
 def _syntax_failure_output(
-    relpath: str, issue: SyntaxIssue, entry: BackupEntry
+    relpath: str, issue: SyntaxIssue, entry: BackupEntry | None = None
 ) -> str:
-    """Build the ok=False output for a write that was rolled back."""
+    """Build the ok=False output for a write that was aborted or rolled back."""
     location = "line ?"
     if issue.line is not None:
         location = f"line {issue.line}"
@@ -150,9 +150,12 @@ def _syntax_failure_output(
     parts = [f"Syntax error in '{relpath}' at {location}: {issue.message}"]
     if issue.text:
         parts.append(f"{issue.line:>4} | {issue.text}")
-    parts.append(
-        f"write rolled back; backup #{entry.id} removed and the file is unchanged."
-    )
+    if entry is not None:
+        parts.append(
+            f"write rolled back; backup #{entry.id} removed and the file is unchanged."
+        )
+    else:
+        parts.append("write aborted; the file is unchanged.")
     return "\n".join(parts)
 
 
@@ -654,18 +657,16 @@ class WriteFileTool(Tool):
                 READ_STAMPS.forget(target)
                 return ToolResult(ok=False, output=f"Refused to write '{relpath}': {stale}")
 
+        issue = check_syntax(target, content)
+        if issue is not None:
+            return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
+
         backup_entry = self.backup_store.create_backup(
             target,
             tool_name=self.name,
             task_id=self.backup_store.current_task_id(),
         )
         _atomic_write_text(target, content)
-
-        issue = check_syntax(target, content)
-        if issue is not None:
-            self.backup_store.discard_backup(backup_entry)
-            READ_STAMPS.forget(target)
-            return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue, backup_entry))
 
         self.backup_store.record_write(backup_entry, target)
         READ_STAMPS.record_content(target, content)
@@ -868,19 +869,17 @@ class EditFileTool(Tool):
             assert resolution.updated_text is not None
             updated_text = resolution.updated_text
 
+        relpath = target.relative_to(self.guard.root).as_posix()
+        issue = check_syntax(target, updated_text)
+        if issue is not None:
+            return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
+
         backup_entry = self.backup_store.create_backup(
             target,
             tool_name=self.name,
             task_id=self.backup_store.current_task_id(),
         )
         _atomic_write_text(target, updated_text)
-
-        relpath = target.relative_to(self.guard.root).as_posix()
-        issue = check_syntax(target, updated_text)
-        if issue is not None:
-            self.backup_store.discard_backup(backup_entry)
-            READ_STAMPS.forget(target)
-            return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue, backup_entry))
 
         self.backup_store.record_write(backup_entry, target)
         READ_STAMPS.record_content(target, updated_text)
