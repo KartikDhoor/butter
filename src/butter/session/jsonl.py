@@ -166,6 +166,7 @@ class SessionWriter:
     def _write_bytes(self, data: bytes) -> None:
         """Append bytes, then flush and fsync."""
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.path, "ab") as handle:
                 handle.write(data)
                 handle.flush()
