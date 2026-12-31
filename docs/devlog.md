@@ -4482,3 +4482,33 @@ Total Score: 0.0/3 (74.15s wall time, 9 total turns) (1 skipped)
 
 
 
+
+## Phase 12 & VS Code Chat Redesign / Stall Fix — 2026-12-31
+
+**Branch:** `phase9-tui-vscode` | **Commits:** `69b0c2b` .. `9d7fb7a`
+
+### 1. Git-like Staging & Per-Hunk Review (Part 12)
+- **Baseline store (`.butter/baselines/`):** Tracks original file contents per chat/message/file (`write_file`, `edit_file`, and `run_command` workspace diffs with `.gitignore`/`.butter/`/`node_modules/`/`myenv/` filtering and size/time caps).
+- **Pending Changes Bar (`69b0c2b`):** Placed between the transcript and composer as a normal flex layout element (no overlapping `position: fixed/absolute`). Shows file count, `+N -M` totals, `[Accept all]`, `[Reject all]`, and per-file `[Diff]`, `[Accept]`, `[Reject]` actions.
+- **Per-hunk inline review (`hunkReview.ts`):** Supports accepting or rejecting individual hunks in the editor and opening side-by-side `vscode.diff`; `/undo` aliases rejecting the last message's baselines.
+
+### 2. Context Breakdown Fix, Repo Map & Runtime Preflight (Part 12)
+- **Context Breakdown `0 tok` fix:** Shared zone constants between `budget.py` and `serve.py` so System, Tools, Rules, Skills, Files, History, and Free token counts populate accurately in the composer SVG ring and breakdown popover (`766441a`).
+- **Runtime preflight & repo map (`profiles.py`):** Detects available Python/Node/test runners and builds a compact repo map within the model's `ModelProfile` budget, keeping small local models oriented without repeated `list_files` calls.
+
+### 3. VS Code Chat UI Redesign & Plan Fixes (`163c34f`, `766441a`, `981382c`, `cef095f`, `c9ffa99`)
+- **Plan to-do card:** Live checklist (`pending` / `active` / `done` / `failed`), thin progress bar, auto-collapse when all steps complete, and nested collapsible tool-call rows inside each step.
+- **Plan tool-row containment & status wrapping (`c9ffa99`):** Overrode `details { width: 100%; }` on `.step-tools` (`width: auto; max-width: 100%; overflow: hidden;`) so nested tool rows stay inside `.plan-box`, suppressed duplicate `[plan] N steps queued.` notices, and enabled text wrapping on `#stageText`.
+- **Composer & theme polish:** Auto-growing textarea, custom upward Mode / Permission / Model pills (no native `<select>`), loading/connection splash with Retry/View logs, and VS Code `--vscode-*` theme variables throughout.
+- **Windows path normalization (`cef095f`) & session directory fix (`f773fc6`):** Normalized slash/drive-case differences in `WorkspaceGuard` and ensured `LiveSession._write_bytes` creates `.butter/sessions/` before appending.
+
+### 4. Why Plan Mode Previously Stalled & How Phase 3 Fixed It (`9d7fb7a`)
+- **Measured root causes (Phase 1 & 2):**
+  1. `OllamaProvider.chat()` blocked in `urllib.request.urlopen(..., timeout=120.0)` and only emitted `on_delta` for `message.content` text—never for `prompt_eval` (`6s–15s`) or `tool_calls` JSON generation (`9s–103s`), leaving the UI completely silent.
+  2. `qwen2.5-coder:7b` at `num_ctx=8192` (`5.6 GB`) ran `52%/48% CPU/GPU` (~4.3 tok/s), while `qwen2.5-coder:3b` (`100% GPU`) could stall on the redundant Turn 2 post-`write_file` call for `>104s`.
+  3. `Stop` only set `cancel_ev`, which was not checked while `urlopen` was blocked waiting for TTFB/chunks.
+- **Implemented fixes:**
+  - **Heartbeats:** `Agent.run` emits `ProviderHeartbeat` every `1.5s` (`reading prompt`, `generating`, `running tool`), wired to `serve.py` and `chatView.ts`.
+  - **Split timeouts & fast Stop:** `OllamaProvider` uses `connect_timeout` (`10s`), `first_token_timeout` (`60s`), `chunk_gap_timeout` (`30s`), and a `0.5s` socket poll so `Stop` cancels within `<= 1s`.
+  - **Prompt order & post-write fast-finish:** Static `repo_hint` + `runtime_hint` are placed before changing `plan_state`/`step_text` for prefix caching, and `skip_post_tool_summary=True` lets Plan worker steps finish in 1 call after a successful `write_file`/`edit_file` (when no `run`/`test` is requested, or after `run_command` exits `0`).
+  - **Error events:** Unhandled run/SSE exceptions emit `ErrorEvent` (`message` + `details`), rendering Retry / Switch model controls and clearing the running state.
