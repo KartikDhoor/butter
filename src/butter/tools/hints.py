@@ -225,8 +225,21 @@ def inject_error_hint(
         )
         if is_web_failure:
             hint = "Check the query or URL and try again."
+        elif any(
+            kw in result.output.lower()
+            for kw in (
+                "syntax error",
+                "exit code:",
+                "traceback",
+                "nameerror",
+                "importerror",
+                "modulenotfounderror",
+                "attributeerror",
+                "indentationerror",
+            )
+        ):
+            return result
         else:
-            # Fallback hint for unspecified errors
             hint = (
                 "Verify tool arguments against schema and check workspace files before retrying."
             )

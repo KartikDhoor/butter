@@ -814,6 +814,7 @@ class Agent:
         refusal_nudges = 0
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
+        step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -1192,7 +1193,25 @@ class Agent:
                             str(call.arguments.get("command", "")).strip(),
                             str(self.workspace_root),
                         )
+                        call_cache_key = (
+                            call.name,
+                            json.dumps(call.arguments, sort_keys=True, default=str),
+                        )
                         if (
+                            call.name in ("write_file", "edit_file")
+                            and call_cache_key in step_call_cache
+                            and step_call_cache[call_cache_key][1] == write_generation
+                        ):
+                            prev_res = step_call_cache[call_cache_key][0]
+                            result = ToolResult(
+                                ok=prev_res.ok,
+                                output=(
+                                    prev_res.output.rstrip()
+                                    + "\nAlready done; go to the next step"
+                                ),
+                                changed_files=[],
+                            )
+                        elif (
                             call.name == "run_command"
                             and cmd_key in step_cmd_cache
                             and step_cmd_cache[cmd_key][1] == write_generation
@@ -1202,7 +1221,8 @@ class Agent:
                                 ok=prev_res.ok,
                                 output=(
                                     prev_res.output.rstrip()
-                                    + "\nAlready run; no files changed since"
+                                    + "\nAlready run; no files changed since\n"
+                                    + "Already done; go to the next step"
                                 ),
                                 changed_files=prev_res.changed_files,
                             )
@@ -1216,6 +1236,8 @@ class Agent:
                                 and result.changed_files
                             ):
                                 write_generation += 1
+                            if call.name in ("write_file", "edit_file") and result.ok:
+                                step_call_cache[call_cache_key] = (result, write_generation)
                             if call.name == "run_command":
                                 step_cmd_cache[cmd_key] = (result, write_generation)
                         if self.audit_logger is not None:
@@ -1242,15 +1264,15 @@ class Agent:
                             and not result.output.startswith("Exit code: 0\n")
                             and not result.output.strip() == "Exit code: 0"
                         ):
+                            from butter.agent.profiles import triage_command_failure
+
+                            triage = triage_command_failure(result.output)
                             result = ToolResult(
                                 ok=result.ok,
-                                output=(
-                                    result.output.rstrip()
-                                    + "\n[Command failed with non-zero exit code. "
-                                    "Read the error above and fix the issue before concluding.]"
-                                ),
+                                output=result.output.rstrip(),
                                 changed_files=result.changed_files,
                             )
+                            setattr(result, "_model_output", triage)
                         self._record_read_cache(call, result)
                         if (
                             not result.ok
@@ -1285,7 +1307,7 @@ class Agent:
                         tool_calls_count=total_tool_calls,
                     )
 
-                tool_content = result.output
+                tool_content = getattr(result, "_model_output", None) or result.output
                 was_denied = bool(
                     not result.ok
                     and self.executor.audit_log

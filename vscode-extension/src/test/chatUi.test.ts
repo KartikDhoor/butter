@@ -67,3 +67,13 @@ test("HunkReviewManager refreshes all visible editors on baselines_updated", () 
   assert.ok(src.includes("refreshAllVisibleEditors"));
 });
 
+test("Latest pill is in normal flow and failed/no-change tool cards render cleanly", () => {
+  const html = loadChatViewHtml();
+  const btnCss = html.match(/\.scroll-bottom-btn\s*\{[\s\S]*?\}/)?.[0] ?? "";
+  assert.ok(!btnCss.includes("position: fixed"));
+  assert.ok(html.includes("'Edit failed: '"));
+  assert.ok(html.includes("'No changes: '"));
+  assert.ok(html.includes("repeated calls skipped"));
+});
+
+

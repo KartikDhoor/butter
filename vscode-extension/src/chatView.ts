@@ -699,10 +699,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .ex-prompt:hover { background: var(--vscode-list-hoverBackground); }
   .scroll-bottom-btn {
     display: none;
-    position: fixed;
-    right: 14px;
-    bottom: 92px;
-    z-index: 45;
+    align-self: flex-end;
+    flex-shrink: 0;
+    margin: 2px 12px 4px 0;
     padding: 4px 10px;
     border-radius: 12px;
     border: 1px solid var(--vscode-panel-border);
@@ -710,7 +709,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     color: var(--vscode-foreground);
     font-size: 11px;
     cursor: pointer;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.25);
   }
   .scroll-bottom-btn.open { display: inline-flex; align-items: center; gap: 4px; }
   .user-msg {
@@ -1918,6 +1917,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     function formatToolTitle(name, args, ok, outText, meta) {
       const p = args && args.path ? String(args.path).split('/').pop().split('\\\\').pop() : '';
+      if (!ok) {
+        if (name === 'edit_file') return 'Edit failed: ' + (p || 'file');
+        if (name === 'write_file') return 'Write failed: ' + (p || 'file');
+        if (name === 'run_command') {
+          const cmd = args && args.command ? String(args.command).slice(0, 32) : 'command';
+          return 'Command failed: ' + cmd;
+        }
+        return name + ' failed' + (p ? ': ' + p : '');
+      }
+      if ((name === 'write_file' || name === 'edit_file') && String(outText || '').startsWith('No changes:')) {
+        return 'No changes: ' + (p || 'file');
+      }
       const hasStats = meta && (typeof meta.added === 'number' || typeof meta.removed === 'number');
       const statsPart = hasStats
         ? (typeof meta.lines === 'number' && name === 'write_file' ? ' · ' + meta.lines + ' lines' : '') +
@@ -1963,15 +1974,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     function buildToolRowEl(name, args, ok, outText, dur, meta) {
       const det = document.createElement('details');
       det.className = 'tool-row';
+      det.open = false;
+      const isNoChange = ok && (name === 'write_file' || name === 'edit_file') && String(outText || '').startsWith('No changes:');
       const sum = document.createElement('summary');
       const left = document.createElement('span');
       left.style.cssText = 'display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-      const icon = document.createElement('span');
-      icon.textContent = ok ? '\u2713' : '\u2717';
-      icon.style.color = ok ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-errorForeground)';
+      if (!isNoChange) {
+        const icon = document.createElement('span');
+        icon.textContent = ok ? '\u2713' : '\u2717';
+        icon.style.color = ok ? 'var(--vscode-testing-iconPassed)' : 'var(--vscode-errorForeground)';
+        left.appendChild(icon);
+      } else {
+        left.style.color = 'var(--vscode-descriptionForeground)';
+      }
       const lbl = document.createElement('span');
       lbl.textContent = formatToolTitle(name, args, ok, outText, meta);
-      left.appendChild(icon);
       left.appendChild(lbl);
       if (!ok) {
         const errSpan = document.createElement('span');
@@ -3138,6 +3155,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const dur = tStart ? ((Date.now() - tStart) / 1000).toFixed(1) + 's' : '';
         const outText = String(m.data.output || '');
         const argsObj = (lastToolReq && lastToolReq.arguments) || {};
+        if (m.data.repeated) {
+          const repKey = isPlanRun && activeStepIdx >= 0 ? 'step_' + activeStepIdx : 'global';
+          let repEl = log.querySelector('.rep-skip[data-key="' + repKey + '"]');
+          if (!repEl) {
+            repEl = document.createElement('div');
+            repEl.className = 'notice rep-skip';
+            repEl.setAttribute('data-key', repKey);
+            repEl.setAttribute('data-count', '0');
+            repEl.style.color = 'var(--vscode-descriptionForeground)';
+            if (isPlanRun && activeStepIdx >= 0) {
+              const arr = stepToolsMap.get(activeStepIdx) || [];
+              arr.push(repEl);
+              stepToolsMap.set(activeStepIdx, arr);
+              renderPlanCard();
+            } else {
+              log.appendChild(repEl);
+            }
+          }
+          const nRep = Number(repEl.getAttribute('data-count') || '0') + 1;
+          repEl.setAttribute('data-count', String(nRep));
+          repEl.textContent = nRep + (nRep === 1 ? ' repeated call skipped' : ' repeated calls skipped');
+          return;
+        }
         const det = buildToolRowEl(m.data.name, argsObj, Boolean(m.data.ok), outText, dur, m.data);
         if (isPlanRun && activeStepIdx >= 0) {
           const arr = stepToolsMap.get(activeStepIdx) || [];
@@ -3183,7 +3223,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         box.appendChild(acts);
         log.appendChild(box);
       } else if (m.event === 'task_finished') {
-        if (m.data.reason === 'error' || m.data.reason === 'cancelled') {
+        const lastStepDone = isPlanRun && lastPlanSteps.length > 0 && lastPlanSteps[lastPlanSteps.length - 1].status === 'done';
+        if (m.data.reason === 'error' || m.data.reason === 'cancelled' || lastStepDone || !isPlanRun) {
           planActive = false;
         }
         if (!planActive) {

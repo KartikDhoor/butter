@@ -5213,6 +5213,12 @@ def main(argv: list[str] | None = None) -> int:
                             if cleaned:
                                 steps.append(cleaned)
                     steps = steps[: (4 if is_research else 5)]
+                    if not is_research and steps:
+                        from butter.agent.profiles import filter_plan_steps
+
+                        filtered = filter_plan_steps(steps)
+                        if filtered:
+                            steps = filtered
                 finally:
                     agent.event_bus.emit(ProviderCallFinished())
 
@@ -5232,6 +5238,9 @@ def main(argv: list[str] | None = None) -> int:
                 completed_notes: list[str] = []
                 serve_tool_logs: list[str] = []
                 step_cmd_failed = [False]
+                step_had_failure = [False]
+                step_recovered = [False]
+                file_write_counts: dict[str, int] = {}
                 fact_files: dict[str, dict[str, Any]] = {}
                 fact_commands: list[dict[str, Any]] = []
                 fact_failures: list[dict[str, Any]] = []
@@ -5241,6 +5250,7 @@ def main(argv: list[str] | None = None) -> int:
                     PlanStateTracker,
                     build_repo_map,
                     detect_runtime_preflight,
+                    extract_exports,
                     resolve_model_profile,
                 )
 
@@ -5277,6 +5287,13 @@ def main(argv: list[str] | None = None) -> int:
                         serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
                         if st_tag == "failed":
                             fact_failures.append({"tool": ev.call.name, "reason": first_ln})
+                            step_had_failure[0] = True
+                        elif step_had_failure[0] and ev.call.name in (
+                            "write_file",
+                            "edit_file",
+                            "run_command",
+                        ):
+                            step_recovered[0] = True
                         if ev.result.ok:
                             bstore = state._get_baseline_store()
                             pending_map = (
@@ -5285,8 +5302,12 @@ def main(argv: list[str] | None = None) -> int:
                                 else {}
                             )
                             for fp in getattr(ev.result, "changed_files", ()) or ():
+                                file_write_counts[fp] = file_write_counts.get(fp, 0) + 1
+                                exps = extract_exports((agent.workspace_root / fp).resolve())
                                 state_tracker.record_write(
-                                    fp, created=ev.call.name == "write_file"
+                                    fp,
+                                    created=ev.call.name == "write_file",
+                                    exports=exps,
                                 )
                                 be = pending_map.get(fp)
                                 if be is not None:
@@ -5337,6 +5358,8 @@ def main(argv: list[str] | None = None) -> int:
                         if cancel_ev.is_set():
                             break
                         step_cmd_failed[0] = False
+                        step_had_failure[0] = False
+                        step_recovered[0] = False
                         statuses[idx] = "active"
                         agent.event_bus.emit(
                             PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
@@ -5420,7 +5443,9 @@ def main(argv: list[str] | None = None) -> int:
                         completed_notes.append(f"- Step {idx + 1} ({step_text}): {short_sum}")
                         if cancel_ev.is_set():
                             break
-                        if step_reason not in ("done", "completed", "ok") or step_cmd_failed[0]:
+                        if step_reason not in ("done", "completed", "ok") or (
+                            step_cmd_failed[0] and not step_recovered[0]
+                        ):
                             statuses[idx] = "failed"
                             agent.event_bus.emit(
                                 PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
@@ -5435,6 +5460,8 @@ def main(argv: list[str] | None = None) -> int:
                             )
                         else:
                             statuses[idx] = "done"
+                            if step_had_failure[0] and step_recovered[0]:
+                                completed_notes[-1] += " (1 failed run, fixed)"
                             agent.event_bus.emit(
                                 PlanUpdated(steps=tuple(zip(statuses, all_steps, strict=True)))
                             )
@@ -5543,6 +5570,7 @@ def main(argv: list[str] | None = None) -> int:
                     files_changed=list(fact_files.values()),
                     commands_run=fact_commands,
                     failures=fact_failures,
+                    file_write_counts=file_write_counts,
                     model_summary=final_text,
                 )
                 agent.event_bus.emit(

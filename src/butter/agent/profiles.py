@@ -132,6 +132,122 @@ def detect_runtime_preflight(workspace_root: Path) -> str:
     return "<runtime>" + " | ".join(parts) + "</runtime>"
 
 
+_ACTION_VERBS = frozenset({
+    "create", "write", "edit", "update", "modify", "add", "implement", "fix",
+    "run", "test", "verify", "check", "install", "build", "refactor", "delete",
+    "remove", "rename", "read", "inspect", "list", "search",
+})
+
+
+def filter_plan_steps(raw_steps: list[str]) -> list[str]:
+    """Keep only actionable steps (verb + file/command target); drop prose closers."""
+    kept: list[str] = []
+    for raw in raw_steps:
+        s = raw.strip().rstrip(".")
+        if not s:
+            continue
+        low = s.lower()
+        if low.startswith(("if all tests pass", "ensure everything works", "once all tests")):
+            continue
+        words = re.findall(r"[a-z]+", low)
+        has_verb = any(w in _ACTION_VERBS for w in words[:4])
+        has_target = bool(
+            re.search(r"[\w.-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css)\b", s)
+            or re.search(r"\b(pytest|unittest|python|npm|npx|node|pip|git|mkdir)\b", low)
+        )
+        if has_verb and (has_target or len(words) <= 8):
+            kept.append(raw.strip())
+    return kept
+
+
+def extract_exports(target: Path) -> list[str]:
+    """Deterministically extract top-level functions/classes from .py or .js/.ts."""
+    if not target.is_file():
+        return []
+    suf = target.suffix.lower()
+    try:
+        src = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out: list[str] = []
+    if suf == ".py":
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return []
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                args = [a.arg for a in node.args.args[:4]]
+                if len(node.args.args) > 4:
+                    args.append("...")
+                out.append(f"{node.name}({','.join(args)})")
+            elif isinstance(node, ast.ClassDef):
+                out.append(f"class {node.name}")
+    elif suf in (".js", ".ts", ".jsx", ".tsx"):
+        for m in re.finditer(
+            r"^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)",
+            src,
+            re.M,
+        ):
+            params = ",".join(
+                p.strip().split(":")[0].split("=")[0].strip()
+                for p in m.group(2).split(",")
+                if p.strip()
+            )
+            out.append(f"{m.group(1)}({params})")
+        for m in re.finditer(r"^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)", src, re.M):
+            out.append(f"class {m.group(1)}")
+    return out[:12]
+
+
+_ERR_HINTS: dict[str, str] = {
+    "NameError": "Check imports and spelling in the file named in the traceback.",
+    "ModuleNotFoundError": "Check the module name and that the file exists.",
+    "ImportError": "Check the module name and that the file exists.",
+    "SyntaxError": "Fix the syntax on that line.",
+    "IndentationError": "Fix the indentation on that line.",
+    "AttributeError": "Check the object's actual names (see plan_state).",
+}
+
+
+def triage_command_failure(output: str) -> str:
+    """Return a compact failure summary (error type, file:line, first failing test, hint)."""
+    lines = [ln.rstrip() for ln in output.splitlines()]
+    err_type = ""
+    err_msg = ""
+    file_line = ""
+    first_fail = ""
+    for ln in lines:
+        tb_m = re.search(r'File "([^"]+)", line (\d+)', ln)
+        if tb_m:
+            file_line = f"{Path(tb_m.group(1)).name}:{tb_m.group(2)}"
+        fail_m = re.match(r"^(?:FAILED|FAIL:)\s+(.+)$", ln.strip())
+        if fail_m and not first_fail:
+            first_fail = fail_m.group(1).strip()[:80]
+        err_m = re.match(
+            r"^([A-Za-z_]*Error|AssertionError|Exception):\s*(.+)$",
+            ln.strip(),
+        )
+        if err_m:
+            err_type = err_m.group(1)
+            err_msg = err_m.group(2).strip()[:120]
+
+    parts: list[str] = []
+    if err_type:
+        loc = f" in {file_line}" if file_line else ""
+        parts.append(f"{err_type}{loc}: {err_msg}")
+    elif file_line:
+        parts.append(f"Failed at {file_line}")
+    if first_fail:
+        parts.append(f"First failing test: {first_fail}")
+    if err_type in _ERR_HINTS:
+        parts.append(f"Hint: {_ERR_HINTS[err_type]}")
+    if not parts:
+        tail = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("[")][-3:]
+        return "\n".join(tail)[:320]
+    return "\n".join(parts)
+
+
 def _summary_contradicts_facts(
     summary: str,
     goal: str,
@@ -160,6 +276,17 @@ def _summary_contradicts_facts(
         if not any(phrase in c.lower() for c in known_cmds):
             return True
 
+    # Check if summary contradicts last command pass/fail state
+    if commands_run:
+        last_ok = int(commands_run[-1].get("exit_code", 1)) == 0
+        s_low = s.lower()
+        claims_fail = bool(re.search(r"\b(failed|failing|did not pass|errors?)\b", s_low))
+        claims_pass = bool(re.search(r"\b(passed|all tests pass|succeeded)\b", s_low))
+        if last_ok and claims_fail and not claims_pass:
+            return True
+        if not last_ok and claims_pass and not claims_fail:
+            return True
+
     return False
 
 
@@ -170,21 +297,51 @@ def build_fact_report(
     files_changed: list[dict[str, Any]],
     commands_run: list[dict[str, Any]],
     failures: list[dict[str, Any]],
+    file_write_counts: dict[str, int] | None = None,
     model_summary: str = "",
 ) -> str:
     """Build a deterministic Markdown final report from recorded tool facts."""
+    # Deterministic Outcome line from last run of verify commands + earlier failures/rewrites
+    outcome_parts: list[str] = []
+    if commands_run:
+        last_cmd = commands_run[-1]
+        last_ec = int(last_cmd.get("exit_code", 1))
+        last_out = str(last_cmd.get("output", ""))
+        passed_m = re.search(r"(\d+\s+passed|Ran\s+\d+\s+tests?\b[^|]*OK)", last_out, re.I)
+        detail = f" ({passed_m.group(1)})" if passed_m else f" (exit {last_ec})"
+        if last_ec == 0:
+            outcome_parts.append(f"Command/tests pass on the last run{detail}.")
+        else:
+            outcome_parts.append(f"Last run failed{detail}.")
+    else:
+        done_n = sum(1 for st, _ in steps if st == "done")
+        outcome_parts.append(f"Completed {done_n}/{len(steps)} plan steps.")
+
+    earlier: list[str] = []
+    failed_cmds = sum(1 for c in commands_run[:-1] if int(c.get("exit_code", 0)) != 0)
+    if failed_cmds:
+        earlier.append(f"{failed_cmds} failed run" + ("s" if failed_cmds > 1 else ""))
+    if file_write_counts:
+        for fp, cnt in file_write_counts.items():
+            if cnt > 1:
+                earlier.append(f"{cnt} writes of {fp}")
+    if earlier:
+        outcome_parts.append("Earlier: " + ", ".join(earlier) + ".")
+    outcome_line = " ".join(outcome_parts)
+
     summary = model_summary.strip()
     if _summary_contradicts_facts(summary, goal, files_changed, commands_run):
-        n_files = len(files_changed)
-        n_cmds = len(commands_run)
-        n_fail = len(failures)
-        summary = (
-            f"Completed {sum(1 for st, _ in steps if st == 'done')}/{len(steps)} "
-            f"steps with {n_files} file change(s), {n_cmds} command(s), "
-            f"and {n_fail} failure(s)."
-        )
+        summary = outcome_line
 
-    lines: list[str] = ["### Summary", summary, "", "### Plan vs Result"]
+    lines: list[str] = [
+        "### Outcome",
+        outcome_line,
+        "",
+        "### Summary",
+        summary,
+        "",
+        "### Plan vs Result",
+    ]
     for st, title in steps:
         lines.append(f"- [{st}] {title}")
 
@@ -308,14 +465,23 @@ class PlanStateTracker:
 
     files_created: list[str] = field(default_factory=list)
     files_edited: list[str] = field(default_factory=list)
+    file_exports: dict[str, list[str]] = field(default_factory=dict)
     last_command: str = ""
 
-    def record_write(self, path: str, *, created: bool = False) -> None:
+    def record_write(
+        self,
+        path: str,
+        *,
+        created: bool = False,
+        exports: list[str] | None = None,
+    ) -> None:
         if created:
             if path not in self.files_created:
                 self.files_created.append(path)
         elif path not in self.files_edited and path not in self.files_created:
             self.files_edited.append(path)
+        if exports:
+            self.file_exports[path] = exports
 
     def record_command(self, cmd: str, exit_code: int, first_err: str = "") -> None:
         suffix = f": {first_err}" if first_err else ""
@@ -327,6 +493,12 @@ class PlanStateTracker:
             parts.append("created=" + ", ".join(self.files_created[-10:]))
         if self.files_edited:
             parts.append("edited=" + ", ".join(self.files_edited[-10:]))
+        if self.file_exports:
+            exp_items = [
+                f"{fp}: {', '.join(names[:8])}"
+                for fp, names in list(self.file_exports.items())[-5:]
+            ]
+            parts.append("exports=(" + "; ".join(exp_items) + ")")
         if self.last_command:
             parts.append("last_cmd=" + self.last_command)
         body = " | ".join(parts)

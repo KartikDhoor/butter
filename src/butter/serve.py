@@ -779,6 +779,8 @@ class ServeState:
                         self._pending_cmd_snap = snap
         elif name == "tool_finished" and getattr(event, "result", None) is not None:
             res = getattr(event, "result")
+            if "Already done; go to the next step" in str(getattr(res, "output", "")):
+                payload["repeated"] = True
             tname = str(payload.get("name") or payload.get("tool_name") or "").strip()
             if tname and tname not in self._turn_tool_names:
                 self._turn_tool_names.append(tname)
