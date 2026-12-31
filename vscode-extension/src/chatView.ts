@@ -780,8 +780,137 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     font-size: 13px;
     overflow-y: hidden;
   }
-  .controls { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; width: 100%; }
-  .controls-left { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; width: 100%; }
+  .controls-left { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; flex-wrap: wrap; }
+  .pill-wrap { position: relative; display: inline-flex; min-width: 0; }
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .pill-btn:hover { background: var(--vscode-list-hoverBackground); }
+  .perm-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+  .perm-dot.locked { background: var(--vscode-descriptionForeground); }
+  .perm-dot.ask { background: var(--vscode-textLink-foreground); }
+  .perm-dot.auto { background: var(--vscode-editorWarning-foreground); }
+  .perm-dot.full { background: var(--vscode-errorForeground); }
+  .up-menu {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    min-width: 220px;
+    max-width: 290px;
+    max-height: 260px;
+    overflow-y: auto;
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 4px;
+    z-index: 70;
+    box-shadow: 0 -4px 14px rgba(0,0,0,0.35);
+    flex-direction: column;
+    gap: 2px;
+  }
+  .up-menu.open { display: flex; }
+  .up-item {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--vscode-dropdown-foreground);
+    border: none;
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .up-item:hover, .up-item.active, .up-item:focus { background: var(--vscode-list-hoverBackground); outline: none; }
+  .up-item-desc { font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .cloud-badge {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    margin-left: 4px;
+  }
+  .model-search {
+    width: 100%;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .model-wrap { flex: 1; min-width: 0; position: relative; display: flex; justify-content: flex-end; }
+  .model-btn {
+    max-width: 100%;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 12px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .model-menu {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    right: 0;
+    width: 260px;
+    max-width: 90vw;
+    max-height: 260px;
+    overflow-y: auto;
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
+    border-radius: 6px;
+    padding: 6px;
+    z-index: 70;
+    box-shadow: 0 -4px 14px rgba(0,0,0,0.35);
+    flex-direction: column;
+    gap: 2px;
+  }
+  .model-menu.open { display: flex; }
+  .ctx-ring-btn {
+    flex-shrink: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 50%;
+    padding: 2px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ctx-ring-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .ctx-bar-row { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 11px; }
+  .ctx-bar-lbl { width: 52px; color: var(--vscode-descriptionForeground); }
+  .ctx-bar-track { flex: 1; height: 5px; background: var(--vscode-panel-border); border-radius: 3px; overflow: hidden; }
+  .ctx-bar-fill { height: 100%; background: var(--vscode-textLink-foreground); }
+  @media (max-width: 360px) {
+    .pill-lbl { display: none; }
+    .model-wrap { flex-basis: 100%; justify-content: flex-start; margin-top: 2px; }
+    .controls { flex-wrap: wrap; }
+  }
   select, input[type="password"] {
     background: var(--vscode-dropdown-background);
     color: var(--vscode-dropdown-foreground);
@@ -1076,23 +1205,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <textarea id="prompt" rows="1" placeholder="Ask Butter... (@ to attach files)"></textarea>
     <div class="controls">
       <div class="controls-left">
-        <select id="workMode" title="Work Mode">
-          <option value="chat">Chat</option>
-          <option value="plan">Plan</option>
-          <option value="research">Research</option>
-        </select>
-        <select id="permLevel" title="Permission">
-          <option value="ask">Ask</option>
-          <option value="auto">Auto</option>
-          <option value="full">Full</option>
-          <option value="locked">Locked</option>
-        </select>
+        <div class="pill-wrap" id="modeWrap">
+          <button type="button" class="pill-btn" id="modeBtn" aria-haspopup="menu" aria-expanded="false" title="Work mode: Chat">
+            <span aria-hidden="true">&#9776;</span><span class="pill-lbl" id="modeLbl">Chat</span><span>&#9662;</span>
+          </button>
+          <div class="up-menu" id="modeMenu" role="menu" aria-label="Work Mode"></div>
+        </div>
+        <div class="pill-wrap" id="permWrap">
+          <button type="button" class="pill-btn" id="permBtn" aria-haspopup="menu" aria-expanded="false" title="Permission: Ask">
+            <span class="perm-dot ask" id="permDot"></span><span class="pill-lbl" id="permLbl">Ask</span><span>&#9662;</span>
+          </button>
+          <div class="up-menu" id="permMenu" role="menu" aria-label="Permission Level"></div>
+        </div>
         <div class="model-wrap" id="modelWrap">
-          <button type="button" class="model-btn" id="modelPickBtn" title="Model">qwen2.5-coder:7b</button>
-          <div class="model-menu" id="modelMenu"></div>
+          <button type="button" class="model-btn" id="modelPickBtn" aria-haspopup="menu" aria-expanded="false" title="ollama:qwen2.5-coder:7b">qwen2.5-coder:7b</button>
+          <div class="model-menu" id="modelMenu" role="menu" aria-label="Model"></div>
         </div>
       </div>
-      <button type="button" class="ctx-pill" id="ctxMeter" title="Context window used — click for breakdown">ctx --</button>
+      <button type="button" class="ctx-ring-btn" id="ctxMeter" title="Context window used — click for breakdown" aria-label="Context usage">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" fill="none" stroke="var(--vscode-panel-border)" stroke-width="2.5"></circle>
+          <circle id="ctxRingFill" cx="10" cy="10" r="7" fill="none" stroke="var(--vscode-textLink-foreground)" stroke-width="2.5" stroke-dasharray="43.98" stroke-dashoffset="43.98" transform="rotate(-90 10 10)" stroke-linecap="round"></circle>
+        </svg>
+      </button>
       <button type="button" class="send-btn" id="send" title="Send (Enter)" aria-label="Send message"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg></button>
     </div>
   </div>
@@ -1273,6 +1408,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const modelPickBtn = document.getElementById('modelPickBtn');
     const modelMenu = document.getElementById('modelMenu');
     const modelWrap = document.getElementById('modelWrap');
+    const modeBtn = document.getElementById('modeBtn');
+    const modeMenu = document.getElementById('modeMenu');
+    const modeWrap = document.getElementById('modeWrap');
+    const modeLbl = document.getElementById('modeLbl');
+    const permBtn = document.getElementById('permBtn');
+    const permMenu = document.getElementById('permMenu');
+    const permWrap = document.getElementById('permWrap');
+    const permLbl = document.getElementById('permLbl');
+    const permDot = document.getElementById('permDot');
+    let currentWorkMode = 'chat';
+    let currentPermLevel = 'ask';
+    let fullPermConfirmed = false;
+    let modelSearchQuery = '';
     const statusLine = document.getElementById('statusLine');
     const atMenu = document.getElementById('atMenu');
     const chipsBar = document.getElementById('chipsBar');
@@ -1727,7 +1875,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.textContent = p;
       log.appendChild(div);
       scrollToBottomIfPinned(true);
-      baseStageLabel = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
+      baseStageLabel = currentWorkMode + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       setTaskRunning(true);
       const atts = attachedFiles.map((f) => ({ path: f.path }));
       vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
@@ -2003,31 +2151,244 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const val = parseInt(document.getElementById('ctxWinSelect').value || '8192', 10);
       vscode.postMessage({ type: 'setContextWindow', tokens: val });
     };
-    document.getElementById('workMode').onchange = (e) => {
-      vscode.postMessage({ type: 'setMode', mode: e.target.value });
+    function closeAllComposerMenus() {
+      modeMenu.classList.remove('open');
+      permMenu.classList.remove('open');
+      modelMenu.classList.remove('open');
+      modeBtn.setAttribute('aria-expanded', 'false');
+      permBtn.setAttribute('aria-expanded', 'false');
+      modelPickBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function wireMenuKeyboard(menuEl, btnEl) {
+      menuEl.addEventListener('keydown', (e) => {
+        const items = Array.from(menuEl.querySelectorAll('[role="menuitem"]'));
+        if (items.length === 0) return;
+        const curIdx = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeAllComposerMenus();
+          btnEl.focus();
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          items[(curIdx + 1) % items.length].focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          items[(curIdx - 1 + items.length) % items.length].focus();
+        }
+      });
+    }
+    wireMenuKeyboard(modeMenu, modeBtn);
+    wireMenuKeyboard(permMenu, permBtn);
+    wireMenuKeyboard(modelMenu, modelPickBtn);
+
+    function selectWorkMode(val, lbl) {
+      currentWorkMode = val;
+      modeLbl.textContent = lbl || val;
+      modeBtn.title = 'Work mode: ' + (lbl || val);
+      closeAllComposerMenus();
+      vscode.postMessage({ type: 'setMode', mode: val });
+    }
+
+    function selectPermLevel(val) {
+      if (val === 'full' && !fullPermConfirmed) {
+        fullPermConfirmed = true;
+      }
+      currentPermLevel = val;
+      const cap = val.charAt(0).toUpperCase() + val.slice(1);
+      permLbl.textContent = cap;
+      permBtn.title = 'Permission: ' + cap;
+      permDot.className = 'perm-dot ' + val;
+      closeAllComposerMenus();
+      vscode.postMessage({ type: 'setPermission', permission: val });
+    }
+
+    function renderModeMenu() {
+      modeMenu.innerHTML = '';
+      const builtIns = [
+        ['chat', 'Chat', 'Direct Q&A and single-turn edits'],
+        ['plan', 'Plan', 'Creates a step-by-step to-do checklist'],
+        ['research', 'Research', 'Searches web & workspace before answering']
+      ];
+      for (const [val, lbl, desc] of builtIns) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'up-item' + (currentWorkMode === val ? ' active' : '');
+        b.setAttribute('role', 'menuitem');
+        b.innerHTML = '<strong></strong><span class="up-item-desc"></span>';
+        b.querySelector('strong').textContent = lbl;
+        b.querySelector('.up-item-desc').textContent = desc;
+        b.onclick = () => selectWorkMode(val, lbl);
+        modeMenu.appendChild(b);
+      }
+      for (const cm of cachedModes) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'up-item' + (currentWorkMode === cm.id ? ' active' : '');
+        b.setAttribute('role', 'menuitem');
+        const st = document.createElement('strong');
+        st.textContent = cm.label;
+        const ds = document.createElement('span');
+        ds.className = 'up-item-desc';
+        ds.textContent = (cm.planner && cm.planner.model) + ' -> ' + (cm.worker && cm.worker.model);
+        b.appendChild(st);
+        b.appendChild(ds);
+        b.onclick = () => selectWorkMode(cm.id, cm.label);
+        modeMenu.appendChild(b);
+      }
+    }
+
+    function renderPermMenu() {
+      permMenu.innerHTML = '';
+      const opts = [
+        ['locked', 'Locked', 'Read-only: blocks all file writes and commands'],
+        ['ask', 'Ask', 'Prompts before every write, command, or web call'],
+        ['auto', 'Auto', 'Applies edits; review them in Pending Changes bar'],
+        ['full', 'Full', 'Runs all edits & commands automatically (use with care)']
+      ];
+      for (const [val, lbl, desc] of opts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'up-item' + (currentPermLevel === val ? ' active' : '');
+        b.setAttribute('role', 'menuitem');
+        const row = document.createElement('div');
+        row.className = 'row';
+        const dot = document.createElement('span');
+        dot.className = 'perm-dot ' + val;
+        const st = document.createElement('strong');
+        st.textContent = lbl;
+        row.appendChild(dot);
+        row.appendChild(st);
+        const ds = document.createElement('span');
+        ds.className = 'up-item-desc';
+        ds.textContent = desc;
+        b.appendChild(row);
+        b.appendChild(ds);
+        b.onclick = () => {
+          if (val === 'full' && !fullPermConfirmed) {
+            ds.textContent = 'Click again to confirm Full permission';
+            fullPermConfirmed = true;
+            return;
+          }
+          selectPermLevel(val);
+        };
+        permMenu.appendChild(b);
+      }
+    }
+
+    modeBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = !modeMenu.classList.contains('open');
+      closeAllComposerMenus();
+      if (willOpen) {
+        renderModeMenu();
+        modeMenu.classList.add('open');
+        modeBtn.setAttribute('aria-expanded', 'true');
+      }
     };
-    document.getElementById('permLevel').onchange = (e) => {
-      vscode.postMessage({ type: 'setPermission', permission: e.target.value });
+    permBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = !permMenu.classList.contains('open');
+      closeAllComposerMenus();
+      if (willOpen) {
+        renderPermMenu();
+        permMenu.classList.add('open');
+        permBtn.setAttribute('aria-expanded', 'true');
+      }
     };
     modelPickBtn.onclick = (e) => {
       e.stopPropagation();
-      modelMenu.classList.toggle('open');
+      const willOpen = !modelMenu.classList.contains('open');
+      closeAllComposerMenus();
+      if (willOpen) {
+        renderModelMenu();
+        modelMenu.classList.add('open');
+        modelPickBtn.setAttribute('aria-expanded', 'true');
+        const si = modelMenu.querySelector('.model-search');
+        if (si) si.focus();
+      }
     };
     document.addEventListener('click', (e) => {
-      if (!modelWrap.contains(e.target)) {
-        modelMenu.classList.remove('open');
+      if (!modeWrap.contains(e.target) && !permWrap.contains(e.target) && !modelWrap.contains(e.target)) {
+        closeAllComposerMenus();
       }
     });
 
     function selectModel(provider, id) {
       currentModelKey = provider + ':' + id;
-      modelPickBtn.textContent = id + ' \u25BE';
+      modelPickBtn.textContent = id;
       modelPickBtn.title = currentModelKey;
-      modelMenu.classList.remove('open');
-      for (const el of modelMenu.querySelectorAll('.model-opt')) {
-        el.classList.toggle('active', el.dataset.key === currentModelKey);
-      }
+      closeAllComposerMenus();
       vscode.postMessage({ type: 'setModel', provider, model: id });
+    }
+
+    function renderModelMenu() {
+      modelMenu.innerHTML = '';
+      const searchIn = document.createElement('input');
+      searchIn.type = 'text';
+      searchIn.className = 'model-search';
+      searchIn.placeholder = 'Search models...';
+      searchIn.value = modelSearchQuery;
+      searchIn.onclick = (e) => e.stopPropagation();
+      searchIn.oninput = () => {
+        modelSearchQuery = searchIn.value.trim().toLowerCase();
+        renderModelListOnly(listBox);
+      };
+      modelMenu.appendChild(searchIn);
+      const listBox = document.createElement('div');
+      listBox.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
+      modelMenu.appendChild(listBox);
+      renderModelListOnly(listBox);
+    }
+
+    function renderModelListOnly(listBox) {
+      listBox.innerHTML = '';
+      const q = modelSearchQuery;
+      const filtered = (cachedModels || []).filter((it) => !q || (it.id + ' ' + it.provider).toLowerCase().indexOf(q) >= 0);
+      const groups = [
+        ['Local', (it) => it.source === 'ollama' || it.source === 'llama.cpp' || it.provider === 'ollama' || it.provider === 'llama'],
+        ['Cloud', (it) => it.provider === 'gemini' || it.provider === 'deepseek' || it.provider === 'openai']
+      ];
+      for (const [gTitle, pred] of groups) {
+        const items = filtered.filter(pred);
+        if (items.length === 0) continue;
+        const hdr = document.createElement('div');
+        hdr.className = 'rule-meta';
+        hdr.style.cssText = 'padding:4px 6px 2px;font-weight:600;';
+        hdr.textContent = gTitle;
+        listBox.appendChild(hdr);
+        for (const item of items) {
+          const key = item.provider + ':' + item.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('role', 'menuitem');
+          btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
+          btn.dataset.key = key;
+          const top = document.createElement('div');
+          top.className = 'model-opt-name';
+          top.textContent = item.id;
+          if (gTitle === 'Cloud') {
+            const cb = document.createElement('span');
+            cb.className = 'cloud-badge';
+            cb.textContent = 'cloud';
+            top.appendChild(cb);
+          }
+          btn.appendChild(top);
+          const detSpan = document.createElement('span');
+          detSpan.className = 'model-opt-detail';
+          detSpan.textContent = item.provider + (item.detail ? ' · ' + item.detail : '');
+          btn.appendChild(detSpan);
+          btn.onclick = () => selectModel(item.provider, item.id);
+          listBox.appendChild(btn);
+        }
+      }
+      if (filtered.length === 0) {
+        const emp = document.createElement('div');
+        emp.className = 'rule-meta';
+        emp.style.padding = '6px';
+        emp.textContent = 'No matching models';
+        listBox.appendChild(emp);
+      }
     }
 
     window.addEventListener('message', (ev) => {
@@ -2043,8 +2404,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         statusLine.className = m.isError ? 'status-line err' : 'status-line';
         if (m.isError) setTaskRunning(false);
         if ((m.text || '').indexOf('Connected') === 0) {
-          vscode.postMessage({ type: 'setMode', mode: document.getElementById('workMode').value });
-          vscode.postMessage({ type: 'setPermission', permission: document.getElementById('permLevel').value });
+          vscode.postMessage({ type: 'setMode', mode: currentWorkMode });
+          vscode.postMessage({ type: 'setPermission', permission: currentPermLevel });
         }
         return;
       }
@@ -2131,8 +2492,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             useB.style.padding = '2px 6px';
             useB.textContent = 'Use';
             useB.onclick = () => {
-              document.getElementById('workMode').value = cm.id;
-              vscode.postMessage({ type: 'setMode', mode: cm.id });
+              selectWorkMode(cm.id, cm.label);
               showPage(null);
             };
             acts.appendChild(useB);
@@ -2149,29 +2509,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             modesList.appendChild(row);
           }
         }
-        const wm = document.getElementById('workMode');
-        const prev = wm.value;
-        wm.innerHTML = '';
-        for (const [val, lbl] of [['chat', 'Chat'], ['plan', 'Plan'], ['research', 'Research']]) {
-          const opt = document.createElement('option');
-          opt.value = val;
-          opt.textContent = lbl;
-          wm.appendChild(opt);
-        }
-        if (m.modes.length > 0) {
-          const grp = document.createElement('optgroup');
-          grp.label = 'Custom Modes';
-          for (const cm of m.modes) {
-            const opt = document.createElement('option');
-            opt.value = cm.id;
-            opt.textContent = cm.label + (cm.has_cloud ? ' [cloud]' : '');
-            grp.appendChild(opt);
-          }
-          wm.appendChild(grp);
-        }
-        if (prev && Array.from(wm.options).some((o) => o.value === prev)) {
-          wm.value = prev;
-        }
+        renderModeMenu();
         return;
       }
       if (m.type === 'files') {
@@ -2326,62 +2664,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
-        modelMenu.innerHTML = '';
-        const groups = [
-          ['ollama', 'Ollama (Local)'],
-          ['llama', 'llama.cpp (Local GGUF)'],
-          ['gemini', 'Google Gemini (API)'],
-          ['deepseek', 'DeepSeek (API)'],
-          ['openai', 'OpenAI (API)']
-        ];
-        const usedKeys = new Set();
-        for (const [provKey, title] of groups) {
-          const items = m.models.filter((it) => matchProv(it.provider, provKey));
-          if (items.length === 0) continue;
-          const hdr = document.createElement('div');
-          hdr.className = 'rule-meta';
-          hdr.style.cssText = 'padding:4px 8px 2px;font-weight:600;opacity:0.8;';
-          hdr.textContent = title;
-          modelMenu.appendChild(hdr);
-          for (const item of items) {
-            const key = item.provider + ':' + item.id;
-            usedKeys.add(key);
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
-            btn.dataset.key = key;
-            const nameSpan = document.createElement('span');
-            nameSpan.className = 'model-opt-name';
-            nameSpan.textContent = item.id;
-            btn.appendChild(nameSpan);
-            if (item.detail) {
-              const detSpan = document.createElement('span');
-              detSpan.className = 'model-opt-detail';
-              detSpan.textContent = item.detail;
-              btn.appendChild(detSpan);
-            }
-            btn.onclick = () => selectModel(item.provider, item.id);
-            modelMenu.appendChild(btn);
-          }
-        }
-        for (const item of m.models) {
-          const key = item.provider + ':' + item.id;
-          if (usedKeys.has(key)) continue;
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'model-opt' + (key === currentModelKey ? ' active' : '');
-          btn.dataset.key = key;
-          const nameSpan = document.createElement('span');
-          nameSpan.className = 'model-opt-name';
-          nameSpan.textContent = key;
-          btn.appendChild(nameSpan);
-          btn.onclick = () => selectModel(item.provider, item.id);
-          modelMenu.appendChild(btn);
-        }
         if (m.models.length > 0) {
           const match = m.models.find((it) => (it.provider + ':' + it.id) === currentModelKey) || m.models[0];
           currentModelKey = match.provider + ':' + match.id;
-          modelPickBtn.textContent = match.id + ' \u25BE';
+          modelPickBtn.textContent = match.id;
           modelPickBtn.title = currentModelKey;
         }
         return;
@@ -2411,20 +2697,59 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (m.event === 'context_budget' && m.data) {
         const used = m.data.used_tokens || 0;
         const win = m.data.window_tokens || 8192;
-        const pct = win > 0 ? Math.round((used / win) * 100) : 0;
+        const pct = win > 0 ? Math.min(100, Math.round((used / win) * 100)) : 0;
+        const ringColor = pct > 90
+          ? 'var(--vscode-errorForeground)'
+          : pct >= 70
+          ? 'var(--vscode-editorWarning-foreground)'
+          : 'var(--vscode-textLink-foreground)';
+        const ringEl = document.getElementById('ctxRingFill');
+        if (ringEl) {
+          const circ = 43.98;
+          ringEl.setAttribute('stroke-dashoffset', String(circ * (1 - pct / 100)));
+          ringEl.setAttribute('stroke', ringColor);
+        }
         const trimmed = Array.isArray(m.data.trimmed) ? m.data.trimmed : [];
-        ctxMeter.textContent = 'ctx ' + pct + '%' + (trimmed.length ? ' !' : '');
-        ctxMeter.title = (used / 1000).toFixed(1) + 'k / ' + (win / 1000).toFixed(1) + 'k tokens — click for breakdown';
-        ctxMeter.className = trimmed.length ? 'ctx-pill warn' : 'ctx-pill';
+        ctxMeter.title = pct + '% - ' + used.toLocaleString() + ' of ' + win.toLocaleString() + ' tokens';
         const bd = m.data.breakdown || {};
-        ctxPopover.innerHTML = '<strong>Context Breakdown</strong><br>'
-          + 'System: ' + (bd.system || 0) + ' tok<br>'
-          + 'Tools: ' + (bd.tools || 0) + ' tok<br>'
-          + 'Rules: ' + (bd.rules || 0) + ' tok<br>'
-          + 'Skills: ' + (bd.skills || 0) + ' tok<br>'
-          + 'Files: ' + (bd.files || 0) + ' tok<br>'
-          + 'History: ' + (bd.history || 0) + ' tok'
-          + (trimmed.length ? '<br><span style="color:#fbbf24;">Trimmed: ' + trimmed.map((t) => t.detail).join(', ') + '</span>' : '');
+        const freeTok = Math.max(0, win - used);
+        const rows = [
+          ['System', bd.system || 0],
+          ['Tools', bd.tools || 0],
+          ['Rules', bd.rules || 0],
+          ['Skills', bd.skills || 0],
+          ['Files', bd.files || 0],
+          ['History', bd.history || 0],
+          ['Free', freeTok]
+        ];
+        ctxPopover.innerHTML = '<strong>Context (' + pct + '%)</strong>';
+        for (const [lbl, val] of rows) {
+          const r = document.createElement('div');
+          r.className = 'ctx-bar-row';
+          const wPct = win > 0 ? Math.min(100, Math.round((val / win) * 100)) : 0;
+          r.innerHTML = '<span class="ctx-bar-lbl"></span><div class="ctx-bar-track"><div class="ctx-bar-fill"></div></div><span></span>';
+          r.querySelector('.ctx-bar-lbl').textContent = lbl;
+          r.querySelector('.ctx-bar-fill').style.width = wPct + '%';
+          r.querySelectorAll('span')[1].textContent = String(val);
+          ctxPopover.appendChild(r);
+        }
+        if (trimmed.length) {
+          const tw = document.createElement('div');
+          tw.className = 'rule-meta';
+          tw.style.color = 'var(--vscode-editorWarning-foreground)';
+          tw.textContent = 'Trimmed: ' + trimmed.map((t) => t.detail).join(', ');
+          ctxPopover.appendChild(tw);
+        }
+        const cmpBtn = document.createElement('button');
+        cmpBtn.type = 'button';
+        cmpBtn.className = 'btn btn-no';
+        cmpBtn.style.cssText = 'margin-top:6px;width:100%;padding:4px 8px;font-size:11px;';
+        cmpBtn.textContent = 'Compact history';
+        cmpBtn.onclick = () => {
+          ctxPopover.classList.remove('open');
+          vscode.postMessage({ type: 'runCmd', command: 'compact' });
+        };
+        ctxPopover.appendChild(cmpBtn);
         return;
       }
       if (m.event === 'file_changed' && m.data) {
