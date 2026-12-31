@@ -893,10 +893,16 @@ class Agent:
 
             def _hb_loop() -> None:
                 interval = max(0.2, float(self.config.heartbeat_interval_s))
-                while not hb_stop.wait(interval):
-                    if cancel_event is not None and cancel_event.is_set():
+                last_beat = time.perf_counter()
+                while not hb_stop.is_set():
+                    time.sleep(0.1)
+                    if hb_stop.is_set() or (cancel_event is not None and cancel_event.is_set()):
                         break
-                    elapsed = int(time.perf_counter() - call_started)
+                    now_hb = time.perf_counter()
+                    if now_hb - last_beat < interval:
+                        continue
+                    last_beat = now_hb
+                    elapsed = int(now_hb - call_started)
                     self._emit(
                         ProviderHeartbeat(
                             stage=hb_stage[0],
@@ -1136,15 +1142,17 @@ class Agent:
                         )
                     elif (
                         _is_length_finish_reason(chat_response.finish_reason)
-                        and call.name in ("write_file", "edit_file")
+                        and call.name in ("write_file", "edit_file", "run_command")
                     ):
-                        result = ToolResult(
-                            ok=False,
-                            output=(
+                        cutoff_msg = (
+                            "Your output was cut off. Send a shorter command."
+                            if call.name == "run_command"
+                            else (
                                 "Your output was cut off. Write the file in smaller parts "
                                 "(skeleton first, then add functions with edit_file)."
-                            ),
+                            )
                         )
+                        result = ToolResult(ok=False, output=cutoff_msg)
                         self._emit(ToolFinished(call=call, result=result))
                     else:
                         self._emit(

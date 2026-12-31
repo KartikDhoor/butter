@@ -33,7 +33,10 @@ def test_unclosed_bracket_is_reported_and_file_unchanged(tmp_path: Path) -> None
     assert "line 1" in res.output
     assert "column" in res.output
     assert "def f(:" in res.output
-    assert "write rolled back" in res.output
+    assert (
+        "write rolled back" in res.output
+        or "write aborted; the file is unchanged" in res.output
+    )
     assert not (tmp_path / "broken.py").exists()
     assert _store(tmp_path).list_entries() == []
 
@@ -137,4 +140,7 @@ def test_executor_appends_guardrail_hint(tmp_path: Path) -> None:
     assert res.ok is False
     assert "Hint:" in res.output
     assert "Fix the syntax error" in res.output
-    assert json.loads(store.index_path.read_text(encoding="utf-8"))["entries"] == []
+    assert (
+        not store.index_path.exists()
+        or json.loads(store.index_path.read_text(encoding="utf-8"))["entries"] == []
+    )

@@ -40,9 +40,8 @@ def test_edit_file_preview_cases(tmp_path: Path) -> None:
     sample = tmp_path / "sample.py"
     sample.write_text("x = 1\nx = 1\ny = 2\n", encoding="utf-8")
 
-    assert "old_text is empty" in tool.preview(
-        {"path": "sample.py", "old_text": "", "new_text": "b"}
-    )
+    p_append = tool.preview({"path": "sample.py", "old_text": "", "new_text": "b"})
+    assert "+b" in p_append
     assert "old_text not found" in tool.preview(
         {"path": "sample.py", "old_text": "z = 9", "new_text": "b"}
     )
@@ -96,14 +95,14 @@ def test_edit_file_rejects_ambiguous_not_found_and_invalid_targets_without_modif
     assert "old_text not found" in res_missing_text.output
     assert "Hint: Re-read the file" in res_missing_text.output
 
-    # Empty old_text -> rejected with hint
+    # Empty old_text + empty new_text -> rejected with hint
     res_empty = executor.run(
         "edit_file",
-        {"path": "dup.py", "old_text": "", "new_text": "x"},
+        {"path": "dup.py", "old_text": "", "new_text": ""},
     )
     assert res_empty.ok is False
-    assert "old_text must be non-empty" in res_empty.output
-    assert "Hint: Provide the exact non-empty text snippet" in res_empty.output
+    assert "cannot both be empty" in res_empty.output
+    assert "insert_line=1" in res_empty.output
 
     # Missing file & directory
     res_no_file = executor.run(

@@ -190,8 +190,12 @@ def test_ctrl_c_during_retry_wait_cancels_single_task(
     agent = build_agent(workspace_path=tmp_path, provider=provider)
     agent.config.retry_base_delay = 0.01
 
+    orig_wait = threading.Event.wait
+
     def raise_interrupt(_self: threading.Event, timeout: float | None = None) -> bool:
-        raise KeyboardInterrupt
+        if provider.calls >= 1:
+            raise KeyboardInterrupt
+        return orig_wait(_self, timeout)
 
     monkeypatch.setattr(threading.Event, "wait", raise_interrupt)
     rc = run_single_task(agent, "hello")

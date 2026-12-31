@@ -72,10 +72,13 @@ def test_edit_file_insert_line_errors_and_empty_old_text_hint(tmp_path: Path) ->
     edit_tool = EditFileTool(guard=guard, backup_store=BackupStore(workspace_root=tmp_path))
 
     read_tool.execute({"path": "a.py"})
-    res_hint = edit_tool.execute({"path": "a.py", "old_text": "", "new_text": "# hi"})
-    assert not res_hint.ok
-    assert "old_text must be non-empty" in res_hint.output
-    assert "insert_line=1" in res_hint.output
+    res_append = edit_tool.execute({"path": "a.py", "old_text": "", "new_text": "# hi"})
+    assert res_append.ok
+    assert "# hi" in target.read_text(encoding="utf-8")
+
+    res_both_empty = edit_tool.execute({"path": "a.py", "old_text": "", "new_text": ""})
+    assert not res_both_empty.ok
+    assert "cannot both be empty" in res_both_empty.output
 
     res_oob = edit_tool.execute(
         {"path": "a.py", "old_text": "", "new_text": "# hi", "insert_line": 99}

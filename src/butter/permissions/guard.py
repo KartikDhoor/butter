@@ -34,7 +34,8 @@ class PathEscape(Exception):
         extra = f' Did you mean "{suggestion}"?' if suggestion else ""
         super().__init__(
             f"Blocked path traversal escape: '{attempted_path}' resolves outside "
-            f"the workspace root '{root}'. Hint: use a path relative to the workspace root.{extra}"
+            f"the workspace root '{root}'. Hint: All paths must reside within the "
+            f"workspace root; use a path relative to the workspace root.{extra}"
         )
 
 

@@ -762,8 +762,6 @@ class WriteFileTool(Tool):
             )
             _atomic_write_text(target, final_content)
         except OSError as exc:
-            if backup_entry is not None:
-                self.backup_store.discard_backup(backup_entry)
             READ_STAMPS.forget(target)
             return ToolResult(ok=False, output=_format_write_os_error(relpath, exc))
 
@@ -1024,8 +1022,6 @@ class EditFileTool(Tool):
             )
             _atomic_write_text(target, final_updated)
         except OSError as exc:
-            if backup_entry is not None:
-                self.backup_store.discard_backup(backup_entry)
             READ_STAMPS.forget(target)
             return ToolResult(ok=False, output=_format_write_os_error(relpath, exc))
 
