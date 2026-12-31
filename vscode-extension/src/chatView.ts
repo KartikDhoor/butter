@@ -546,15 +546,24 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .stage-bar {
     display: none;
-    padding: 4px 10px;
+    flex-shrink: 0;
+    padding: 4px 12px;
     font-size: 11px;
-    color: #60a5fa;
+    color: var(--vscode-descriptionForeground);
     align-items: center;
-    justify-content: space-between;
     gap: 6px;
-    border-top: 1px solid var(--vscode-panel-border);
   }
   .stage-bar.open { display: flex; }
+  .conn-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vscode-editorWarning-foreground);
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .conn-dot.ok { background: var(--vscode-testing-iconPassed); }
+  .conn-dot.err { background: var(--vscode-errorForeground); }
   .plan-box {
     flex-shrink: 0;
     display: flex;
@@ -695,8 +704,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   textarea {
     width: 100%;
-    min-height: 44px;
-    max-height: 120px;
+    min-height: 22px;
+    max-height: 152px;
+    line-height: 19px;
     resize: none;
     border: none;
     outline: none;
@@ -704,6 +714,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     color: var(--vscode-input-foreground);
     font-family: inherit;
     font-size: 13px;
+    overflow-y: hidden;
   }
   .controls { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; width: 100%; }
   .controls-left { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
@@ -777,14 +788,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .status-line.err { color: #f87171; }
   .send-btn {
     flex-shrink: 0;
-    background: #2563eb;
-    color: #fff;
-    border: none;
-    border-radius: 5px;
-    padding: 4px 10px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    border: 1px solid var(--vscode-panel-border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
-    font-weight: 600;
+    padding: 0;
   }
+  .send-btn:hover { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  .send-btn.running:hover { background: var(--vscode-errorForeground); color: var(--vscode-button-foreground); }
+  .send-btn svg { width: 14px; height: 14px; display: block; }
   .composer-chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip {
     display: inline-flex;
@@ -824,7 +842,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
   <div class="topbar">
-    <div class="topbar-title"><span class="badge">B</span> Butter</div>
+    <div class="topbar-title"><span class="badge">B</span> Butter <span id="connDot" class="conn-dot" title="Starting Butter server..."></span></div>
     <div style="display:flex;align-items:center;gap:2px;">
       <button class="icon-btn" id="modesBtn" title="Custom Orchestration Modes">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="8" cy="12" r="1.5"/><path d="M5.3 4.8l2 5.7M10.7 4.8l-2 5.7M5.5 4h5"/></svg>
@@ -846,7 +864,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </button>
     </div>
   </div>
-  <div id="statusLine" class="status-line">Starting Butter server...</div>
+  <div id="statusLine" class="status-line" style="display:none;"></div>
   <div id="cmdPanel">
     <div class="page-hdr">
       <strong>Commands &amp; Tools</strong>
@@ -983,18 +1001,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div id="log" role="log" aria-live="polite"></div>
   <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" title="Jump to latest">&darr; Latest</button>
   <div id="pendingBar" class="pending-bar"></div>
-  <div id="busyBar" class="stage-bar">
-    <div class="row" style="min-width:0;flex:1;">
-      <span class="spinner" aria-hidden="true"></span>
-      <span id="stageText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Thinking...</span>
-    </div>
-    <button class="btn btn-stop" id="stopBtn" style="padding:2px 8px;font-size:11px;">Stop</button>
+  <div id="busyBar" class="stage-bar" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="stageText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Thinking...</span>
   </div>
   <div class="input-wrap">
     <div id="ctxPopover" class="ctx-popover"></div>
     <div id="atMenu" class="at-menu" role="listbox" aria-label="Workspace files"></div>
     <div id="chipsBar" class="composer-chips"></div>
-    <textarea id="prompt" placeholder="Ask Butter... (@ to attach files, Enter to send)"></textarea>
+    <textarea id="prompt" rows="1" placeholder="Ask Butter... (@ to attach files)"></textarea>
     <div class="controls">
       <div class="controls-left">
         <select id="workMode" title="Work Mode">
@@ -1014,7 +1029,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         </div>
       </div>
       <button type="button" class="ctx-pill" id="ctxMeter" title="Context window used — click for breakdown">ctx --</button>
-      <button class="send-btn" id="send">&crarr;</button>
+      <button type="button" class="send-btn" id="send" title="Send (Enter)" aria-label="Send message"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg></button>
     </div>
   </div>
   <script>
@@ -1341,9 +1356,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       stageText.textContent = baseStageLabel + ' (' + elapsed + 's)' + warn;
     }
 
+    const sendSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>';
+    const stopSquareSvg = '<svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg>';
+
     function setTaskRunning(running) {
       taskRunning = running;
-      if (sendBtn) sendBtn.disabled = running;
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.classList.toggle('running', running);
+        sendBtn.innerHTML = running ? stopSquareSvg : sendSvg;
+        sendBtn.title = running ? 'Stop current task' : 'Send (Enter)';
+        sendBtn.setAttribute('aria-label', running ? 'Stop current task' : 'Send message');
+      }
       if (running) {
         lastEventAt = Date.now();
         if (!busyStartedAt) busyStartedAt = Date.now();
@@ -1463,6 +1487,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const atts = attachedFiles.map((f) => ({ path: f.path }));
       vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
       promptEl.value = '';
+      promptEl.style.height = 'auto';
+      promptEl.style.overflowY = 'hidden';
       attachedFiles = [];
       renderChips();
     }
@@ -1485,7 +1511,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       promptEl.focus();
     }
 
+    function autoResizePrompt() {
+      promptEl.style.height = 'auto';
+      const h = Math.min(promptEl.scrollHeight, 152);
+      promptEl.style.height = h + 'px';
+      promptEl.style.overflowY = promptEl.scrollHeight > 152 ? 'auto' : 'hidden';
+    }
+
     promptEl.addEventListener('input', () => {
+      autoResizePrompt();
       const pos = promptEl.selectionStart || 0;
       const before = promptEl.value.slice(0, pos);
       const m = before.match(/(^|\s)@([^\s@]*)$/);
@@ -1500,7 +1534,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }, 120);
     });
 
-    document.getElementById('send').onclick = sendPrompt;
+    document.getElementById('send').onclick = () => {
+      if (taskRunning) {
+        vscode.postMessage({ type: 'stopTask' });
+        setTaskRunning(false);
+        return;
+      }
+      sendPrompt();
+    };
     promptEl.addEventListener('keydown', (e) => {
       if (atMenu.classList.contains('open') && atMatches.length > 0) {
         if (e.key === 'ArrowDown') {
@@ -1561,10 +1602,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         atMenu.appendChild(btn);
       });
     }
-    document.getElementById('stopBtn').onclick = () => {
-      vscode.postMessage({ type: 'stopTask' });
-      setTaskRunning(false);
-    };
+    const stopBtnEl = document.getElementById('stopBtn');
+    if (stopBtnEl) {
+      stopBtnEl.onclick = () => {
+        vscode.postMessage({ type: 'stopTask' });
+        setTaskRunning(false);
+      };
+    }
     ctxMeter.onclick = (e) => {
       e.stopPropagation();
       ctxPopover.classList.toggle('open');
@@ -1744,9 +1788,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     window.addEventListener('message', (ev) => {
       const m = ev.data;
       if (m.type === 'status') {
+        const connDot = document.getElementById('connDot');
+        if (connDot) {
+          connDot.title = m.text || '';
+          const ok = (m.text || '').indexOf('Connected') === 0;
+          connDot.className = 'conn-dot' + (m.isError ? ' err' : (ok ? ' ok' : ''));
+        }
         statusLine.textContent = m.text || '';
         statusLine.className = m.isError ? 'status-line err' : 'status-line';
-        if (m.isError) busyBar.classList.remove('open');
+        if (m.isError) setTaskRunning(false);
         if ((m.text || '').indexOf('Connected') === 0) {
           vscode.postMessage({ type: 'setMode', mode: document.getElementById('workMode').value });
           vscode.postMessage({ type: 'setPermission', permission: document.getElementById('permLevel').value });
