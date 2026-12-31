@@ -1134,6 +1134,18 @@ class Agent:
                                 f"({mode_label})."
                             ),
                         )
+                    elif (
+                        _is_length_finish_reason(chat_response.finish_reason)
+                        and call.name in ("write_file", "edit_file")
+                    ):
+                        result = ToolResult(
+                            ok=False,
+                            output=(
+                                "Your output was cut off. Write the file in smaller parts "
+                                "(skeleton first, then add functions with edit_file)."
+                            ),
+                        )
+                        self._emit(ToolFinished(call=call, result=result))
                     else:
                         self._emit(
                             ProviderHeartbeat(

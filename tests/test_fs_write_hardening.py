@@ -171,5 +171,59 @@ def test_a5_os_errors_and_reserved_names_cleanup_backup_and_stamp(
         READ_STAMPS.record(target)
 
 
+def test_a6_truncated_output_blocks_write_and_edit(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.registry import ToolRegistry
+
+    class _TruncatedProvider:
+        name = "ollama"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(
+            self,
+            messages: list[Message],
+            tools: list | None = None,
+            **_kw: object,
+        ) -> ChatResponse:
+            self.calls += 1
+            if self.calls == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="t1",
+                                name="write_file",
+                                arguments={"path": "cut.py", "content": "x = 1\n"},
+                            )
+                        ],
+                    ),
+                    finish_reason="length",
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="Understood."),
+                finish_reason="stop",
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_TruncatedProvider(), executor=exe, config=AgentConfig(max_turns=3))  # type: ignore[arg-type]
+    agent.run("Write cut.py")
+    assert not (tmp_path / "cut.py").exists()
+    tool_msgs = [m for m in agent.messages if m.role == "tool"]
+    assert any("Your output was cut off." in m.content for m in tool_msgs)
+
+
+
 
 
