@@ -33,6 +33,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (Array.isArray(settingsRes.keys)) {
         this.view?.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
       }
+      const baseRes = await client.getBaselines();
+      this.view?.webview.postMessage({ type: "baselines", entries: baseRes.entries ?? [] });
     } catch {
       // Ignore initial model/mode fetch errors
     }
@@ -94,6 +96,36 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           }
         }
         await vscode.commands.executeCommand("butter.diffLatestBackup");
+      } else if (msg.type === "acceptBaseline") {
+        try {
+          const payload = msg.all
+            ? { all: true }
+            : { path: String(msg.path ?? "") };
+          await this.client.acceptBaseline(payload);
+        } catch {
+          // Ignore
+        }
+      } else if (msg.type === "rejectBaseline") {
+        try {
+          const payload = msg.all
+            ? { all: true, force: Boolean(msg.force) }
+            : msg.message_id
+              ? { message_id: String(msg.message_id), force: Boolean(msg.force) }
+              : { path: String(msg.path ?? ""), force: Boolean(msg.force) };
+          const res = await this.client.rejectBaseline(payload);
+          if (res.conflict) {
+            const pick = await vscode.window.showWarningMessage(
+              String(res.error || "File was edited manually."),
+              "Force Reject",
+              "Keep My Edits"
+            );
+            if (pick === "Force Reject") {
+              await this.client.rejectBaseline({ ...payload, force: true });
+            }
+          }
+        } catch {
+          // Ignore
+        }
       } else if (msg.type === "listRuns") {
         try {
           const res = await this.client.getRuns();
@@ -476,6 +508,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     box-shadow: 0 4px 12px rgba(0,0,0,0.4);
   }
   .ctx-popover.open { display: block; }
+  .pending-bar {
+    display: none;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editorWidget-background);
+    max-height: 140px;
+    overflow-y: auto;
+    font-size: 11px;
+  }
+  .pending-bar.open { display: flex; }
+  .pending-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
   .stage-bar {
     display: none;
     padding: 4px 10px;
@@ -914,6 +965,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="log" role="log" aria-live="polite"></div>
   <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" title="Jump to latest">&darr; Latest</button>
+  <div id="pendingBar" class="pending-bar"></div>
   <div id="busyBar" class="stage-bar">
     <div class="row" style="min-width:0;flex:1;">
       <span class="spinner" aria-hidden="true"></span>
@@ -1270,6 +1322,74 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
 
+    function renderPendingBar(entries) {
+      const bar = document.getElementById('pendingBar');
+      if (!bar) return;
+      if (!Array.isArray(entries) || entries.length === 0) {
+        bar.classList.remove('open');
+        bar.innerHTML = '';
+        return;
+      }
+      bar.classList.add('open');
+      bar.innerHTML = '';
+      const hdr = document.createElement('div');
+      hdr.className = 'pending-row';
+      const totalAdd = entries.reduce((s, e) => s + (e.added || 0), 0);
+      const totalDel = entries.reduce((s, e) => s + (e.removed || 0), 0);
+      const title = document.createElement('strong');
+      title.textContent = entries.length + ' pending (+' + totalAdd + ' -' + totalDel + ')';
+      const acts = document.createElement('div');
+      acts.className = 'row';
+      const accAll = document.createElement('button');
+      accAll.className = 'btn btn-yes';
+      accAll.style.padding = '2px 6px';
+      accAll.textContent = 'Accept All';
+      accAll.onclick = () => vscode.postMessage({ type: 'acceptBaseline', all: true });
+      const rejAll = document.createElement('button');
+      rejAll.className = 'btn btn-no';
+      rejAll.style.padding = '2px 6px';
+      rejAll.textContent = 'Reject All';
+      rejAll.onclick = () => vscode.postMessage({ type: 'rejectBaseline', all: true });
+      acts.appendChild(accAll);
+      acts.appendChild(rejAll);
+      hdr.appendChild(title);
+      hdr.appendChild(acts);
+      bar.appendChild(hdr);
+      for (const e of entries) {
+        const row = document.createElement('div');
+        row.className = 'pending-row';
+        const lbl = document.createElement('span');
+        lbl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        lbl.textContent = e.path + ' [' + (e.kind || 'modified') + ' +' + (e.added || 0) + ' -' + (e.removed || 0) + ']';
+        lbl.title = e.path;
+        const rActs = document.createElement('div');
+        rActs.className = 'row';
+        const df = document.createElement('button');
+        df.className = 'btn btn-copy';
+        df.style.padding = '1px 5px';
+        df.textContent = 'Diff';
+        df.onclick = () => vscode.postMessage({ type: 'openDiff', path: e.path });
+        const ac = document.createElement('button');
+        ac.className = 'btn btn-yes';
+        ac.style.padding = '1px 5px';
+        ac.textContent = '✓';
+        ac.title = 'Accept file';
+        ac.onclick = () => vscode.postMessage({ type: 'acceptBaseline', path: e.path });
+        const rj = document.createElement('button');
+        rj.className = 'btn btn-no';
+        rj.style.padding = '1px 5px';
+        rj.textContent = '✕';
+        rj.title = 'Reject file';
+        rj.onclick = () => vscode.postMessage({ type: 'rejectBaseline', path: e.path });
+        rActs.appendChild(df);
+        rActs.appendChild(ac);
+        rActs.appendChild(rj);
+        row.appendChild(lbl);
+        row.appendChild(rActs);
+        bar.appendChild(row);
+      }
+    }
+
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
@@ -1599,6 +1719,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         refreshAllRoleDropdowns();
         return;
       }
+      if (m.type === 'baselines' && Array.isArray(m.entries)) {
+        renderPendingBar(m.entries);
+        return;
+      }
       if (m.type === 'models' && Array.isArray(m.models)) {
         cachedModels = m.models;
         refreshAllRoleDropdowns();
@@ -1855,6 +1979,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         updateScrollBtn();
         return;
       }
+      if (m.type === 'baselines' && Array.isArray(m.entries)) {
+        renderPendingBar(m.entries);
+        return;
+      }
       if (m.type === 'models' && Array.isArray(m.models)) {
         modelMenu.innerHTML = '';
         const groups = [
@@ -1917,6 +2045,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type !== 'serveEvent') return;
+      if (m.event === 'baselines_updated' && m.data && Array.isArray(m.data.entries)) {
+        renderPendingBar(m.data.entries);
+        return;
+      }
       if (m.event === 'plan_updated' && Array.isArray(m.data.steps)) {
         isPlanRun = true;
         if (!activePlanBox) {
@@ -1961,6 +2093,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const bd = m.data.breakdown || {};
         ctxPopover.innerHTML = '<strong>Context Breakdown</strong><br>'
           + 'System: ' + (bd.system || 0) + ' tok<br>'
+          + 'Tools: ' + (bd.tools || 0) + ' tok<br>'
           + 'Rules: ' + (bd.rules || 0) + ' tok<br>'
           + 'Skills: ' + (bd.skills || 0) + ' tok<br>'
           + 'Files: ' + (bd.files || 0) + ' tok<br>'

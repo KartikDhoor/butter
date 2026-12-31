@@ -1,0 +1,301 @@
+"""Dynamic ModelProfile, runtime preflight, compact RepoMap, and cache-ordered prompts."""
+
+from __future__ import annotations
+
+import ast
+import fnmatch
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from butter.agent.prompts import estimate_tokens
+from butter.permissions import is_sensitive_path
+from butter.tools.read_tools import IGNORED_DIRS
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    """Per-model context window, compaction threshold, and budget settings."""
+
+    provider: str
+    model: str
+    effective_window_tokens: int = 8192
+    compact_at_ratio: float = 0.65
+    repo_map_budget_tokens: int = 400
+    plan_state_budget_tokens: int = 200
+    supports_prompt_cache: bool = False
+    tool_reliability: str = "medium"
+
+
+def resolve_model_profile(
+    provider: str,
+    model: str,
+    *,
+    num_ctx: int | None = None,
+    config_path: Path | None = None,
+) -> ModelProfile:
+    """Build a ``ModelProfile`` with config overrides from ``~/.butter/config.toml``."""
+    prov = provider.strip().lower()
+    mod = model.strip()
+    is_cloud = prov in ("deepseek", "gemini", "openai")
+    if prov == "ollama" and num_ctx is not None and num_ctx > 0:
+        win = int(num_ctx)
+    elif prov == "deepseek":
+        win = 65536
+    elif prov == "gemini":
+        win = 131072
+    elif prov == "openai":
+        win = 128000
+    else:
+        win = int(num_ctx or 8192)
+
+    compact_ratio = 0.85 if is_cloud else 0.65
+    repo_budget = 1024 if is_cloud or win >= 32768 else 400
+    plan_budget = 800 if is_cloud or win >= 32768 else 200
+    reliability = "high" if is_cloud else ("low" if "3b" in mod.lower() else "medium")
+
+    cfg_file = config_path if config_path is not None else (Path.home() / ".butter" / "config.toml")
+    if cfg_file.is_file():
+        try:
+            with cfg_file.open("rb") as fh:
+                data = tomllib.load(fh)
+            ctx_tbl = data.get("context")
+            if isinstance(ctx_tbl, dict):
+                if "repo_map_budget_tokens" in ctx_tbl:
+                    repo_budget = int(ctx_tbl["repo_map_budget_tokens"])
+                if "plan_state_budget_tokens" in ctx_tbl:
+                    plan_budget = int(ctx_tbl["plan_state_budget_tokens"])
+            models_tbl = data.get("models")
+            if isinstance(models_tbl, dict):
+                m_entry = models_tbl.get(f"{prov}:{mod}")
+                if isinstance(m_entry, dict):
+                    if "context_window_tokens" in m_entry:
+                        win = int(m_entry["context_window_tokens"])
+                    if "compact_at_ratio" in m_entry:
+                        compact_ratio = float(m_entry["compact_at_ratio"])
+                    if "repo_map_budget_tokens" in m_entry:
+                        repo_budget = int(m_entry["repo_map_budget_tokens"])
+                    if "plan_state_budget_tokens" in m_entry:
+                        plan_budget = int(m_entry["plan_state_budget_tokens"])
+        except (OSError, tomllib.TOMLDecodeError, ValueError, TypeError):
+            pass
+
+    return ModelProfile(
+        provider=prov,
+        model=mod,
+        effective_window_tokens=max(1024, win),
+        compact_at_ratio=max(0.3, min(0.95, compact_ratio)),
+        repo_map_budget_tokens=max(100, min(2048, repo_budget)),
+        plan_state_budget_tokens=max(80, min(2000, plan_budget)),
+        supports_prompt_cache=prov in ("deepseek", "gemini"),
+        tool_reliability=reliability,
+    )
+
+
+def detect_runtime_preflight(workspace_root: Path) -> str:
+    """Probe available CLI runtimes once and render a compact ``<runtime>`` block."""
+    parts: list[str] = []
+    py_exe = "python" if shutil.which("python") else (
+        "python3" if shutil.which("python3") else Path(sys.executable).name
+    )
+    has_pytest = False
+    try:
+        chk = subprocess.run(
+            [sys.executable, "-m", "pytest", "--version"],
+            capture_output=True,
+            timeout=1.5,
+        )
+        has_pytest = chk.returncode == 0
+    except Exception:
+        has_pytest = False
+    test_cmd = f"{py_exe} -m pytest -q" if has_pytest else f"{py_exe} -m unittest discover"
+    parts.append(f"python={py_exe}, test='{test_cmd}'")
+
+    if (workspace_root / "package.json").is_file():
+        node_ok = bool(shutil.which("node"))
+        npm_ok = bool(shutil.which("npm"))
+        tsx_ok = bool(shutil.which("tsx")) or (
+            workspace_root / "node_modules" / ".bin" / "tsx"
+        ).exists()
+        parts.append(f"node={node_ok}, npm={npm_ok}, tsx={tsx_ok}")
+
+    if (workspace_root / ".git").exists():
+        parts.append("git=yes")
+    return "<runtime>" + " | ".join(parts) + "</runtime>"
+
+
+def _extract_symbols(path: Path) -> list[str]:
+    """Return compact top-level class/function signatures for ``path``."""
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    syms: list[str] = []
+    if path.suffix == ".py":
+        try:
+            tree = ast.parse(txt)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = [a.arg for a in node.args.args[:4]]
+                    syms.append(f"def {node.name}({', '.join(args)})")
+                elif isinstance(node, ast.ClassDef):
+                    syms.append(f"class {node.name}")
+            return syms[:12]
+        except SyntaxError:
+            pass
+    for ln in txt.splitlines():
+        m = re.match(r"^\s*(?:export\s+)?(?:async\s+)?(?:def|function|class)\s+([A-Za-z0-9_]+)", ln)
+        if m:
+            syms.append(m.group(1))
+            if len(syms) >= 12:
+                break
+    return syms
+
+
+def build_repo_map(
+    workspace_root: Path,
+    *,
+    focus_paths: tuple[str, ...] = (),
+    budget_tokens: int = 400,
+) -> str:
+    """Build a deterministic compact symbol map within ``budget_tokens``."""
+    root = workspace_root.resolve()
+    gi_pats: list[str] = []
+    gi_file = root / ".gitignore"
+    if gi_file.is_file():
+        try:
+            gi_pats = [
+                ln.strip().rstrip("/")
+                for ln in gi_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+        except OSError:
+            gi_pats = []
+
+    exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"}
+    candidates: list[tuple[int, str, Path]] = []
+    focus_set = {p.replace("\\", "/") for p in focus_paths}
+    for rdir, dirs, fnames in os.walk(root):
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in IGNORED_DIRS and not any(fnmatch.fnmatch(d, p) for p in gi_pats)
+        )
+        for fn in sorted(fnames):
+            fp = Path(rdir) / fn
+            if fp.suffix.lower() not in exts:
+                continue
+            rel = fp.relative_to(root).as_posix()
+            if is_sensitive_path(rel) or any(
+                fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(fn, p) for p in gi_pats
+            ):
+                continue
+            rank = 0 if rel in focus_set else 1
+            candidates.append((rank, rel, fp))
+
+    candidates.sort(key=lambda t: (t[0], t[1]))
+    lines: list[str] = []
+    used = 0
+    for _, rel, fp in candidates:
+        syms = _extract_symbols(fp)
+        row = f"{rel}: {', '.join(syms)}" if syms else rel
+        tok = estimate_tokens(row) + 1
+        if used + tok > budget_tokens and lines:
+            break
+        lines.append(row)
+        used += tok
+    if not lines:
+        return ""
+    return "<repo_map>\n" + "\n".join(lines) + "\n</repo_map>"
+
+
+@dataclass
+class PlanStateTracker:
+    """Compact rolling state across multi-step plans."""
+
+    files_created: list[str] = field(default_factory=list)
+    files_edited: list[str] = field(default_factory=list)
+    last_command: str = ""
+
+    def record_write(self, path: str, *, created: bool = False) -> None:
+        if created:
+            if path not in self.files_created:
+                self.files_created.append(path)
+        elif path not in self.files_edited and path not in self.files_created:
+            self.files_edited.append(path)
+
+    def record_command(self, cmd: str, exit_code: int, first_err: str = "") -> None:
+        suffix = f": {first_err}" if first_err else ""
+        self.last_command = f"{cmd} -> exit={exit_code}{suffix}"
+
+    def render(self, *, budget_tokens: int = 200) -> str:
+        parts: list[str] = []
+        if self.files_created:
+            parts.append("created=" + ", ".join(self.files_created[-10:]))
+        if self.files_edited:
+            parts.append("edited=" + ", ".join(self.files_edited[-10:]))
+        if self.last_command:
+            parts.append("last_cmd=" + self.last_command)
+        body = " | ".join(parts)
+        if not body:
+            return ""
+        max_chars = max(120, int(budget_tokens * 3.5))
+        if len(body) > max_chars:
+            body = body[:max_chars] + "..."
+        return f"<plan_state>{body}</plan_state>"
+
+
+def build_static_prefix(
+    *,
+    system_prompt: str,
+    tools_block: str,
+    rules: list[dict[str, Any]],
+    skills: list[dict[str, Any]],
+    repo_map: str,
+    runtime_block: str,
+) -> str:
+    """Build deterministic static prefix (system, tools, rules, skills, repo_map, runtime)."""
+    ordered_rules = sorted(
+        rules,
+        key=lambda r: (int(r.get("priority", 50)), str(r.get("name", ""))),
+    )
+    ordered_skills = sorted(skills, key=lambda s: str(s.get("name", "")))
+    rules_txt = "\n".join(
+        f"[{r.get('name', '')}]\n{r.get('text', '')}"
+        for r in ordered_rules
+        if r.get("enabled", True) and r.get("text")
+    )
+    skills_txt = "\n".join(
+        f"[{s.get('name', '')}]\n{s.get('text', '')}"
+        for s in ordered_skills
+        if s.get("text")
+    )
+    sections = [
+        system_prompt.strip(),
+        tools_block.strip(),
+        f"<rules>\n{rules_txt}\n</rules>" if rules_txt else "",
+        f"<skills>\n{skills_txt}\n</skills>" if skills_txt else "",
+        repo_map.strip(),
+        runtime_block.strip(),
+    ]
+    return "\n\n".join(sec for sec in sections if sec)
+
+
+def build_cache_ordered_prompt(
+    *,
+    static_prefix: str,
+    plan_state: str,
+    attached_files: str,
+    user_message: str,
+) -> str:
+    """Append variable sections AFTER ``static_prefix`` to preserve prefix prompt caching."""
+    tail = [s.strip() for s in (plan_state, attached_files, user_message) if s and s.strip()]
+    if not static_prefix.strip():
+        return "\n\n".join(tail)
+    return static_prefix.strip() + "\n\n" + "\n\n".join(tail)

@@ -124,6 +124,8 @@ class ServeState:
         self._last_prompt: str = ""
         self._turn_changed_files: list[str] = []
         self._turn_tool_names: list[str] = []
+        self._turn_message_id: str = ""
+        self._pending_cmd_snap: dict[str, tuple[int, int]] | None = None
         self._unsub = agent.event_bus.subscribe(self._on_event)
         self._prev_prompt_fn = agent.executor.prompt_fn
         agent.executor.prompt_fn = self._prompt_via_event_bus
@@ -139,24 +141,37 @@ class ServeState:
         return compute_rules_budget(win)
 
     def emit_context_budget(self) -> dict[str, Any]:
-        from butter.agent.budget import compute_context_budget
+        from butter.agent.budget import (
+            ZONE_FILES,
+            ZONE_HISTORY,
+            ZONE_RULES,
+            ZONE_SKILLS,
+            ZONE_SYSTEM,
+            ZONE_TOOLS,
+            compute_context_budget,
+        )
 
         cfg = getattr(self.agent, "config", None)
         win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
         rules_info = self.list_rules()
         used_total = int(rules_info.get("total_tokens", 0))
         system_tok = 0
+        tools_tok = 0
         skills_tok = 0
         files_tok = 0
         history_tok = 0
+        rules_tok = int(rules_info.get("total_tokens", 0))
         if hasattr(self.agent, "_visible_tools") and hasattr(self.agent, "token_estimator"):
             rep = compute_context_budget(self.agent, window_tokens=win)
             zone_map = {z.name.lower(): int(z.used_tokens) for z in rep.zones}
             used_total = int(rep.total_used_tokens)
-            system_tok = zone_map.get("system", 0)
-            skills_tok = zone_map.get("skills", 0)
-            files_tok = zone_map.get("files", 0)
-            history_tok = zone_map.get("history", zone_map.get("messages", 0))
+            system_tok = zone_map.get(ZONE_SYSTEM.lower(), 0)
+            tools_tok = zone_map.get(ZONE_TOOLS.lower(), 0)
+            if not rules_tok:
+                rules_tok = zone_map.get(ZONE_RULES.lower(), 0)
+            skills_tok = zone_map.get(ZONE_SKILLS.lower(), 0)
+            files_tok = zone_map.get(ZONE_FILES.lower(), 0)
+            history_tok = zone_map.get(ZONE_HISTORY.lower(), 0)
         trimmed: list[dict[str, str]] = []
         for rname in rules_info.get("rules_dropped", []):
             trimmed.append({"section": "rules", "detail": f"Dropped rule '{rname}' (budget)"})
@@ -165,7 +180,8 @@ class ServeState:
             "window_tokens": win,
             "breakdown": {
                 "system": system_tok,
-                "rules": int(rules_info.get("total_tokens", 0)),
+                "tools": tools_tok,
+                "rules": rules_tok,
                 "skills": skills_tok,
                 "files": files_tok,
                 "history": history_tok,
@@ -334,6 +350,24 @@ class ServeState:
                 "active_run": self._active_run,
                 "last_seq": self._event_seq,
             }
+
+    def _get_baseline_store(self) -> Any:
+        from pathlib import Path
+
+        from butter.tools.baselines import BaselineStore
+
+        ws = self._workspace_root()
+        if ws is None:
+            return None
+        sid = str(getattr(self.agent, "_session_id", "") or "default")
+        return BaselineStore(Path(ws), session_id=sid)
+
+    def list_baselines(self) -> list[dict[str, Any]]:
+        store = self._get_baseline_store()
+        if store is None:
+            return []
+        entries: list[dict[str, Any]] = store.list_pending()
+        return entries
 
     def list_tools_info(self) -> dict[str, Any]:
         visible = self.agent._visible_tools() if hasattr(self.agent, "_visible_tools") else []
@@ -704,16 +738,59 @@ class ServeState:
         if name == "task_started":
             self._turn_changed_files = []
             self._turn_tool_names = []
+            self._turn_message_id = secrets.token_hex(6)
+        elif name == "tool_requested":
+            tname = str(payload.get("name") or "").strip()
+            args = payload.get("arguments") or {}
+            bstore = self._get_baseline_store()
+            if bstore is not None:
+                if tname in ("write_file", "edit_file") and isinstance(args, dict):
+                    fpath = str(args.get("path") or "").strip()
+                    if fpath:
+                        try:
+                            bstore.capture_before(fpath, message_id=self._turn_message_id)
+                        except Exception:
+                            pass
+                elif tname == "run_command":
+                    snap, truncated = bstore.snapshot_workspace()
+                    if truncated:
+                        self._pending_cmd_snap = None
+                        self.emit_custom_event(
+                            "context_notice",
+                            {
+                                "message": (
+                                    "Large repo (>5,000 files or >1.5s scan): "
+                                    "command-side file changes were not tracked for review."
+                                )
+                            },
+                        )
+                    else:
+                        self._pending_cmd_snap = snap
         elif name == "tool_finished" and getattr(event, "result", None) is not None:
             res = getattr(event, "result")
-            tname = str(payload.get("tool_name") or "").strip()
+            tname = str(payload.get("name") or payload.get("tool_name") or "").strip()
             if tname and tname not in self._turn_tool_names:
                 self._turn_tool_names.append(tname)
+            bstore = self._get_baseline_store()
+            if bstore is not None and tname == "run_command" and self._pending_cmd_snap is not None:
+                cmd_changed = bstore.record_command_diff(
+                    self._pending_cmd_snap, message_id=self._turn_message_id
+                )
+                self._pending_cmd_snap = None
+                if cmd_changed:
+                    self.emit_custom_event(
+                        "baselines_updated", {"entries": self.list_baselines()}
+                    )
             changed = list(getattr(res, "changed_files", ()) or ())
             if changed:
                 for fp in changed:
                     if fp not in self._turn_changed_files:
                         self._turn_changed_files.append(fp)
+                    if bstore is not None:
+                        try:
+                            bstore.record_after(fp, message_id=self._turn_message_id)
+                        except Exception:
+                            pass
                     self.emit_custom_event(
                         "file_changed",
                         {
@@ -724,6 +801,10 @@ class ServeState:
                             "diff_preview": str(getattr(res, "output", ""))[:1200],
                             "requires_approval": False,
                         },
+                    )
+                if bstore is not None:
+                    self.emit_custom_event(
+                        "baselines_updated", {"entries": self.list_baselines()}
                     )
         elif name == "task_finished" and not str(payload.get("text") or "").strip():
             n_tools = int(payload.get("tool_calls_count") or 0)
@@ -1013,6 +1094,18 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/tools":
                 self._send_json(HTTPStatus.OK, state.list_tools_info())
                 return
+            if self.path == "/baselines":
+                self._send_json(HTTPStatus.OK, {"entries": state.list_baselines()})
+                return
+            if self.path.startswith("/baselines/hunks"):
+                from urllib.parse import parse_qs, urlparse
+
+                qs = parse_qs(urlparse(self.path).query)
+                fpath = str(qs.get("path", [""])[0])
+                bstore = state._get_baseline_store()
+                hunks = bstore.list_hunks(fpath) if (bstore is not None and fpath) else []
+                self._send_json(HTTPStatus.OK, {"path": fpath, "hunks": hunks})
+                return
             if self.path == "/runs":
                 self._send_json(HTTPStatus.OK, {"runs": state.list_runs()})
                 return
@@ -1177,6 +1270,55 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing command"})
                     return
                 self._send_json(HTTPStatus.OK, state.run_command(cmd))
+                return
+            if self.path == "/baselines/accept":
+                bstore = state._get_baseline_store()
+                if bstore is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                if body.get("all"):
+                    res = bstore.accept_all()
+                elif body.get("path"):
+                    res = bstore.accept_file(str(body["path"]))
+                else:
+                    res = {"ok": False, "error": "missing path or all"}
+                state.emit_custom_event("baselines_updated", {"entries": state.list_baselines()})
+                self._send_json(HTTPStatus.OK, res)
+                return
+            if self.path == "/baselines/reject":
+                bstore = state._get_baseline_store()
+                if bstore is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                force = bool(body.get("force", False))
+                if body.get("all"):
+                    res = bstore.reject_all(force=force)
+                elif body.get("message_id"):
+                    res = bstore.reject_message(str(body["message_id"]), force=force)
+                elif body.get("path"):
+                    res = bstore.reject_file(str(body["path"]), force=force)
+                else:
+                    res = {"ok": False, "error": "missing path, message_id, or all"}
+                state.emit_custom_event("baselines_updated", {"entries": state.list_baselines()})
+                self._send_json(HTTPStatus.OK, res)
+                return
+            if self.path == "/baselines/hunk/accept":
+                bstore = state._get_baseline_store()
+                if bstore is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                res = bstore.accept_hunk(str(body.get("path", "")), str(body.get("hunk_id", "")))
+                state.emit_custom_event("baselines_updated", {"entries": state.list_baselines()})
+                self._send_json(HTTPStatus.OK, res)
+                return
+            if self.path == "/baselines/hunk/reject":
+                bstore = state._get_baseline_store()
+                if bstore is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                res = bstore.reject_hunk(str(body.get("path", "")), str(body.get("hunk_id", "")))
+                state.emit_custom_event("baselines_updated", {"entries": state.list_baselines()})
+                self._send_json(HTTPStatus.OK, res)
                 return
             if self.path == "/rules":
                 try:

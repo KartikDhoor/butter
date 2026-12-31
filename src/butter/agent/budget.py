@@ -19,6 +19,15 @@ if TYPE_CHECKING:
     from butter.agent.loop import Agent
 
 DEFAULT_WINDOW_TOKENS = 8192
+ZONE_SYSTEM = "System prompt"
+ZONE_RULES = "Rules"
+ZONE_SKILLS = "Skills"
+ZONE_TOOLS = "Tool definitions"
+ZONE_FILES = "Files"
+ZONE_MEMORY = "Memory"
+ZONE_PINNED = "Pinned checklist"
+ZONE_RESERVE = "Output reserve"
+ZONE_HISTORY = "Conversation history"
 RULES_BUDGET_CAP_TOKENS = 1500
 MEMORY_BUDGET_TOKENS = 400
 DEFAULT_DEMOTE_AFTER_TURNS = 4
@@ -286,28 +295,28 @@ def compute_context_budget(
     )
 
     zones = (
-        ContextBudgetZone("System prompt", sys_used, sys_budget, (sys_used / window) * 100.0),
-        ContextBudgetZone("Rules", rules_used, rules_budget, (rules_used / window) * 100.0),
+        ContextBudgetZone(ZONE_SYSTEM, sys_used, sys_budget, (sys_used / window) * 100.0),
+        ContextBudgetZone(ZONE_RULES, rules_used, rules_budget, (rules_used / window) * 100.0),
         ContextBudgetZone(
-            "Tool definitions", tools_used, tools_budget, (tools_used / window) * 100.0
+            ZONE_TOOLS, tools_used, tools_budget, (tools_used / window) * 100.0
         ),
         ContextBudgetZone(
-            "Memory",
+            ZONE_MEMORY,
             memory_used,
             memory_budget,
             (memory_used / window) * 100.0,
         ),
         ContextBudgetZone(
-            "Pinned checklist",
+            ZONE_PINNED,
             pinned_used,
             pinned_budget,
             (pinned_used / window) * 100.0,
         ),
         ContextBudgetZone(
-            "Output reserve", output_reserve, output_reserve, (output_reserve / window) * 100.0
+            ZONE_RESERVE, output_reserve, output_reserve, (output_reserve / window) * 100.0
         ),
         ContextBudgetZone(
-            "Conversation history",
+            ZONE_HISTORY,
             history_used,
             history_budget,
             (history_used / window) * 100.0,

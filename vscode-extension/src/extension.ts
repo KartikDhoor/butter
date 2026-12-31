@@ -1,6 +1,7 @@
 import * as cp from "node:child_process";
 import * as vscode from "vscode";
 import { ButterChatViewProvider } from "./chatView";
+import { HunkReviewManager } from "./hunkReview";
 import { registerButterModelPicker } from "./modelPicker";
 import { ButterServeClient, parseServeHandshake } from "./serveClient";
 import {
@@ -90,6 +91,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ).catch(() => {});
     }, 1500);
   }
+  const hunkReview = new HunkReviewManager();
+  context.subscriptions.push(hunkReview);
   let activeClient: ButterServeClient | undefined;
   let serverProc: cp.ChildProcess | undefined;
 
@@ -119,6 +122,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const hs = parseServeHandshake(line);
         if (hs) {
           activeClient = new ButterServeClient(hs);
+          hunkReview.setClient(activeClient);
           void chatProvider.setClient(activeClient);
         } else if (line.trim()) {
           chatProvider.postStatus(line.trim());

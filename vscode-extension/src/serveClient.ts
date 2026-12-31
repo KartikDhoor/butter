@@ -177,6 +177,30 @@ export class ButterServeClient {
     return this.requestJson("GET", "/tools");
   }
 
+  getBaselines(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/baselines");
+  }
+
+  acceptBaseline(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/baselines/accept", payload);
+  }
+
+  rejectBaseline(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/baselines/reject", payload);
+  }
+
+  getBaselineHunks(relPath: string): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", `/baselines/hunks?path=${encodeURIComponent(relPath)}`);
+  }
+
+  acceptHunk(relPath: string, hunkId: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/baselines/hunk/accept", { path: relPath, hunk_id: hunkId });
+  }
+
+  rejectHunk(relPath: string, hunkId: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/baselines/hunk/reject", { path: relPath, hunk_id: hunkId });
+  }
+
   createMode(mode: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.requestJson("POST", "/modes", mode);
   }

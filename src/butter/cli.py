@@ -2749,6 +2749,18 @@ def _run_interactive_chat_impl(
         if trimmed:
             print("Usage: /undo or /undo --task [task-id]")
             return
+        from butter.tools.baselines import BaselineStore
+
+        sid = str(getattr(agent, "_session_id", "") or "default")
+        bstore = BaselineStore(agent.workspace_root, session_id=sid)
+        if bstore.list_pending():
+            res = bstore.reject_last_message()
+            if res.get("ok"):
+                print(f"[undo] Reverted {res.get('rejected', 1)} file(s) from baseline.")
+                return
+            if res.get("conflicts"):
+                print(f"[undo] Conflict on {', '.join(res['conflicts'])}; keeping manual edits.")
+                return
         handle_undo_command(active_backup_store, input_fn=read_input)
 
     def _cmd_expand(_arg: str) -> None:
@@ -5152,6 +5164,24 @@ def main(argv: list[str] | None = None) -> int:
                 completed_notes: list[str] = []
                 serve_tool_logs: list[str] = []
 
+                from butter.agent.profiles import (
+                    PlanStateTracker,
+                    build_repo_map,
+                    detect_runtime_preflight,
+                    resolve_model_profile,
+                )
+
+                m_prof = resolve_model_profile(
+                    str(getattr(agent.provider, "name", "ollama")),
+                    str(getattr(agent.provider, "model", "")),
+                    num_ctx=int(getattr(agent.config, "context_window_tokens", 8192) or 8192),
+                )
+                runtime_hint = detect_runtime_preflight(agent.workspace_root)
+                repo_hint = build_repo_map(
+                    agent.workspace_root, budget_tokens=m_prof.repo_map_budget_tokens
+                )
+                state_tracker = PlanStateTracker()
+
                 def _serve_log_tool(ev: Any) -> None:
                     from butter.ui.events import ToolFinished
 
@@ -5162,6 +5192,13 @@ def main(argv: list[str] | None = None) -> int:
                             or ["(no output)"]
                         )[0][:140]
                         serve_tool_logs.append(f"- `{ev.call.name}` ({st_tag}): {first_ln}")
+                        for fp in getattr(ev.result, "changed_files", ()) or ():
+                            state_tracker.record_write(fp, created=ev.call.name == "write_file")
+                        if ev.call.name == "run_command":
+                            cmd_str = str((ev.call.arguments or {}).get("command", ""))[:60]
+                            out_txt = str(ev.result.output or "")
+                            ec = 0 if "Exit code: 0" in out_txt else 1
+                            state_tracker.record_command(cmd_str, ec, first_ln if ec else "")
 
                 unsub_stl = agent.event_bus.subscribe(_serve_log_tool)
                 try:
@@ -5177,7 +5214,14 @@ def main(argv: list[str] | None = None) -> int:
                             if completed_notes
                             else ""
                         )
+                        pstate = state_tracker.render(
+                            budget_tokens=m_prof.plan_state_budget_tokens
+                        )
+                        extra_blocks = "\n".join(
+                            b for b in (repo_hint, runtime_hint, pstate) if b
+                        )
                         step_prompt = (
+                            f"{extra_blocks}\n\n"
                             f"Execute Step {idx + 1}/{len(steps)} now: {step_text}\n"
                             f"Overall goal: {prompt}{prior_ctx}\n"
                             "Important: Do NOT ask the user for details or say you need more "
