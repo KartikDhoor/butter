@@ -287,12 +287,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background); border-radius: 3px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground); }
+  html {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
   body {
     font-family: var(--vscode-font-family);
     font-size: 13px;
     padding: 0;
     margin: 0;
-    height: 100vh;
+    height: 100%;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -300,6 +306,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     background: var(--vscode-sideBar-background);
   }
   .topbar {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -464,11 +471,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior: contain;
+    overflow-anchor: auto;
     padding: 10px;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
+  .scroll-bottom-btn {
+    display: none;
+    position: fixed;
+    right: 14px;
+    bottom: 92px;
+    z-index: 45;
+    padding: 4px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editorWidget-background);
+    color: var(--vscode-foreground);
+    font-size: 11px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+  }
+  .scroll-bottom-btn.open { display: inline-flex; align-items: center; gap: 4px; }
   .user-msg {
     flex-shrink: 0;
     background: var(--vscode-editor-background);
@@ -849,6 +874,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     </div>
   </div>
   <div id="log" role="log" aria-live="polite"></div>
+  <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" title="Jump to latest">&darr; Latest</button>
   <div id="busyBar" class="stage-bar">
     <span id="stageText">Thinking...</span>
     <button class="btn btn-stop" id="stopBtn" style="padding:2px 8px;font-size:11px;">Stop</button>
@@ -884,6 +910,34 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const vscode = acquireVsCodeApi();
     const log = document.getElementById('log');
     const promptEl = document.getElementById('prompt');
+    const scrollBottomBtn = document.getElementById('scrollBottomBtn');
+    let autoScroll = true;
+
+    function updateScrollBtn() {
+      if (!scrollBottomBtn) return;
+      const dist = log.scrollHeight - log.scrollTop - log.clientHeight;
+      const nearBottom = dist <= 40;
+      autoScroll = nearBottom;
+      const showBtn = !nearBottom && log.scrollHeight > log.clientHeight + 60;
+      scrollBottomBtn.classList.toggle('open', showBtn && log.style.display !== 'none');
+    }
+
+    function scrollToBottomIfPinned(force) {
+      if (force) autoScroll = true;
+      if (!autoScroll) {
+        updateScrollBtn();
+        return;
+      }
+      requestAnimationFrame(() => {
+        log.scrollTop = log.scrollHeight;
+        updateScrollBtn();
+      });
+    }
+
+    log.addEventListener('scroll', updateScrollBtn, { passive: true });
+    if (scrollBottomBtn) {
+      scrollBottomBtn.onclick = () => scrollToBottomIfPinned(true);
+    }
     const busyBar = document.getElementById('busyBar');
     const stageText = document.getElementById('stageText');
     const ctxMeter = document.getElementById('ctxMeter');
@@ -954,6 +1008,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       log.style.display = inChat ? 'flex' : 'none';
       if (composerEl) composerEl.style.display = inChat ? 'flex' : 'none';
       busyBar.style.display = inChat ? '' : 'none';
+      if (inChat) { updateScrollBtn(); } else if (scrollBottomBtn) { scrollBottomBtn.classList.remove('open'); }
     }
 
     for (const backBtn of document.querySelectorAll('[data-back="chat"]')) {
@@ -1170,7 +1225,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.className = 'user-msg';
       div.textContent = p;
       log.appendChild(div);
-      log.scrollTop = log.scrollHeight;
+      scrollToBottomIfPinned(true);
       busyBar.classList.add('open');
       stageText.textContent = document.getElementById('workMode').value + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       const atts = attachedFiles.map((f) => ({ path: f.path }));
@@ -1689,7 +1744,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         wrap.className = 'ai-msg';
         renderMarkdownTo(wrap, m.report || '');
         log.appendChild(wrap);
-        log.scrollTop = log.scrollHeight;
+        scrollToBottomIfPinned(true);
         return;
       }
       if (m.type === 'sessions' && Array.isArray(m.sessions)) {
@@ -1732,6 +1787,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           }
         }
         log.scrollTop = log.scrollHeight;
+        updateScrollBtn();
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
@@ -1820,7 +1876,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           activePlanBox.appendChild(row);
         }
         planActive = hasRemaining;
-        log.scrollTop = log.scrollHeight;
+        scrollToBottomIfPinned(false);
         return;
       }
       if (m.event === 'context_notice' && m.data.message) {
@@ -1866,7 +1922,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         card.appendChild(pre);
         card.appendChild(acts);
         log.appendChild(card);
-        log.scrollTop = log.scrollHeight;
+        scrollToBottomIfPinned(false);
         return;
       }
       if (m.event === 'provider_started') {
@@ -1991,7 +2047,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           }
         }
       }
-      log.scrollTop = log.scrollHeight;
+      scrollToBottomIfPinned(false);
     });
   </script>
 </body>
