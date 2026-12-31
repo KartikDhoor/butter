@@ -38,3 +38,46 @@ def test_a1_syntax_error_aborts_before_backup_or_write(tmp_path: Path) -> None:
     assert "   1 | def bad(:" in r2.output
     assert good.read_text(encoding="utf-8") == "x = 1\n"
     assert bstore._load_index() == []
+
+
+def test_a2_encoding_safety_and_bom_preservation(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    bstore = BackupStore(tmp_path)
+    wf = WriteFileTool(guard, backup_store=bstore)
+    ef = EditFileTool(guard, backup_store=bstore)
+
+    # Non-UTF-8 bytes rejected by edit_file
+    bad_utf8 = tmp_path / "latin1.txt"
+    bad_utf8.write_bytes(b"caf\xe9\n")
+    r1 = ef.execute({"path": "latin1.txt", "old_text": "caf", "new_text": "tea"})
+    assert not r1.ok
+    assert "file is not UTF-8 text; not edited" in r1.output
+    assert bad_utf8.read_bytes() == b"caf\xe9\n"
+
+    # UTF-16 BOM rejected by edit_file
+    u16 = tmp_path / "u16.txt"
+    u16.write_bytes(b"\xff\xfea\x00b\x00")
+    r2 = ef.execute({"path": "u16.txt", "old_text": "a", "new_text": "c"})
+    assert not r2.ok
+    assert "file is not UTF-8 text; not edited" in r2.output
+
+    # NUL bytes rejected by both edit_file and write_file
+    binf = tmp_path / "bin.dat"
+    binf.write_bytes(b"abc\x00def")
+    r3 = ef.execute({"path": "bin.dat", "old_text": "abc", "new_text": "xyz"})
+    assert not r3.ok
+    assert "file is not UTF-8 text; not edited" in r3.output
+    r4 = wf.execute({"path": "bin.dat", "content": "hello"})
+    assert not r4.ok
+    assert binf.read_bytes() == b"abc\x00def"
+
+    # UTF-8 BOM preserved by both edit_file and write_file
+    bom_py = tmp_path / "bom.py"
+    bom_py.write_bytes(b"\xef\xbb\xbfx = 1\n")
+    r5 = ef.execute({"path": "bom.py", "old_text": "x = 1", "new_text": "x = 2"})
+    assert r5.ok
+    assert bom_py.read_bytes() == b"\xef\xbb\xbfx = 2\n"
+    r6 = wf.execute({"path": "bom.py", "content": "x = 3\n"})
+    assert r6.ok
+    assert bom_py.read_bytes() == b"\xef\xbb\xbfx = 3\n"
+

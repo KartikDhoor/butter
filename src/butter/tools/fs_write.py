@@ -167,6 +167,23 @@ def _mtime_label(target: Path) -> str:
         return "unknown"
     return datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S")
 
+def _read_text_strict(target: Path) -> tuple[str | None, bool, str | None]:
+    """Read UTF-8 text strictly without replacing invalid bytes.
+
+    Returns (text, had_utf8_bom, error_message).
+    """
+    raw = target.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
+        return None, False, "file is not UTF-8 text; not edited"
+    had_bom = raw.startswith(b"\xef\xbb\xbf")
+    payload = raw[3:] if had_bom else raw
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, False, "file is not UTF-8 text; not edited"
+    return text, had_bom, None
+
+
 def _read_text_preserving_newlines(target: Path) -> str:
     """Read UTF-8 text without universal-newline translation."""
     with target.open("r", encoding="utf-8", errors="replace", newline="") as handle:
@@ -652,6 +669,15 @@ class WriteFileTool(Tool):
                 ),
             )
         if target.exists() and target.is_file():
+            try:
+                existing_raw = target.read_bytes()
+            except OSError:
+                existing_raw = b""
+            if b"\x00" in existing_raw:
+                return ToolResult(
+                    ok=False,
+                    output=f"Refused to overwrite '{relpath}': file contains binary NUL bytes.",
+                )
             stale = READ_STAMPS.stale_message(target)
             if stale:
                 READ_STAMPS.forget(target)
@@ -661,15 +687,24 @@ class WriteFileTool(Tool):
         if issue is not None:
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
 
+        had_bom = False
+        if target.exists() and target.is_file():
+            try:
+                had_bom = target.read_bytes().startswith(b"\xef\xbb\xbf")
+            except OSError:
+                had_bom = False
+        add_bom = had_bom and not content.startswith("\ufeff")
+        final_content = ("\ufeff" + content) if add_bom else content
+
         backup_entry = self.backup_store.create_backup(
             target,
             tool_name=self.name,
             task_id=self.backup_store.current_task_id(),
         )
-        _atomic_write_text(target, content)
+        _atomic_write_text(target, final_content)
 
         self.backup_store.record_write(backup_entry, target)
-        READ_STAMPS.record_content(target, content)
+        READ_STAMPS.record_content(target, final_content)
         return ToolResult(
             ok=True,
             output=(
@@ -835,7 +870,9 @@ class EditFileTool(Tool):
             READ_STAMPS.forget(target)
             return ToolResult(ok=False, output=f"Refused to edit '{path_str}': {stale}")
 
-        current_text = _read_text_preserving_newlines(target)
+        current_text, had_bom, enc_err = _read_text_strict(target)
+        if enc_err is not None or current_text is None:
+            return ToolResult(ok=False, output=enc_err or "file is not UTF-8 text; not edited")
         updated_text: str
         resolution: EditResolution | None = None
         if not old_text and insert_line is not None:
@@ -874,15 +911,16 @@ class EditFileTool(Tool):
         if issue is not None:
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
 
+        final_updated = ("\ufeff" + updated_text) if had_bom else updated_text
         backup_entry = self.backup_store.create_backup(
             target,
             tool_name=self.name,
             task_id=self.backup_store.current_task_id(),
         )
-        _atomic_write_text(target, updated_text)
+        _atomic_write_text(target, final_updated)
 
         self.backup_store.record_write(backup_entry, target)
-        READ_STAMPS.record_content(target, updated_text)
+        READ_STAMPS.record_content(target, final_updated)
         diff_str = _render_unified_diff(relpath, current_text, updated_text)
         note = ""
         if resolution is not None and resolution.stage in ("trimmed", "fuzzy"):
