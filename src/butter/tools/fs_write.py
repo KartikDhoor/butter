@@ -668,19 +668,20 @@ class WriteFileTool(Tool):
                     "this task started (would clobber a manual change). Call read_file first."
                 ),
             )
+        existing_raw: bytes | None = None
         had_bom = False
         if target.exists() and target.is_file():
             try:
                 existing_raw = target.read_bytes()
             except OSError:
-                existing_raw = b""
-            if b"\x00" in existing_raw:
+                existing_raw = None
+            if existing_raw is not None and b"\x00" in existing_raw:
                 return ToolResult(
                     ok=False,
                     output=f"Refused to overwrite '{relpath}': file contains binary NUL bytes.",
                 )
-            had_bom = existing_raw.startswith(b"\xef\xbb\xbf")
-            if "\r\n" not in content:
+            had_bom = bool(existing_raw and existing_raw.startswith(b"\xef\xbb\xbf"))
+            if existing_raw is not None and "\r\n" not in content:
                 existing_text = (
                     existing_raw[3:] if had_bom else existing_raw
                 ).decode("utf-8", errors="replace")
@@ -697,6 +698,13 @@ class WriteFileTool(Tool):
 
         add_bom = had_bom and not content.startswith("\ufeff")
         final_content = ("\ufeff" + content) if add_bom else content
+
+        if existing_raw is not None and final_content.encode("utf-8") == existing_raw:
+            return ToolResult(
+                ok=True,
+                output="No changes: file already has this content",
+                changed_files=[],
+            )
 
         backup_entry = self.backup_store.create_backup(
             target,
@@ -909,6 +917,12 @@ class EditFileTool(Tool):
             updated_text = resolution.updated_text
 
         relpath = target.relative_to(self.guard.root).as_posix()
+        if updated_text == current_text:
+            return ToolResult(
+                ok=True,
+                output="No changes: file already has this content",
+                changed_files=[],
+            )
         issue = check_syntax(target, updated_text)
         if issue is not None:
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))

@@ -105,3 +105,29 @@ def test_a3_write_crlf_preserved_and_subsequent_edit_succeeds(tmp_path: Path) ->
     assert crlf_file.read_bytes() == b"a = 10\r\nb = 30\r\n"
 
 
+def test_a4_noop_writes_skip_backup_write_and_changed_files(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path)
+    bstore = BackupStore(tmp_path)
+    wf = WriteFileTool(guard, backup_store=bstore)
+    ef = EditFileTool(guard, backup_store=bstore)
+
+    target = tmp_path / "same.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    mtime_before = target.stat().st_mtime_ns
+
+    r_wf = wf.execute({"path": "same.py", "content": "x = 1\n"})
+    assert r_wf.ok
+    assert r_wf.output == "No changes: file already has this content"
+    assert r_wf.changed_files == []
+    assert target.stat().st_mtime_ns == mtime_before
+    assert bstore._load_index() == []
+
+    r_ef = ef.execute({"path": "same.py", "old_text": "x = 1", "new_text": "x = 1"})
+    assert r_ef.ok
+    assert r_ef.output == "No changes: file already has this content"
+    assert r_ef.changed_files == []
+    assert target.stat().st_mtime_ns == mtime_before
+    assert bstore._load_index() == []
+
+
+
