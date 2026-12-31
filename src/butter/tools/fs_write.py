@@ -951,10 +951,12 @@ class EditFileTool(Tool):
                 return ToolResult(ok=False, output=insert_err or "Invalid insert_line.")
             updated_text = inserted_text
         elif not old_text:
-            non_blank_new = [ln.strip() for ln in new_text.splitlines() if ln.strip()]
-            cur_norm = "\n".join(ln.strip() for ln in current_text.splitlines())
+            new_lf = new_text.replace("\r\n", "\n").strip()
+            cur_lf = current_text.replace("\r\n", "\n")
+            non_blank_new = [ln.strip() for ln in new_lf.splitlines() if ln.strip()]
+            cur_norm = "\n".join(ln.strip() for ln in cur_lf.splitlines())
             head3 = "\n".join(non_blank_new[:3])
-            is_dup = (bool(new_text.strip()) and new_text.strip() in current_text) or (
+            is_dup = (bool(new_lf) and new_lf in cur_lf) or (
                 len(non_blank_new) >= 3 and head3 in cur_norm
             )
             if is_dup:
