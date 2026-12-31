@@ -954,7 +954,7 @@ class EditFileTool(Tool):
             new_lf = new_text.replace("\r\n", "\n").strip()
             cur_lf = current_text.replace("\r\n", "\n")
             non_blank_new = [ln.strip() for ln in new_lf.splitlines() if ln.strip()]
-            cur_norm = "\n".join(ln.strip() for ln in cur_lf.splitlines())
+            cur_norm = "\n".join(ln.strip() for ln in cur_lf.splitlines() if ln.strip())
             head3 = "\n".join(non_blank_new[:3])
             is_dup = (bool(new_lf) and new_lf in cur_lf) or (
                 len(non_blank_new) >= 3 and head3 in cur_norm
