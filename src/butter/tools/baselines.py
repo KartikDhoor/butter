@@ -414,7 +414,7 @@ class BaselineStore:
         if entry is None or entry.status != "pending" or not entry.orig_blob:
             return {"ok": False, "error": "No pending baseline for file."}
         orig_path = self.session_dir / entry.orig_blob
-        old_txt = orig_path.read_text(encoding="utf-8", errors="replace")
+        old_txt = orig_path.read_bytes().decode("utf-8", errors="replace")
         new_txt = target.read_bytes().decode("utf-8", errors="replace") if target.is_file() else ""
         hunks = compute_hunks(old_txt, new_txt)
         match = next((h for h in hunks if h.hunk_id == hunk_id), None)
@@ -454,7 +454,7 @@ class BaselineStore:
         if entry is None or entry.status != "pending" or not entry.orig_blob:
             return {"ok": False, "error": "No pending baseline for file."}
         orig_path = self.session_dir / entry.orig_blob
-        old_txt = orig_path.read_text(encoding="utf-8", errors="replace")
+        old_txt = orig_path.read_bytes().decode("utf-8", errors="replace")
         new_txt = target.read_bytes().decode("utf-8", errors="replace") if target.is_file() else ""
         hunks = compute_hunks(old_txt, new_txt)
         match = next((h for h in hunks if h.hunk_id == hunk_id), None)
