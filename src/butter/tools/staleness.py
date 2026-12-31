@@ -12,6 +12,7 @@ and a tool that only compares mtime can miss a quick external edit.
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -60,7 +61,7 @@ class FileStampRegistry:
     @staticmethod
     def key(target: Path) -> str:
         """Return the stable registry key for a file path."""
-        return target.resolve().as_posix()
+        return Path(os.path.normcase(str(target.resolve()))).as_posix()
 
     def record(self, target: Path, sha256: str | None = None) -> FileStamp | None:
         """Record the current on-disk state of `target` and return the stamp."""

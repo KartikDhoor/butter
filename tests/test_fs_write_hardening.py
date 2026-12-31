@@ -274,6 +274,35 @@ def test_a8_duplicate_append_refused_and_unique_append_allowed(tmp_path: Path) -
     assert "def c():" in target.read_text(encoding="utf-8")
 
 
+def test_b2_staleness_normcase_key_matches_case_variants(tmp_path: Path) -> None:
+    import os
+
+    f_lower = tmp_path / "case_test.py"
+    f_lower.write_text("x = 1\n", encoding="utf-8")
+    f_upper = tmp_path / "CASE_TEST.PY"
+    if os.name == "nt":
+        assert READ_STAMPS.key(f_lower) == READ_STAMPS.key(f_upper)
+        READ_STAMPS.record(f_lower)
+        assert READ_STAMPS.get(f_upper) is not None
+
+
+def test_c2_discard_backup_restores_original_and_deletes_new(tmp_path: Path) -> None:
+    bstore = BackupStore(tmp_path)
+    existing = tmp_path / "exist.txt"
+    existing.write_text("orig\n", encoding="utf-8")
+    e1 = bstore.create_backup(existing, tool_name="write_file")
+    existing.write_text("changed\n", encoding="utf-8")
+    bstore.discard_backup(e1)
+    assert existing.read_text(encoding="utf-8") == "orig\n"
+
+    created = tmp_path / "new.txt"
+    e2 = bstore.create_backup(created, tool_name="write_file")
+    created.write_text("temp\n", encoding="utf-8")
+    bstore.discard_backup(e2)
+    assert not created.exists()
+
+
+
 
 
 
