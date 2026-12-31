@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import errno
 import json
 import os
 import stat
@@ -34,6 +35,32 @@ DEFAULT_FUZZY_THRESHOLD = 0.90
 NEAREST_REGION_MAX_LINES = 30
 FUZZY_NOTE = "fuzzy match applied ({percent}% similar) - verify the diff"
 SYNTAX_CHECK_SUFFIXES = {".py", ".json", ".toml"}
+_WIN_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+def _is_windows_reserved_name(target: Path) -> bool:
+    """Return True when target's filename stem is a Windows reserved device name."""
+    stem = target.name.split(".", 1)[0].upper()
+    return stem in _WIN_RESERVED_NAMES
+
+
+def _format_write_os_error(relpath: str, exc: OSError) -> str:
+    """Map write-path OSErrors to a short, plain user-facing message."""
+    err_no = getattr(exc, "errno", None)
+    win_err = getattr(exc, "winerror", None)
+    if isinstance(exc, PermissionError) or err_no in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return f"Cannot write '{relpath}': permission denied, read-only, or file is locked."
+    if err_no == errno.ENOSPC or win_err in (39, 112):
+        return f"Cannot write '{relpath}': disk is full."
+    if err_no == errno.ENAMETOOLONG or win_err == 206:
+        return f"Cannot write '{relpath}': path is too long."
+    if err_no in (errno.EINVAL, errno.ENOENT) or win_err in (123, 267):
+        return f"Cannot write '{relpath}': invalid file name."
+    return f"Cannot write '{relpath}': {exc}"
 
 
 @dataclass(frozen=True)
@@ -659,6 +686,11 @@ class WriteFileTool(Tool):
             )
 
         relpath = target.relative_to(self.guard.root).as_posix()
+        if _is_windows_reserved_name(target):
+            return ToolResult(
+                ok=False,
+                output=f"Cannot write '{relpath}': invalid file name (reserved device name).",
+            )
         if target.exists() and READ_STAMPS.was_absent(target):
             READ_STAMPS.forget(target)
             return ToolResult(
@@ -706,12 +738,19 @@ class WriteFileTool(Tool):
                 changed_files=[],
             )
 
-        backup_entry = self.backup_store.create_backup(
-            target,
-            tool_name=self.name,
-            task_id=self.backup_store.current_task_id(),
-        )
-        _atomic_write_text(target, final_content)
+        backup_entry: BackupEntry | None = None
+        try:
+            backup_entry = self.backup_store.create_backup(
+                target,
+                tool_name=self.name,
+                task_id=self.backup_store.current_task_id(),
+            )
+            _atomic_write_text(target, final_content)
+        except OSError as exc:
+            if backup_entry is not None:
+                self.backup_store.discard_backup(backup_entry)
+            READ_STAMPS.forget(target)
+            return ToolResult(ok=False, output=_format_write_os_error(relpath, exc))
 
         self.backup_store.record_write(backup_entry, target)
         READ_STAMPS.record_content(target, final_content)
@@ -917,6 +956,11 @@ class EditFileTool(Tool):
             updated_text = resolution.updated_text
 
         relpath = target.relative_to(self.guard.root).as_posix()
+        if _is_windows_reserved_name(target):
+            return ToolResult(
+                ok=False,
+                output=f"Cannot write '{relpath}': invalid file name (reserved device name).",
+            )
         if updated_text == current_text:
             return ToolResult(
                 ok=True,
@@ -928,12 +972,19 @@ class EditFileTool(Tool):
             return ToolResult(ok=False, output=_syntax_failure_output(relpath, issue))
 
         final_updated = ("\ufeff" + updated_text) if had_bom else updated_text
-        backup_entry = self.backup_store.create_backup(
-            target,
-            tool_name=self.name,
-            task_id=self.backup_store.current_task_id(),
-        )
-        _atomic_write_text(target, final_updated)
+        backup_entry: BackupEntry | None = None
+        try:
+            backup_entry = self.backup_store.create_backup(
+                target,
+                tool_name=self.name,
+                task_id=self.backup_store.current_task_id(),
+            )
+            _atomic_write_text(target, final_updated)
+        except OSError as exc:
+            if backup_entry is not None:
+                self.backup_store.discard_backup(backup_entry)
+            READ_STAMPS.forget(target)
+            return ToolResult(ok=False, output=_format_write_os_error(relpath, exc))
 
         self.backup_store.record_write(backup_entry, target)
         READ_STAMPS.record_content(target, final_updated)

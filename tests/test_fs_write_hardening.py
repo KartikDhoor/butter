@@ -130,4 +130,46 @@ def test_a4_noop_writes_skip_backup_write_and_changed_files(tmp_path: Path) -> N
     assert bstore._load_index() == []
 
 
+def test_a5_os_errors_and_reserved_names_cleanup_backup_and_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    guard = WorkspaceGuard(tmp_path)
+    bstore = BackupStore(tmp_path)
+    wf = WriteFileTool(guard, backup_store=bstore)
+    ef = EditFileTool(guard, backup_store=bstore)
+
+    # Reserved Windows names
+    for name in ("CON", "nul.txt", "AUX"):
+        r_res = wf.execute({"path": name, "content": "hi"})
+        assert not r_res.ok
+        assert "invalid file name" in r_res.output
+        assert bstore._load_index() == []
+
+    # Simulated OSError variants on write
+    target = tmp_path / "f.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    READ_STAMPS.record(target)
+
+    for err_obj, expected in [
+        (PermissionError(errno.EACCES, "denied"), "permission denied"),
+        (OSError(errno.ENOSPC, "no space"), "disk is full"),
+        (OSError(errno.ENAMETOOLONG, "too long"), "path is too long"),
+        (OSError(errno.EINVAL, "invalid"), "invalid file name"),
+    ]:
+        def _boom(_t: Path, _c: str, _e: OSError = err_obj) -> None:
+            raise _e
+
+        monkeypatch.setattr("butter.tools.fs_write._atomic_write_text", _boom)
+        res = ef.execute({"path": "f.py", "old_text": "x = 1", "new_text": "x = 2"})
+        assert not res.ok
+        assert expected in res.output
+        assert target.read_text(encoding="utf-8") == "x = 1\n"
+        assert bstore._load_index() == []
+        assert READ_STAMPS.get(target) is None
+        READ_STAMPS.record(target)
+
+
+
 
