@@ -26,6 +26,26 @@ DEFAULT_MAX_SNAPSHOT_FILES = 5000
 DEFAULT_MAX_SNAPSHOT_MS = 1500
 
 
+def _is_venv_dir(dirpath: Path) -> bool:
+    return (dirpath / "pyvenv.cfg").is_file() or dirpath.name in (
+        "env",
+        "venv",
+        ".venv",
+        "site-packages",
+        "__pypackages__",
+    )
+
+
+def _inside_venv(root: Path, rel: str) -> bool:
+    parts = Path(rel).parts
+    cur = root
+    for part in parts[:-1]:
+        cur = cur / part
+        if _is_venv_dir(cur):
+            return True
+    return False
+
+
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -582,7 +602,9 @@ class BaselineStore:
                 if res.returncode == 0:
                     for line in res.stdout.splitlines():
                         rel = line.strip()
-                        if rel and not rel.startswith(".butter/"):
+                        if rel and not rel.startswith(".butter/") and not _inside_venv(
+                            self.root, rel
+                        ):
                             files_list.append(self.root / rel)
             except Exception:
                 files_list = []
@@ -600,7 +622,9 @@ class BaselineStore:
                 dirs[:] = [
                     d
                     for d in dirs
-                    if d not in IGNORED_DIRS and not any(fnmatch.fnmatch(d, p) for p in gi_pats)
+                    if d not in IGNORED_DIRS
+                    and not _is_venv_dir(Path(rdir) / d)
+                    and not any(fnmatch.fnmatch(d, p) for p in gi_pats)
                 ]
                 for fn in fnames:
                     fp = Path(rdir) / fn
@@ -621,7 +645,7 @@ class BaselineStore:
                 return {}, True
             try:
                 rel = fp.relative_to(self.root).as_posix()
-                if is_sensitive_path(rel) or not fp.is_file():
+                if is_sensitive_path(rel) or _inside_venv(self.root, rel) or not fp.is_file():
                     continue
                 st = fp.stat()
                 snap[rel] = (int(st.st_size), int(st.st_mtime_ns))

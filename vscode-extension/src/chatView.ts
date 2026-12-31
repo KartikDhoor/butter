@@ -510,17 +510,34 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   .ctx-popover.open { display: block; }
   .pending-bar {
     display: none;
+    position: relative;
     flex-shrink: 0;
     flex-direction: column;
-    gap: 4px;
-    padding: 6px 10px;
+    padding: 5px 10px;
     border-top: 1px solid var(--vscode-panel-border);
     background: var(--vscode-editorWidget-background);
-    max-height: 140px;
-    overflow-y: auto;
     font-size: 11px;
   }
   .pending-bar.open { display: flex; }
+  .pending-popover {
+    display: none;
+    position: absolute;
+    bottom: 100%;
+    left: 6px;
+    right: 6px;
+    max-height: 210px;
+    overflow-y: auto;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    background: var(--vscode-editorWidget-background);
+    border: 1px solid var(--vscode-focusBorder, var(--vscode-panel-border));
+    border-radius: 6px;
+    box-shadow: 0 -4px 14px rgba(0,0,0,0.45);
+    z-index: 55;
+  }
+  .pending-bar:hover .pending-popover,
+  .pending-bar.expanded .pending-popover { display: flex; }
   .pending-row {
     display: flex;
     align-items: center;
@@ -1326,7 +1343,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const bar = document.getElementById('pendingBar');
       if (!bar) return;
       if (!Array.isArray(entries) || entries.length === 0) {
-        bar.classList.remove('open');
+        bar.classList.remove('open', 'expanded');
         bar.innerHTML = '';
         return;
       }
@@ -1334,10 +1351,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       bar.innerHTML = '';
       const hdr = document.createElement('div');
       hdr.className = 'pending-row';
+      hdr.style.cursor = 'pointer';
       const totalAdd = entries.reduce((s, e) => s + (e.added || 0), 0);
       const totalDel = entries.reduce((s, e) => s + (e.removed || 0), 0);
       const title = document.createElement('strong');
-      title.textContent = entries.length + ' pending (+' + totalAdd + ' -' + totalDel + ')';
+      title.textContent = '\u25B4 ' + entries.length + ' file(s) (+' + totalAdd + ' -' + totalDel + ')';
+      title.onclick = () => bar.classList.toggle('expanded');
       const acts = document.createElement('div');
       acts.className = 'row';
       const accAll = document.createElement('button');
@@ -1355,6 +1374,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       hdr.appendChild(title);
       hdr.appendChild(acts);
       bar.appendChild(hdr);
+
+      const pop = document.createElement('div');
+      pop.className = 'pending-popover';
       for (const e of entries) {
         const row = document.createElement('div');
         row.className = 'pending-row';
@@ -1372,13 +1394,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const ac = document.createElement('button');
         ac.className = 'btn btn-yes';
         ac.style.padding = '1px 5px';
-        ac.textContent = '✓';
+        ac.textContent = '\u2713';
         ac.title = 'Accept file';
         ac.onclick = () => vscode.postMessage({ type: 'acceptBaseline', path: e.path });
         const rj = document.createElement('button');
         rj.className = 'btn btn-no';
         rj.style.padding = '1px 5px';
-        rj.textContent = '✕';
+        rj.textContent = '\u2715';
         rj.title = 'Reject file';
         rj.onclick = () => vscode.postMessage({ type: 'rejectBaseline', path: e.path });
         rActs.appendChild(df);
@@ -1386,8 +1408,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         rActs.appendChild(rj);
         row.appendChild(lbl);
         row.appendChild(rActs);
-        bar.appendChild(row);
+        pop.appendChild(row);
       }
+      bar.appendChild(pop);
     }
 
     function sendPrompt() {
