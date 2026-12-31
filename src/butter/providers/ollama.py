@@ -309,7 +309,16 @@ class OllamaProvider:
                 ) from e
             raise ProviderError(f"Ollama HTTP error ({e.code}): {e.reason}") from e
 
+        except TimeoutError as e:
+            raise ProviderUnavailable(
+                f"Ollama request timed out ({self.model}): {e}"
+            ) from e
+
         except urllib.error.URLError as e:
+            if isinstance(e.reason, TimeoutError) or "timed out" in str(e.reason).lower():
+                raise ProviderUnavailable(
+                    f"Ollama request timed out ({self.model}): {e.reason}"
+                ) from e
             raise OllamaConnectionError(
                 f"Cannot reach Ollama at {self.base_url}. "
                 "Start it with 'ollama serve' or open the Ollama app."

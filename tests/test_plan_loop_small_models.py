@@ -577,5 +577,23 @@ def test_summary_contradiction_rejects_unlogged_file_command_and_exit_code() -> 
     ) is False
 
 
+def test_ollama_timeout_raises_provider_unavailable(monkeypatch) -> None:
+    import pytest
+
+    from butter.core import Message
+    from butter.providers.base import ProviderUnavailable
+    from butter.providers.ollama import OllamaProvider
+
+    p = OllamaProvider(model="qwen2.5-coder:7b")
+
+    def _raise_timeout(*_a, **_kw):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("urllib.request.urlopen", _raise_timeout)
+    with pytest.raises(ProviderUnavailable, match="timed out"):
+        p.chat([Message(role="user", content="hi")])
+
+
+
 
 

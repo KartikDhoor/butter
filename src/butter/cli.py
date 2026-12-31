@@ -3397,6 +3397,18 @@ def _run_interactive_chat_impl(
                     agent.event_bus.emit(
                         AutoReviewNeeded(files=tuple(changed_in_turn), task_id=tid)
                     )
+            except Exception as exc:
+                from butter.ui.events import ErrorEvent, TaskFinished
+
+                agent.event_bus.emit(ErrorEvent(message=str(exc)))
+                agent.event_bus.emit(
+                    TaskFinished(
+                        reason="error",
+                        turns=0,
+                        tool_calls_count=0,
+                        text=f"Error: {exc}",
+                    )
+                )
             finally:
                 unsub_chg()
                 active_cancel = None
