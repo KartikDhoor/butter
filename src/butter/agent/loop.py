@@ -1394,7 +1394,11 @@ class Agent:
                     and not _is_length_finish_reason(raw_finish)
                 )
                 wants_run = bool(
-                    re.search(r"\b(?:run|pytest|unittest|tests?)\b", user_prompt, re.IGNORECASE)
+                    re.search(
+                        r"\b(?:run|runs|running|execute|executes|executing|pytest|unittest)\b",
+                        user_prompt,
+                        re.IGNORECASE,
+                    )
                 )
                 wants_fix = bool(re.search(r"\bfix\w*\b", user_prompt, re.IGNORECASE))
                 missing_run = is_chat_action and wants_run and not ran_cmd_in_run

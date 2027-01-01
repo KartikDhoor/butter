@@ -1680,6 +1680,41 @@ def test_unfinished_work_nudges_and_not_done_footer_and_completed_prompt(tmp_pat
     assert "Not done:" not in r2.text
     assert "Actions: wrote test_todo.py; ran `pytest` -> exit 0" in r2.text
 
+    # (c) "Add a test for delete_task" (writes file, no command) -> no "Not done" line
+    class _WriteOnlyProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={
+                                    "path": "test_del.py",
+                                    "content": "def test_d(): pass\n",
+                                },
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Added test."))
+
+    a3 = Agent(provider=_WriteOnlyProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    r3 = a3.run("Add a test for delete_task")
+    assert "Not done:" not in r3.text
+    assert "Actions: wrote test_del.py" in r3.text
+
+
 
 
 
