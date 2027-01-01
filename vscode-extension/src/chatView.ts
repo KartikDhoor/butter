@@ -2156,12 +2156,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       div.className = 'user-msg';
       div.textContent = p;
       log.appendChild(div);
-      if (modeSel && modeSel.value === 'chat') {
+      if (currentWorkMode === 'chat') {
         const lowerP = p.toLowerCase();
+        const words = new Set(lowerP.split(/[^a-z]+/));
         const verbs = ['create', 'write', 'add', 'edit', 'update', 'fix', 'test', 'run', 'pytest', 'unittest', 'build', 'install'];
         let hits = 0;
         for (const v of verbs) {
-          if (new RegExp('\\b' + v + '\\b').test(lowerP)) hits++;
+          if (words.has(v)) hits++;
         }
         if (hits >= 2 || (lowerP.indexOf(' and ') >= 0 && hits >= 1 && (lowerP.indexOf('.py') >= 0 || lowerP.indexOf('.ts') >= 0 || lowerP.indexOf('.js') >= 0))) {
           const tip = document.createElement('div');

@@ -97,6 +97,7 @@ test("Memory list, Final overview label, and multi-step Chat tip are present", (
   assert.ok(html.includes("mentions file · may be stale"));
   assert.ok(html.includes("Final overview"));
   assert.ok(html.includes("Tip: This looks like a multi-step task. Use Plan mode?"));
+  assert.ok(!html.includes("modeSel"));
 });
 
 
