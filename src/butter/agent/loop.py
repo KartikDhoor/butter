@@ -368,13 +368,17 @@ class Agent:
             len(getattr(self.rules_loader, "_session_rules", ())),
             mcp_sel_key,
             self.checklist.revision,
+            bool(
+                user_query
+                and re.search(r"\b(remember|forget|memory|note)\b", user_query, re.IGNORECASE)
+            ),
         )
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
 
         base = build_system_prompt(
             workspace_root=self.workspace_root,
-            tools=self._visible_tools(),
+            tools=self._visible_tools(user_query),
             short_tool_descriptions=self.config.short_descriptions,
         )
         parts = [base]
@@ -1143,7 +1147,7 @@ class Agent:
                 is_stray_json = (
                     (trimmed_ans.startswith("{") and trimmed_ans.endswith("}"))
                     or trimmed_ans.startswith("```json")
-                ) and (looks_like_tool_json or "json" not in user_prompt.lower())
+                ) and looks_like_tool_json
                 if is_stray_json and not _is_length_finish_reason(raw_finish):
                     if stray_json_nudges == 0 and turn < self.config.max_turns:
                         stray_json_nudges += 1
@@ -1213,7 +1217,7 @@ class Agent:
                     and self.config.allowed_existing_write_files is None
                 ):
                     final_out = (
-                        f"{final_out}\n\n---\nDone: " + "; ".join(truth_log[-5:])
+                        f"{final_out}\n\n---\nActions: " + "; ".join(truth_log[-5:])
                     )
                 return self._finish(
                     text=final_out,
@@ -1453,10 +1457,28 @@ class Agent:
                                 ):
                                     read_files_in_turn.add(_sf.replace("\\", "/"))
                                     read_files_in_turn.add(Path(_sf).name)
-                            if call.name == "write_file" and result.ok and result.changed_files:
-                                truth_log.append(f"wrote {Path(result.changed_files[0]).name}")
-                            elif call.name == "edit_file" and result.ok and result.changed_files:
-                                truth_log.append(f"edited {Path(result.changed_files[0]).name}")
+                            if call.name == "write_file":
+                                _wname = Path(
+                                    str(
+                                        (result.changed_files[0] if result.changed_files else "")
+                                        or call.arguments.get("path", "file")
+                                    )
+                                ).name
+                                if result.ok and result.changed_files:
+                                    truth_log.append(f"wrote {_wname}")
+                                elif not result.ok:
+                                    truth_log.append(f"failed write {_wname}")
+                            elif call.name == "edit_file":
+                                _ename = Path(
+                                    str(
+                                        (result.changed_files[0] if result.changed_files else "")
+                                        or call.arguments.get("path", "file")
+                                    )
+                                ).name
+                                if result.ok and result.changed_files:
+                                    truth_log.append(f"edited {_ename}")
+                                elif not result.ok:
+                                    truth_log.append(f"failed edit {_ename}")
                             elif call.name == "run_command":
                                 _cmd_s = str(call.arguments.get("command", "")).strip()[:40]
                                 _ec = 0 if "Exit code: 0" in str(result.output) else 1

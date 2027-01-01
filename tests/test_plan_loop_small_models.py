@@ -1043,7 +1043,10 @@ def test_chat_mode_truth_footer_and_stray_json_guard(tmp_path: Path) -> None:
                 )
             if self.n == 2:
                 return ChatResponse(
-                    message=Message(role="assistant", content='{"fake": "json"}')
+                    message=Message(
+                        role="assistant",
+                        content='{"name": "write_file", "arguments": {"path": "a.py"}}',
+                    )
                 )
             return ChatResponse(message=Message(role="assistant", content="All set."))
 
@@ -1054,11 +1057,11 @@ def test_chat_mode_truth_footer_and_stray_json_guard(tmp_path: Path) -> None:
     agent = Agent(provider=_TruthProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
     res = agent.run("Create a.py")
     assert "All set." in res.text
-    assert "Done: wrote a.py" in res.text
-    assert '{"fake": "json"}' not in res.text
+    assert "Actions: wrote a.py" in res.text
+    assert '{"name": "write_file"' not in res.text
 
 
-def test_memory_tool_hidden_unless_prompt_mentions_memory_keywords(tmp_path: Path) -> None:
+def test_build_system_prompt_and_visible_tools_match_on_memory(tmp_path: Path) -> None:
     from butter.agent.loop import Agent, AgentConfig
     from butter.memory.store import MarkdownMemoryStore
     from butter.permissions import PermissionEngine
@@ -1075,9 +1078,56 @@ def test_memory_tool_hidden_unless_prompt_mentions_memory_keywords(tmp_path: Pat
     exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
     agent = Agent(provider=object(), executor=exe, config=AgentConfig())  # type: ignore[arg-type]
 
-    assert "memory" not in [t.name for t in agent._visible_tools("Create calc.py")]
-    assert "memory" in [t.name for t in agent._visible_tools("Remember my editor is vim")]
+    assert "memory" not in [t.name for t in agent._visible_tools("create hello.py")]
+    assert "- memory:" not in agent.build_system_prompt("create hello.py")
+    assert "memory" in [t.name for t in agent._visible_tools("remember my editor is vim")]
+    assert "- memory:" in agent.build_system_prompt("remember my editor is vim")
     assert "memory" in [t.name for t in agent._visible_tools("Forget note 1")]
+
+
+def test_actions_footer_includes_failed_write_and_plain_json_not_blocked(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import EditFileTool
+    from butter.tools.registry import ToolRegistry
+
+    class _FailEditProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="edit_file",
+                                arguments={"path": "missing.py", "old_text": "a", "new_text": "b"},
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content='{"status": "ok"}'))
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(EditFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_FailEditProvider(), executor=exe, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    res = agent.run("Update missing.py")
+    assert '{"status": "ok"}' in res.text
+    assert "Actions: failed edit missing.py" in res.text
 
 
 
