@@ -1385,7 +1385,7 @@ def test_deterministic_undo_and_real_exit_code_and_editor_context(tmp_path: Path
     from butter.agent.loop import _is_undo_request
 
     assert _is_undo_request("explain how undo works in this code") is False
-    assert _is_undo_request("Roll back my edit") is True
+    assert _is_undo_request("Roll back the last edit") is True
 
     # Real exit code 5 in footer
     class _FakeExit5Tool(Tool):
@@ -1447,6 +1447,127 @@ def test_deterministic_undo_and_real_exit_code_and_editor_context(tmp_path: Path
     assert ctx is not None
     assert ctx.active_file == ""
     assert ctx.open_tabs == ("app.py",)
+
+
+def test_action_verb_regex_and_action_guard_and_undo_narrowing(tmp_path: Path) -> None:
+    from butter.agent.loop import (
+        _ACTION_VERBS_RE,
+        Agent,
+        AgentConfig,
+        _is_action_request,
+        _is_undo_request,
+    )
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.read_tools import ReadFileTool
+    from butter.tools.registry import ToolRegistry
+
+    # 1. Regex must NOT over-match
+    for non_match in ("does", "docs", "address", "settings", "add_task", "done"):
+        assert _ACTION_VERBS_RE.search(non_match) is None
+
+    # 2. Questions must NOT trigger action guard or Actions: none footer
+    class _QuestionCodeProvider:
+        name = "fake"
+        model = "fake"
+
+        def chat(self, messages, tools=None, **kwargs):
+            return ChatResponse(
+                message=Message(
+                    role="assistant",
+                    content="Example:\n```python\nprint('hi')\n```",
+                )
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    (tmp_path / "hello.py").write_text("x = 1\n", encoding="utf-8")
+    reg = ToolRegistry()
+    reg.register(ReadFileTool(guard))
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+
+    a_q = Agent(provider=_QuestionCodeProvider(), executor=exe, config=AgentConfig(max_turns=3))  # type: ignore[arg-type]
+    r_q = a_q.run("What does this project do?")
+    assert "Actions: none" not in r_q.text
+    assert not any("You did not call any tool." in m.content for m in a_q.messages)
+    assert _is_action_request("How do I add a route?") is False
+
+    # Real action requests DO trigger nudge (even when read_file ran)
+    class _ReadOnlyOnFixProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(id="1", name="read_file", arguments={"path": "hello.py"})
+                        ],
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="I created a fix:\n```python\nx=2\n```")
+            )
+
+    a_fix = Agent(provider=_ReadOnlyOnFixProvider(), executor=exe, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    r_fix = a_fix.run("Fix the bug in hello.py")
+    assert any("You did not call any tool." in m.content for m in a_fix.messages)
+    assert "Actions: none" in r_fix.text
+
+    # 3. _is_undo_request: bare undo vs target-state edit
+    assert _is_undo_request("undo") is True
+    assert _is_undo_request("undo the last change to hello.py") is True
+    assert _is_undo_request("roll back") is True
+    assert _is_undo_request("revert hello.py to print hello") is False
+    assert _is_undo_request("undo the rename in utils.py") is False
+    assert _is_undo_request("revert the function to use a for loop") is False
+
+    # 4. no_action_tools footer keeps failed write_file entry from truth_log
+    class _FailedWriteProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={"path": "../escape.py", "content": "x = 1\n"},
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="I created test_todo.py.")
+            )
+
+    a_fw = Agent(provider=_FailedWriteProvider(), executor=exe, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    r_fw = a_fw.run("Write test_todo.py with one failing test and run it")
+    assert (
+        "Actions: none - no files were changed and no commands were run; failed write"
+        in r_fw.text
+    )
+
 
 
 

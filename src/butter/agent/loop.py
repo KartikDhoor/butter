@@ -148,11 +148,43 @@ _READ_ONLY_STARTERS = (
     "search",
 )
 _ACTION_VERBS_RE = re.compile(
-    r"\b(?:creat|writ|add|edit|updat|fix|chang|mak|renam|delet|remov|"
-    r"refactor|implement|replac|run|test|install|build|generat|sav|append|"
-    r"insert|modif|rewrit|mov|format|put|set|convert|wrap|switch|correct|do)\w*",
+    r"\b(?:"
+    r"creat(?:e|es|ed|ing)|writ(?:e|es|ing)|add(?:s|ed|ing)?|edit(?:s|ed|ing)?|"
+    r"updat(?:e|es|ed|ing)|fix(?:es|ed|ing)?|chang(?:e|es|ed|ing)|mak(?:e|es|ing)|"
+    r"renam(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|"
+    r"refactor(?:s|ed|ing)?|implement(?:s|ed|ing)?|replac(?:e|es|ed|ing)|"
+    r"run(?:s|ning)?|test(?:s|ed|ing)?|install(?:s|ed|ing)?|build(?:s|ing)?|"
+    r"generat(?:e|es|ed|ing)|sav(?:e|es|ed|ing)|append(?:s|ed|ing)?|"
+    r"insert(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|rewrit(?:e|es|ing)|"
+    r"mov(?:e|es|ed|ing)|format(?:s|ted|ting)?|put(?:s|ting)?|"
+    r"convert(?:s|ed|ing)?|wrap(?:s|ped|ping)?|switch(?:es|ed|ing)?|"
+    r"correct(?:s|ed|ing)?"
+    r")\b",
     re.IGNORECASE,
 )
+
+_QUESTION_START_RE = re.compile(
+    r"^(?:what|how|why|which|where|when|who|does|is|are|explain|show|list|tell|describe)\b",
+    re.IGNORECASE,
+)
+_POLITE_PREFIX_RE = re.compile(
+    r"^(?:please|can\s+you|could\s+you|i\s+want\s+you\s+to|now)[\s,]+",
+    re.IGNORECASE,
+)
+
+
+def _is_action_request(user_prompt: str) -> bool:
+    """Return True when the prompt starts with an action verb (not a question)."""
+    s = user_prompt.strip()
+    while True:
+        nxt = _POLITE_PREFIX_RE.sub("", s, count=1).strip()
+        if nxt == s:
+            break
+        s = nxt
+    if not s or _QUESTION_START_RE.match(s):
+        return False
+    first_word = re.split(r"[\s,?!.:;]+", s, maxsplit=1)[0]
+    return bool(_ACTION_VERBS_RE.fullmatch(first_word))
 
 
 def _is_read_only_question(user_prompt: str) -> bool:
@@ -168,11 +200,19 @@ def _is_read_only_question(user_prompt: str) -> bool:
 
 
 def _is_undo_request(user_prompt: str) -> bool:
-    """Return True when prompt is a short direct undo/revert/rollback request."""
-    words = user_prompt.strip().lower().split()
-    if not words or len(words) > 12:
+    """Return True only for bare undo/revert/rollback requests (not target-state edits)."""
+    cleaned = re.sub(r"[.!?]+$", "", " ".join(user_prompt.strip().lower().split()))
+    if not cleaned:
         return False
-    return bool(re.match(r"^(?:undo|revert|roll\s+back|rollback)\b", " ".join(words)))
+    verb = r"(?:undo|revert|roll\s+back|rollback)"
+    pattern = (
+        rf"^{verb}(?:"
+        r"\s+(?:that|it|this|everything|all)"
+        r"|\s+the\s+(?:last|previous|latest)\s+(?:changes?|edits?)"
+        r"(?:\s+(?:to|in|for)\s+\S+)?"
+        r")?$"
+    )
+    return bool(re.match(pattern, cleaned))
 
 
 def _is_length_finish_reason(raw_reason: str | None) -> bool:
@@ -1313,7 +1353,7 @@ class Agent:
                                 )
                             )
                             continue
-                prompt_has_action = bool(_ACTION_VERBS_RE.search(user_prompt))
+                prompt_has_action = _is_action_request(user_prompt)
                 ans_now = assistant_msg.content or ""
                 has_code_or_claim = ("```" in ans_now) or bool(
                     re.search(
@@ -1347,9 +1387,10 @@ class Agent:
                     continue
                 final_out = assistant_msg.content
                 if no_action_tools:
+                    fail_note = "; " + "; ".join(truth_log[-5:]) if truth_log else ""
                     final_out = (
                         f"{final_out}\n\n---\nActions: none - no files were changed and no "
-                        "commands were run. For multi-step tasks use Plan mode."
+                        f"commands were run{fail_note}. For multi-step tasks use Plan mode."
                     )
                 elif (
                     total_tool_calls > 0
