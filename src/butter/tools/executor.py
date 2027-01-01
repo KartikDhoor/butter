@@ -171,7 +171,7 @@ class ToolExecutor:
         path = path_from_args(args)
         attempt = 1
         is_decision = error_class in DECISION_CLASSES
-        if not is_decision and self.ladder is not None:
+        if step != "undo_unsupported" and not is_decision and self.ladder is not None:
             key = (tool_name, error_class, path)
             attempt = self._attempts.get(key, 0) + 1
             self._attempts[key] = attempt
@@ -422,7 +422,7 @@ class ToolExecutor:
                     ),
                 )
                 return self._fail(
-                    tool_name, call_args, None, result, "lookup_failed"
+                    tool_name, call_args, None, result, "undo_unsupported"
                 )
             result = ToolResult(
                 ok=False,

@@ -1160,6 +1160,18 @@ def test_read_only_questions_hide_write_and_run_tools(tmp_path: Path) -> None:
     f_names = {t.name for t in agent._visible_tools("What does hello.py do and fix the bug")}
     assert {"write_file", "edit_file", "run_command"}.issubset(f_names)
 
+    stem1 = {t.name for t in agent._visible_tools("How about adding a docstring to hello.py?")}
+    assert {"write_file", "edit_file"}.issubset(stem1)
+    stem2 = {t.name for t in agent._visible_tools("Which tests fail?")}
+    assert "run_command" in stem2
+    stem3 = {t.name for t in agent._visible_tools("Put a header in it")}
+    assert {"write_file", "edit_file"}.issubset(stem3)
+
+    # Plan step mode keeps write tools even on question-shaped prompts
+    agent.config.allowed_existing_write_files = {"hello.py"}
+    plan_q = {t.name for t in agent._visible_tools("Show me what is in hello.py")}
+    assert {"write_file", "edit_file", "run_command"}.issubset(plan_q)
+
 
 def test_fake_tool_output_stripped_and_failed_cmd_warns_in_footer(tmp_path: Path) -> None:
     from butter.agent.loop import Agent, AgentConfig
@@ -1204,7 +1216,7 @@ def test_fake_tool_output_stripped_and_failed_cmd_warns_in_footer(tmp_path: Path
             return ChatResponse(
                 message=Message(
                     role="assistant",
-                    content="Still done.\n<tool_call>fake</tool_call>",
+                    content="Running tests...\nfake line 1\n\nReal summary survives.",
                 )
             )
 
@@ -1220,7 +1232,8 @@ def test_fake_tool_output_stripped_and_failed_cmd_warns_in_footer(tmp_path: Path
     agent = Agent(provider=_FakeToolOutProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
     res = agent.run("Run the failing check")
     assert "<tool_response>" not in res.text
-    assert "<tool_call>" not in res.text
+    assert "fake line 1" not in res.text
+    assert "Real summary survives." in res.text
     assert "Warning: the last command failed (exit 1); the text above may be wrong." in res.text
 
 
@@ -1262,6 +1275,8 @@ def test_memory_arg_error_butter_cli_block_and_undo_unknown_tool(tmp_path: Path)
         "There is no undo tool. Tell the user to use /undo (CLI) or Reject in the review bar"
         in u_res.output
     )
+    assert "documented keys" not in u_res.output
+    assert "[recovery]" not in u_res.output
 
 
 

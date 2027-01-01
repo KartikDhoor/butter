@@ -218,6 +218,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "getSettings") {
         try {
           const settingsRes = await this.client.requestJson("GET", "/settings");
+          if (typeof settingsRes.provider === "string" && typeof settingsRes.model === "string" && settingsRes.model) {
+            webviewView.webview.postMessage({
+              type: "activeModel",
+              provider: settingsRes.provider,
+              model: settingsRes.model,
+            });
+          }
           if (Array.isArray(settingsRes.keys)) {
             webviewView.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
           }
@@ -2784,6 +2791,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         renderPendingBar(m.entries);
         return;
       }
+      if (m.type === 'activeModel' && m.provider && m.model) {
+        currentModelKey = m.provider + ':' + m.model;
+        modelPickBtn.textContent = m.model;
+        modelPickBtn.title = currentModelKey;
+        return;
+      }
       if (m.type === 'models' && Array.isArray(m.models)) {
         cachedModels = m.models;
         refreshAllRoleDropdowns();
@@ -3053,6 +3066,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'baselines' && Array.isArray(m.entries)) {
         renderPendingBar(m.entries);
+        return;
+      }
+      if (m.type === 'activeModel' && m.provider && m.model) {
+        currentModelKey = m.provider + ':' + m.model;
+        modelPickBtn.textContent = m.model;
+        modelPickBtn.title = currentModelKey;
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {

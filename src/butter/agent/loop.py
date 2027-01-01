@@ -148,9 +148,9 @@ _READ_ONLY_STARTERS = (
     "search",
 )
 _ACTION_VERBS_RE = re.compile(
-    r"\b(?:create|write|add|edit|update|fix|change|make|rename|delete|remove|"
-    r"refactor|implement|replace|run|test|install|build|generate|save|append|"
-    r"insert|modify|rewrite|move|format)\b",
+    r"\b(?:creat|writ|add|edit|updat|fix|chang|mak|renam|delet|remov|"
+    r"refactor|implement|replac|run|test|install|build|generat|sav|append|"
+    r"insert|modif|rewrit|mov|format|put|set|convert|wrap|switch|correct|do)\w*",
     re.IGNORECASE,
 )
 
@@ -370,7 +370,11 @@ class Agent:
             r"\b(remember|forget|memory|note)\b", user_prompt, re.IGNORECASE
         ):
             tools = [t for t in tools if getattr(t, "name", "") != "memory"]
-        if user_prompt and _is_read_only_question(user_prompt):
+        if (
+            user_prompt
+            and self.config.allowed_existing_write_files is None
+            and _is_read_only_question(user_prompt)
+        ):
             tools = [
                 t
                 for t in tools
@@ -416,7 +420,11 @@ class Agent:
                 user_query
                 and re.search(r"\b(remember|forget|memory|note)\b", user_query, re.IGNORECASE)
             ),
-            bool(user_query and _is_read_only_question(user_query)),
+            bool(
+                user_query
+                and self.config.allowed_existing_write_files is None
+                and _is_read_only_question(user_query)
+            ),
         )
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
@@ -1217,7 +1225,7 @@ class Agent:
                     )
                 fake_tool_re = re.compile(
                     r"<tool_response>.*?</tool_response>|<tool_call>.*?</tool_call>|"
-                    r"^\s*Running tests\.\.\..*$",
+                    r"^\s*Running tests\.\.\.[^\n]*(?:\n(?!\s*\n)[^\n]*)*",
                     re.MULTILINE | re.DOTALL,
                 )
                 has_fake_tool = (
