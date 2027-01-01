@@ -72,6 +72,7 @@ def test_build_system_prompt_budget_and_contents(tmp_path: Path):
     assert "Guidelines:" in prompt
     assert "ALWAYS call" in prompt
     assert "Do not guess file paths." in prompt
+    assert "/undo (CLI) or Reject in the review bar (VS Code)" in prompt
 
     # Verify token budget (< 600 tokens)
     token_count = estimate_tokens(prompt)

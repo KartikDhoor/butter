@@ -510,6 +510,21 @@ def test_ladder_internal_folder_hint_avoids_auto_read_and_re_apply(tmp_path: Pat
     )
     assert res2.ladder_step == "internal_folder"
     assert "To undo a change use Butter's undo command, not the backup files." in res2.output
+    assert "tell them it is internal and cannot be shown" in res2.output
+
+
+def test_ladder_memory_missing_id_uses_schema_not_reindex(tmp_path: Path) -> None:
+    from butter.health.taxonomy import classify_tool_failure
+
+    err = "id (integer) is required for update."
+    cls = classify_tool_failure(tool_name="memory", output=err)
+    ladder = RepairLadder(
+        WorkspaceGuard(tmp_path),
+        schema_for=lambda _n: {"type": "object", "properties": {"operation": {"type": "string"}}},
+    )
+    res = ladder.apply(cls, ToolResult(ok=False, output=err), tool_name="memory", args={})
+    assert "butter reindex" not in res.output.lower()
+    assert "forget/update need id: integer" in res.output
 
 
 def test_ladder_unterminated_string_literal_hint(tmp_path: Path) -> None:

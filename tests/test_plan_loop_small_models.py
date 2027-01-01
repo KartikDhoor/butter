@@ -1008,6 +1008,79 @@ def test_ollama_length_retry_prose_empty_and_no_duplicate_delta(monkeypatch) -> 
     assert deltas_dup == ['{"name": ']
 
 
+def test_chat_mode_truth_footer_and_stray_json_guard(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.registry import ToolRegistry
+
+    class _TruthProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={"path": "a.py", "content": "x = 1\n"},
+                            )
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(role="assistant", content='{"fake": "json"}')
+                )
+            return ChatResponse(message=Message(role="assistant", content="All set."))
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_TruthProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    res = agent.run("Create a.py")
+    assert "All set." in res.text
+    assert "Done: wrote a.py" in res.text
+    assert '{"fake": "json"}' not in res.text
+
+
+def test_memory_tool_hidden_unless_prompt_mentions_memory_keywords(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.memory.store import MarkdownMemoryStore
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.memory import MemoryTool
+    from butter.tools.read_tools import ListFilesTool
+    from butter.tools.registry import ToolRegistry
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard))
+    reg.register(MemoryTool(MarkdownMemoryStore(tmp_path)))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=object(), executor=exe, config=AgentConfig())  # type: ignore[arg-type]
+
+    assert "memory" not in [t.name for t in agent._visible_tools("Create calc.py")]
+    assert "memory" in [t.name for t in agent._visible_tools("Remember my editor is vim")]
+    assert "memory" in [t.name for t in agent._visible_tools("Forget note 1")]
+
+
+
 
 def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) -> None:
     from butter.agent.loop import Agent, AgentConfig

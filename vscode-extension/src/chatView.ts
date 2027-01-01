@@ -3164,11 +3164,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const card = document.createElement('div');
         card.className = 'diff-card';
         const hdr = document.createElement('div');
-        hdr.innerHTML = '<strong></strong><span class="diff-counts"><span class="diff-add">+' + (m.data.added || 0) + '</span> <span class="diff-del">-' + (m.data.removed || 0) + '</span></span>';
+        hdr.innerHTML = '<strong></strong><span class="diff-counts"><span class="diff-add">+' + (m.data.added || 0) + '</span> <span class="diff-del">-' + (m.data.removed || 0) + '</span> (net)</span>';
         hdr.querySelector('strong').textContent = m.data.path || 'file';
         const pre = document.createElement('pre');
-        const diffLines = String(m.data.diff_preview || '').slice(0, 800).split('\\n');
-        for (const dl of diffLines) {
+        const diffLines = String(m.data.diff_preview || '').slice(0, 800).split(/\\r?\\n/);
+        for (const rawDl of diffLines) {
+          const dl = rawDl.replace(/\\r$/, '');
           const sp = document.createElement('span');
           sp.textContent = dl;
           if (dl.startsWith('+') && !dl.startsWith('+++')) sp.className = 'diff-line-add';

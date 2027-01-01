@@ -304,7 +304,9 @@ class RepairLadder:
             msg = (
                 "Do not read or write inside .butter/ or .git/; they are Butter's "
                 "internal folders. Use the real file path in the workspace (for example "
-                "hello.py). To undo a change use Butter's undo command, not the backup files."
+                "hello.py). To undo a change use Butter's undo command, not the backup files. "
+                "If the user asked about this folder, tell them it is internal and cannot be "
+                "shown; do not answer with a different listing."
             )
             result.output = f"{result.output}\n\n[recovery]\n{msg}"
             result.ladder_step = "internal_folder"
@@ -400,12 +402,17 @@ class RepairLadder:
                 )
             return f"{location}{_STATIC_TEXT[name]}{extra}"
         if name == "tool_schema":
+            extra_mem = (
+                " (forget/update need id: integer; call memory recall first to get ids)"
+                if tool_name == "memory"
+                else ""
+            )
             if callable(self.schema_for) and tool_name:
                 schema = self.schema_for(tool_name)
                 if schema:
                     compact = json.dumps(schema, separators=(",", ":"))
-                    return f"Schema for this tool: {compact}"
-            return _STATIC_SUGGEST["single_call"]
+                    return f"Schema for this tool: {compact}{extra_mem}"
+            return f"{_STATIC_SUGGEST['single_call']}{extra_mem}"
         if name == "last_output":
             tail = last_output_lines(output)
             exit_match = _MAX_EXIT_RE.search(output)

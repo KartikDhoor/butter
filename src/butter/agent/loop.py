@@ -319,7 +319,7 @@ class Agent:
         if self.on_message is not None:
             self.on_message(message)
 
-    def _visible_tools(self) -> list[Any]:
+    def _visible_tools(self, user_prompt: str = "") -> list[Any]:
         """Return tools permitted for exposure to the model in the active mode."""
         policy_mode = getattr(self.executor.policy, "mode", "ask")
         mode = policy_mode if isinstance(policy_mode, str) else "ask"
@@ -327,7 +327,11 @@ class Agent:
         tools = list(self.executor.registry.for_model(mode=mode, offline=online_off))
         filter_fn = getattr(self.executor.policy, "filter_tools", None)
         if callable(filter_fn):
-            return list(filter_fn(tools))
+            tools = list(filter_fn(tools))
+        if user_prompt and not re.search(
+            r"\b(remember|forget|memory|note)\b", user_prompt, re.IGNORECASE
+        ):
+            tools = [t for t in tools if getattr(t, "name", "") != "memory"]
         return tools
 
     def build_system_prompt(self, user_query: str = "") -> str:
@@ -831,7 +835,7 @@ class Agent:
 
         self._record(Message(role="user", content=recorded_user_prompt))
 
-        tools: list[Any] = self._visible_tools()
+        tools: list[Any] = self._visible_tools(user_prompt)
         consecutive_failures = 0
         consecutive_denials_by_tool: dict[str, int] = {}
         consecutive_identical = 0
@@ -839,12 +843,14 @@ class Agent:
         total_tool_calls = 0
         narration_nudges = 0
         refusal_nudges = 0
+        stray_json_nudges = 0
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         used_web_in_run = False
         run_allowed_files: set[str] = set()
         grounding_nudges = 0
+        truth_log: list[str] = []
 
         if hasattr(self.executor, "max_output_chars_override"):
             if prof.effective_window_tokens <= 6144:
@@ -1129,6 +1135,35 @@ class Agent:
                         tool_calls_count=total_tool_calls,
                         provider_finish_reason=raw_finish,
                     )
+                trimmed_ans = (assistant_msg.content or "").strip()
+                looks_like_tool_json = any(
+                    k in trimmed_ans
+                    for k in ('"name"', '"arguments"', '"tool_calls"', '"function"', '"output"')
+                )
+                is_stray_json = (
+                    (trimmed_ans.startswith("{") and trimmed_ans.endswith("}"))
+                    or trimmed_ans.startswith("```json")
+                ) and (looks_like_tool_json or "json" not in user_prompt.lower())
+                if is_stray_json and not _is_length_finish_reason(raw_finish):
+                    if stray_json_nudges == 0 and turn < self.config.max_turns:
+                        stray_json_nudges += 1
+                        self._record(
+                            Message(
+                                role="user",
+                                content=(
+                                    "Do not output raw JSON. Answer the user in plain words "
+                                    "based on the tool results."
+                                ),
+                            )
+                        )
+                        continue
+                    assistant_msg = Message(
+                        role="assistant",
+                        content=(
+                            "The model returned malformed JSON instead of a plain answer. "
+                            "Please retry."
+                        ),
+                    )
                 if grounding_nudges == 0 and turn < self.config.max_turns:
                     ans = assistant_msg.content
                     has_code_or_desc = ("```" in ans) or bool(
@@ -1171,8 +1206,17 @@ class Agent:
                                 )
                             )
                             continue
+                final_out = assistant_msg.content
+                if (
+                    total_tool_calls > 0
+                    and truth_log
+                    and self.config.allowed_existing_write_files is None
+                ):
+                    final_out = (
+                        f"{final_out}\n\n---\nDone: " + "; ".join(truth_log[-5:])
+                    )
                 return self._finish(
-                    text=assistant_msg.content,
+                    text=final_out,
                     finish_reason="done",
                     turns=turn,
                     tool_calls_count=total_tool_calls,
@@ -1409,6 +1453,14 @@ class Agent:
                                 ):
                                     read_files_in_turn.add(_sf.replace("\\", "/"))
                                     read_files_in_turn.add(Path(_sf).name)
+                            if call.name == "write_file" and result.ok and result.changed_files:
+                                truth_log.append(f"wrote {Path(result.changed_files[0]).name}")
+                            elif call.name == "edit_file" and result.ok and result.changed_files:
+                                truth_log.append(f"edited {Path(result.changed_files[0]).name}")
+                            elif call.name == "run_command":
+                                _cmd_s = str(call.arguments.get("command", "")).strip()[:40]
+                                _ec = 0 if "Exit code: 0" in str(result.output) else 1
+                                truth_log.append(f"ran `{_cmd_s}` -> exit {_ec}")
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 step_call_cache[call_cache_key] = (result, write_generation)
                                 p_arg = call.arguments.get("path")
