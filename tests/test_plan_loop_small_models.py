@@ -916,6 +916,99 @@ def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch
     assert deltas == ["ok"]
 
 
+def test_ollama_length_retry_prose_empty_and_no_duplicate_delta(monkeypatch) -> None:
+    import json
+    from io import BytesIO
+
+    from butter.core import Message
+    from butter.providers.ollama import OllamaProvider
+
+    class _FakeResp(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    dummy_tools = [
+        {"type": "function", "function": {"name": "write_file", "description": "write"}}
+    ]
+
+    # (1) Prose cut at length with tools -> no second call
+    calls_prose: list[int | None] = []
+
+    def _prose_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        calls_prose.append(body["options"].get("num_predict"))
+        return _FakeResp(
+            b'{"message":{"role":"assistant","content":"Here is a plain explanation."},'
+            b'"done":true,"done_reason":"length"}\n'
+        )
+
+    p1 = OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144)
+    monkeypatch.setattr("urllib.request.urlopen", _prose_urlopen)
+    r1 = p1.chat([Message(role="user", content="explain")], tools=dummy_tools)
+    assert calls_prose == [1536]
+    assert r1.finish_reason == "length"
+
+    # (2) Empty content cut at length -> one retry
+    calls_empty: list[int | None] = []
+
+    def _empty_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        calls_empty.append(body["options"].get("num_predict"))
+        if len(calls_empty) == 1:
+            return _FakeResp(
+                b'{"message":{"role":"assistant","content":"   "},'
+                b'"done":true,"done_reason":"length"}\n'
+            )
+        return _FakeResp(
+            b'{"message":{"role":"assistant","content":"retried"},'
+            b'"done":true,"done_reason":"stop"}\n'
+        )
+
+    p2 = OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144)
+    monkeypatch.setattr("urllib.request.urlopen", _empty_urlopen)
+    deltas_empty: list[str] = []
+    r2 = p2.chat(
+        [Message(role="user", content="go")],
+        tools=dummy_tools,
+        on_delta=deltas_empty.append,
+    )
+    assert calls_empty == [1536, 3072]
+    assert r2.message.content == "retried"
+    assert deltas_empty == ["   ", "retried"]
+
+    # (3) Retry after a first attempt that streamed text -> no duplicate delta
+    calls_dup: list[int | None] = []
+
+    def _dup_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        calls_dup.append(body["options"].get("num_predict"))
+        if len(calls_dup) == 1:
+            return _FakeResp(
+                b'{"message":{"role":"assistant","content":"{\\"name\\": "},'
+                b'"done":true,"done_reason":"length"}\n'
+            )
+        return _FakeResp(
+            b'{"message":{"role":"assistant","content":"final answer"},'
+            b'"done":true,"done_reason":"stop"}\n'
+        )
+
+    p3 = OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144)
+    monkeypatch.setattr("urllib.request.urlopen", _dup_urlopen)
+    deltas_dup: list[str] = []
+    r3 = p3.chat(
+        [Message(role="user", content="go")],
+        tools=dummy_tools,
+        on_delta=deltas_dup.append,
+    )
+    assert calls_dup == [1536, 3072]
+    assert r3.message.content == "final answer"
+    assert deltas_dup == ['{"name": ']
+
+
+
 def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) -> None:
     from butter.agent.loop import Agent, AgentConfig
     from butter.core import Message

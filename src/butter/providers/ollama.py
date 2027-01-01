@@ -139,15 +139,37 @@ class OllamaProvider:
         on_stage: Callable[[str], None] | None = None,
     ) -> ChatResponse:
         """Call Ollama /api/chat with streaming and return normalized ChatResponse."""
+        streamed_any = False
+
+        def _wrapped_on_delta(chunk: str) -> None:
+            nonlocal streamed_any
+            if chunk.strip():
+                streamed_any = True
+            if on_delta is not None:
+                on_delta(chunk)
+
         resp = self._chat_once(
             messages=messages,
             tools=tools,
-            on_delta=on_delta,
+            on_delta=_wrapped_on_delta if on_delta is not None else None,
             cancel=cancel,
             on_stage=on_stage,
             num_predict=self.num_predict,
         )
-        if resp.finish_reason == "length" and self.num_predict is not None and bool(tools):
+        trimmed = resp.message.content.lstrip()
+        looks_like_cutoff_tool = (
+            bool(resp.message.tool_calls)
+            or not trimmed
+            or trimmed.startswith("{")
+            or '"arguments"' in resp.message.content
+            or trimmed.startswith("```json")
+        )
+        if (
+            resp.finish_reason == "length"
+            and self.num_predict is not None
+            and bool(tools)
+            and looks_like_cutoff_tool
+        ):
             higher_cap = max(self.num_predict * 2, 3072)
             resp = self._chat_once(
                 messages=messages,
@@ -157,7 +179,7 @@ class OllamaProvider:
                 on_stage=on_stage,
                 num_predict=higher_cap,
             )
-            if on_delta is not None and resp.message.content:
+            if on_delta is not None and not streamed_any and resp.message.content:
                 on_delta(resp.message.content)
         return resp
 
