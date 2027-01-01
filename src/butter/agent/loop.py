@@ -962,7 +962,10 @@ class Agent:
         stray_json_nudges = 0
         fake_tool_nudges = 0
         action_without_tools_nudges = 0
+        unfinished_nudges = 0
         action_tool_ran = False
+        ran_cmd_in_run = False
+        edited_after_failed_cmd = False
         last_cmd_exit_code: int | None = None
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
@@ -1385,6 +1388,46 @@ class Agent:
                         )
                     )
                     continue
+                is_chat_action = (
+                    self.config.allowed_existing_write_files is None
+                    and prompt_has_action
+                    and not _is_length_finish_reason(raw_finish)
+                )
+                wants_run = bool(
+                    re.search(r"\b(?:run|pytest|unittest|tests?)\b", user_prompt, re.IGNORECASE)
+                )
+                wants_fix = bool(re.search(r"\bfix\w*\b", user_prompt, re.IGNORECASE))
+                missing_run = is_chat_action and wants_run and not ran_cmd_in_run
+                missing_fix = (
+                    is_chat_action
+                    and wants_fix
+                    and last_cmd_exit_code is not None
+                    and last_cmd_exit_code != 0
+                    and not edited_after_failed_cmd
+                )
+                has_future_intent = bool(
+                    re.search(
+                        r"(?im)\b(?:let's|i will|i'll)\b|^\s*(?:now|next|plan:)\b",
+                        ans_now,
+                    )
+                )
+                if (
+                    (missing_run or missing_fix)
+                    and has_future_intent
+                    and unfinished_nudges < 2
+                    and turn < self.config.max_turns
+                ):
+                    unfinished_nudges += 1
+                    self._record(
+                        Message(
+                            role="user",
+                            content=(
+                                "You stopped early. Continue with the next step now by "
+                                "calling the tool; do not describe it."
+                            ),
+                        )
+                    )
+                    continue
                 final_out = assistant_msg.content
                 if no_action_tools:
                     fail_note = "; " + "; ".join(truth_log[-5:]) if truth_log else ""
@@ -1405,6 +1448,16 @@ class Agent:
                             f"\nWarning: the last command failed (exit {last_cmd_exit_code}); "
                             "the text above may be wrong."
                         )
+                if (missing_run or missing_fix) and not no_action_tools:
+                    nd_parts: list[str] = []
+                    if missing_run:
+                        nd_parts.append("you asked to run the tests but no command was run")
+                    if missing_fix:
+                        nd_parts.append(
+                            "you asked to fix the failure but no file was edited "
+                            "after the failed command"
+                        )
+                    final_out += "\nNot done: " + "; ".join(nd_parts) + "."
                 return self._finish(
                     text=final_out,
                     finish_reason="done",
@@ -1670,11 +1723,16 @@ class Agent:
                                 _ec_m = re.search(r"Exit code:\s*(-?\d+)", str(result.output))
                                 _ec = int(_ec_m.group(1)) if _ec_m else 1
                                 last_cmd_exit_code = _ec
+                                ran_cmd_in_run = True
+                                if _ec != 0:
+                                    edited_after_failed_cmd = False
                                 truth_log.append(f"ran `{_cmd_s}` -> exit {_ec}")
                                 if result.ok:
                                     action_tool_ran = True
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 action_tool_ran = True
+                                if last_cmd_exit_code is not None and last_cmd_exit_code != 0:
+                                    edited_after_failed_cmd = True
                                 step_call_cache[call_cache_key] = (result, write_generation)
                                 p_arg = call.arguments.get("path")
                                 if isinstance(p_arg, str) and p_arg.strip():

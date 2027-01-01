@@ -1569,6 +1569,119 @@ def test_action_verb_regex_and_action_guard_and_undo_narrowing(tmp_path: Path) -
     )
 
 
+def test_unfinished_work_nudges_and_not_done_footer_and_completed_prompt(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, Risk, ToolCall, ToolResult
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.base import Tool
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.registry import ToolRegistry
+
+    class _FakePassCmdTool(Tool):
+        name = "run_command"
+        description = "run"
+        description_short = "run"
+        risk = Risk.EXEC
+        parameters = {"type": "object", "properties": {"command": {"type": "string"}}}
+
+        def execute(self, args, context=None):
+            return ToolResult(ok=True, output="Exit code: 0\n1 passed")
+
+    # (a) Stops early with "Let's..." -> nudged, still doesn't run -> Not done footer
+    class _EarlyStopProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={
+                                    "path": "test_todo.py",
+                                    "content": "def test_a(): pass\n",
+                                },
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="Let's run pytest next.")
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(WriteFileTool(guard))
+    reg.register(_FakePassCmdTool())
+    exe = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+        prompt_fn=lambda _req: "y",
+    )
+    a1 = Agent(provider=_EarlyStopProvider(), executor=exe, config=AgentConfig(max_turns=6))  # type: ignore[arg-type]
+    r1 = a1.run("Write test_todo.py and run pytest")
+    assert any("You stopped early." in m.content for m in a1.messages if m.role == "user")
+    assert "Not done: you asked to run the tests but no command was run." in r1.text
+
+    # (b) Fully completed prompt -> no early-stop nudge, no Not done footer
+    class _CompleteProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={
+                                    "path": "test_todo.py",
+                                    "content": "def test_b(): pass\n",
+                                },
+                            )
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(id="2", name="run_command", arguments={"command": "pytest"})
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="All tests passed."))
+
+    a2 = Agent(provider=_CompleteProvider(), executor=exe, config=AgentConfig(max_turns=6))  # type: ignore[arg-type]
+    r2 = a2.run("Write test_todo.py and run pytest")
+    assert "Not done:" not in r2.text
+    assert "Actions: wrote test_todo.py; ran `pytest` -> exit 0" in r2.text
+
+
+
 
 
 

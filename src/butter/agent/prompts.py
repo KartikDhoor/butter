@@ -90,6 +90,8 @@ def build_system_prompt(
             "9. Undo: you cannot undo changes. If asked to undo, tell the user to use "
             "/undo (CLI) or Reject in the review bar (VS Code); "
             "do not edit the file to imitate it.",
+            "10. Missing files: if a file the user names does not exist, say so; "
+            "never use a different file instead.",
         ]
     )
 
