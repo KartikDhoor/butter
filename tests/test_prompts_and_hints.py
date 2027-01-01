@@ -61,7 +61,9 @@ def test_build_system_prompt_budget_and_contents(tmp_path: Path):
 
     # Verify key structural elements
     assert "You are Butter" in prompt
-    assert tmp_path.resolve().as_posix() in prompt
+    assert f"Workspace folder: {tmp_path.resolve().name}" in prompt
+    assert tmp_path.resolve().as_posix() not in prompt
+    assert "list_files(path='.')" in prompt
     assert "list_files: List files and directories in a path." in prompt
     assert "read_file: Read text file contents with line numbers." in prompt
     assert "search_files: Search file contents for text or regex pattern." in prompt

@@ -106,6 +106,7 @@ class ToolExecutor:
         self.ledger = ledger
         self.audit_log: list[AuditEntry] = []
         self.has_untrusted_content: bool = False
+        self.max_output_chars_override: int | None = None
         self.failure_context: dict[str, Any] = {
             "session": "",
             "task_id": "",
@@ -308,11 +309,17 @@ class ToolExecutor:
         Returns:
             ToolResult with output capped to tool.max_output_chars and truncated_from set.
         """
-        if len(result.output) > tool.max_output_chars:
+        limit = (
+            min(tool.max_output_chars, self.max_output_chars_override)
+            if self.max_output_chars_override is not None
+            else tool.max_output_chars
+        )
+        if len(result.output) > limit:
             original_len = len(result.output)
             truncated_text = (
-                result.output[: tool.max_output_chars]
-                + f"\n... [Output truncated from {original_len} to {tool.max_output_chars} chars]"
+                result.output[:limit]
+                + f"\n... [Output truncated from {original_len} to {limit} chars] "
+                "Use start_line/end_line on read_file to read a specific line range."
             )
             result.output = truncated_text
             result.truncated_from = original_len

@@ -68,6 +68,7 @@ class OllamaProvider:
         first_token_timeout: float = 60.0,
         chunk_gap_timeout: float = 30.0,
         short_descriptions: bool | None = None,
+        num_predict: int | None = None,
     ) -> None:
         self.name = "ollama"
         self.model = model
@@ -79,6 +80,9 @@ class OllamaProvider:
         self.connect_timeout = connect_timeout
         self.first_token_timeout = first_token_timeout
         self.chunk_gap_timeout = chunk_gap_timeout
+        self.num_predict: int | None = (
+            num_predict if num_predict is not None else (1024 if self.num_ctx <= 6144 else None)
+        )
         self.short_descriptions = (
             short_descriptions
             if short_descriptions is not None
@@ -135,20 +139,62 @@ class OllamaProvider:
         on_stage: Callable[[str], None] | None = None,
     ) -> ChatResponse:
         """Call Ollama /api/chat with streaming and return normalized ChatResponse."""
+        resp = self._chat_once(
+            messages=messages,
+            tools=tools,
+            on_delta=on_delta,
+            cancel=cancel,
+            on_stage=on_stage,
+            num_predict=self.num_predict,
+        )
+        if (
+            resp.finish_reason == "length"
+            and self.num_predict is not None
+            and (
+                bool(resp.message.tool_calls)
+                or resp.message.content.lstrip().startswith("{")
+                or '"arguments"' in resp.message.content
+            )
+        ):
+            higher_cap = max(self.num_predict * 2, 2048)
+            resp = self._chat_once(
+                messages=messages,
+                tools=tools,
+                on_delta=on_delta,
+                cancel=cancel,
+                on_stage=on_stage,
+                num_predict=higher_cap,
+            )
+        return resp
+
+    def _chat_once(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+        cancel: threading.Event | None = None,
+        on_stage: Callable[[str], None] | None = None,
+        num_predict: int | None = None,
+    ) -> ChatResponse:
+        """Execute a single Ollama /api/chat streaming request."""
         if cancel is not None and cancel.is_set():
             return ChatResponse(
                 message=Message(role="assistant", content=""),
                 finish_reason="cancelled",
             )
 
+        options: dict[str, Any] = {
+            "num_ctx": self.num_ctx,
+            "temperature": self.temperature,
+        }
+        if num_predict is not None and num_predict > 0:
+            options["num_predict"] = num_predict
+
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": self._format_messages_for_ollama(messages),
             "stream": True,
-            "options": {
-                "num_ctx": self.num_ctx,
-                "temperature": self.temperature,
-            },
+            "options": options,
             "keep_alive": self.keep_alive,
         }
 

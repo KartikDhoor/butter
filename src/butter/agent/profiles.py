@@ -58,7 +58,13 @@ def resolve_model_profile(
     compact_ratio = 0.85 if is_cloud else 0.65
     repo_budget = 1024 if is_cloud or win >= 32768 else 400
     plan_budget = 800 if is_cloud or win >= 32768 else 200
-    reliability = "high" if is_cloud else ("low" if "3b" in mod.lower() else "medium")
+    size_m = re.search(r"(?:^|[:\-_/])(\d+(?:\.\d+)?)b\b", mod.lower())
+    param_b = float(size_m.group(1)) if size_m else None
+    reliability = (
+        "high"
+        if is_cloud
+        else ("low" if param_b is not None and param_b <= 3.0 else "medium")
+    )
 
     cfg_file = config_path if config_path is not None else (Path.home() / ".butter" / "config.toml")
     if cfg_file.is_file():
@@ -230,13 +236,24 @@ def build_broad_workspace_snapshot(
     profile: ModelProfile | None = None,
 ) -> tuple[str, set[str]]:
     """Build a real disk snapshot (list_files + repo_map + outlines) for broad questions."""
-    from butter.permissions import WorkspaceGuard
+    from butter.core import ToolCall
+    from butter.permissions import PermissionEngine, WorkspaceGuard
+    from butter.tools.executor import ToolExecutor
     from butter.tools.outline import SUPPORTED_SUFFIXES, FileOutlineTool
     from butter.tools.read_tools import ListFilesTool
+    from butter.tools.registry import ToolRegistry
 
     root = workspace_root.resolve()
     guard = WorkspaceGuard(root)
-    list_res = ListFilesTool(guard=guard).execute({"path": "."})
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard=guard))
+    reg.register(FileOutlineTool(guard=guard))
+    snap_exec = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+    )
+    list_res = snap_exec.run(ToolCall(id="snap_list", name="list_files", arguments={"path": "."}))
 
     is_large = bool(
         profile is not None
@@ -263,11 +280,12 @@ def build_broad_workspace_snapshot(
         if len(code_files) >= max_files:
             break
 
-    outline_tool = FileOutlineTool(guard=guard)
     outlines: list[str] = []
     outlined_names: set[str] = set()
-    for rel in code_files:
-        ores = outline_tool.execute({"path": rel})
+    for idx, rel in enumerate(code_files):
+        ores = snap_exec.run(
+            ToolCall(id=f"snap_out_{idx}", name="get_file_outline", arguments={"path": rel})
+        )
         if ores.ok and ores.output.strip():
             outlines.append(f"--- {rel} ---\n{ores.output.strip()}")
             outlined_names.add(rel)

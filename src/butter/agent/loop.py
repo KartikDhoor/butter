@@ -73,7 +73,7 @@ class AgentConfig:
     max_repeated_halt: int = 4
     demote_tool_results_after_turns: int = DEFAULT_DEMOTE_AFTER_TURNS
     context_window_tokens: int = DEFAULT_WINDOW_TOKENS
-    compaction_trigger_ratio: float = DEFAULT_COMPACTION_TRIGGER_RATIO
+    compaction_trigger_ratio: float | None = DEFAULT_COMPACTION_TRIGGER_RATIO
     compaction_keep_turns: int = DEFAULT_COMPACTION_KEEP_TURNS
     short_descriptions: bool = True
     preset_name: str = "qwen2.5-coder:3b"
@@ -803,7 +803,33 @@ class Agent:
                 role="system",
                 content=self.build_system_prompt(user_query=user_prompt),
             )
-        self._record(Message(role="user", content=user_prompt))
+        from butter.agent.profiles import (
+            build_broad_workspace_snapshot,
+            is_broad_workspace_question,
+            resolve_model_profile,
+        )
+
+        prov_name = str(getattr(self.provider, "name", "ollama"))
+        mod_name = str(getattr(self.provider, "model", ""))
+        raw_ctx = getattr(self.provider, "num_ctx", None)
+        prof = resolve_model_profile(
+            prov_name,
+            mod_name,
+            num_ctx=raw_ctx if isinstance(raw_ctx, int) else None,
+        )
+        read_files_in_turn: set[str] = set()
+        recorded_user_prompt = user_prompt
+        if is_broad_workspace_question(user_prompt):
+            snap_text, snap_files = build_broad_workspace_snapshot(self.workspace_root, prof)
+            read_files_in_turn.update(snap_files)
+            if snap_text:
+                recorded_user_prompt = (
+                    f"{user_prompt}\n\n{snap_text}\n\n"
+                    "Use ONLY the real files and outlines above (or call read_file "
+                    "if you need full contents). Never invent code or function names."
+                )
+
+        self._record(Message(role="user", content=recorded_user_prompt))
 
         tools: list[Any] = self._visible_tools()
         consecutive_failures = 0
@@ -818,32 +844,15 @@ class Agent:
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         used_web_in_run = False
         run_allowed_files: set[str] = set()
-        read_files_in_turn: set[str] = set()
         grounding_nudges = 0
 
-        from butter.agent.profiles import (
-            build_broad_workspace_snapshot,
-            is_broad_workspace_question,
-            resolve_model_profile,
-        )
-
-        if is_broad_workspace_question(user_prompt):
-            prov_name = str(getattr(self.provider, "name", "ollama"))
-            mod_name = str(getattr(self.provider, "model", ""))
-            prof = resolve_model_profile(prov_name, mod_name)
-            snap_text, snap_files = build_broad_workspace_snapshot(self.workspace_root, prof)
-            read_files_in_turn.update(snap_files)
-            if snap_text:
-                self._record(
-                    Message(
-                        role="user",
-                        content=(
-                            f"{snap_text}\n\n"
-                            "Use ONLY the real files and outlines above (or call read_file "
-                            "if you need full contents). Never invent code or function names."
-                        ),
-                    )
-                )
+        if hasattr(self.executor, "max_output_chars_override"):
+            if prof.effective_window_tokens <= 6144:
+                self.executor.max_output_chars_override = 1500
+            elif prof.effective_window_tokens <= 8192:
+                self.executor.max_output_chars_override = 3000
+            else:
+                self.executor.max_output_chars_override = None
 
         for turn in range(1, self.config.max_turns + 1):
             self._set_health_context(turn)
@@ -861,7 +870,11 @@ class Agent:
                 self,
                 window_tokens=self.config.context_window_tokens,
                 keep_recent_turns=self.config.compaction_keep_turns,
-                trigger_ratio=self.config.compaction_trigger_ratio,
+                trigger_ratio=(
+                    self.config.compaction_trigger_ratio
+                    if self.config.compaction_trigger_ratio is not None
+                    else prof.compact_at_ratio
+                ),
             )
             if compaction.compacted:
                 self._emit_notice(compaction.notice, on_notice)

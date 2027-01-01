@@ -238,7 +238,8 @@ class TestAgentLoopCore:
 
         prompt = agent.build_system_prompt()
         assert "You are Butter" in prompt
-        assert root.as_posix() in prompt
+        assert f"Workspace folder: {root.name}" in prompt
+        assert root.as_posix() not in prompt
         assert "list_files: List files and directories" in prompt
         assert "read_file: Read text file contents" in prompt
         assert "search_files: Search file contents" in prompt

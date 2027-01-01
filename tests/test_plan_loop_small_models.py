@@ -803,6 +803,164 @@ def test_memory_blocks_file_facts_and_marks_existing_as_low_trust(tmp_path: Path
     assert "may be out of date; read the file" in res_rec.output
 
 
+def test_resolve_model_profile_size_detection() -> None:
+    from butter.agent.profiles import resolve_model_profile
+
+    assert resolve_model_profile("ollama", "qwen2.5-coder:3b").tool_reliability == "low"
+    assert resolve_model_profile("ollama", "qwen2.5-coder:1.5b").tool_reliability == "low"
+    assert resolve_model_profile("ollama", "gemma3:1b").tool_reliability == "low"
+    assert resolve_model_profile("ollama", "llama:2b").tool_reliability == "low"
+    assert resolve_model_profile("ollama", "qwen2.5-coder:7b").tool_reliability == "medium"
+    assert resolve_model_profile("ollama", "llama:13b").tool_reliability == "medium"
+    assert resolve_model_profile("ollama", "llama:33b").tool_reliability == "medium"
+    assert resolve_model_profile("ollama", "custom-local-model").tool_reliability == "medium"
+
+
+def test_executor_scales_max_output_chars_by_model_window(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.read_tools import ReadFileTool
+    from butter.tools.registry import ToolRegistry
+
+    (tmp_path / "big.txt").write_text("x\n" * 2500, encoding="utf-8")
+
+    class _SmallWinProvider:
+        name = "ollama"
+        model = "qwen2.5-coder:3b"
+        num_ctx = 6144
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="read_file",
+                                arguments={"path": "big.txt", "start_line": 1, "end_line": 200},
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Done."))
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ReadFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=_SmallWinProvider(), executor=exe, config=AgentConfig(max_turns=3))  # type: ignore[arg-type]
+    agent.run("Read big.txt")
+    tool_msgs = [m.content for m in agent.messages if m.role == "tool"]
+    assert any("to 1500 chars]" in t and "start_line/end_line" in t for t in tool_msgs)
+
+
+def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch) -> None:
+    import json
+    from io import BytesIO
+
+    from butter.core import Message
+    from butter.providers.ollama import OllamaProvider
+
+    assert OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144).num_predict == 1024
+    assert OllamaProvider(model="qwen2.5-coder:7b", num_ctx=8192).num_predict is None
+    assert (
+        OllamaProvider(model="qwen2.5-coder:7b", num_ctx=8192, num_predict=512).num_predict
+        == 512
+    )
+
+    seen_caps: list[int | None] = []
+
+    class _FakeResp(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        seen_caps.append(body["options"].get("num_predict"))
+        if len(seen_caps) == 1:
+            return _FakeResp(
+                b'{"message":{"role":"assistant","content":"{\\"name\\": \\"read_file\\", '
+                b'\\"arguments\\": "},"done":true,"done_reason":"length"}\n'
+            )
+        return _FakeResp(
+            b'{"message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop"}\n'
+        )
+
+    p = OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144)
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    res = p.chat([Message(role="user", content="hi")])
+    assert seen_caps == [1024, 2048]
+    assert res.message.content == "ok"
+
+
+def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.registry import ToolRegistry
+
+    class _FakeOllama:
+        name = "ollama"
+        model = "qwen2.5-coder:3b"
+        num_ctx = 6144
+
+        def chat(self, messages, tools=None, **kwargs):
+            return ChatResponse(message=Message(role="assistant", content="ok"))
+
+    guard = WorkspaceGuard(tmp_path)
+    exe = ToolExecutor(
+        registry=ToolRegistry(),
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+    )
+    # Default stays 0.70 for existing users
+    assert AgentConfig().compaction_trigger_ratio == 0.70
+    # When explicitly None, compact_at_ratio (0.65) is used as fallback without error
+    agent = Agent(
+        provider=_FakeOllama(),  # type: ignore[arg-type]
+        executor=exe,
+        config=AgentConfig(max_turns=2, compaction_trigger_ratio=None),
+    )
+    assert agent.run("hi").text == "ok"
+
+
+def test_compact_tool_schemas_stay_under_900_tokens(tmp_path: Path) -> None:
+    import json
+
+    from butter.agent.prompts import estimate_tokens
+    from butter.providers.ollama import OllamaProvider
+    from butter.tools import create_default_registry
+
+    reg = create_default_registry(root=tmp_path)
+    tools = reg.list_tools()
+    for model, ctx in (("qwen2.5-coder:3b", 6144), ("qwen2.5-coder:7b", 8192)):
+        prov = OllamaProvider(model=model, num_ctx=ctx)
+        assert prov.short_descriptions is True
+        schemas = prov._format_tools_for_ollama(tools)
+        toks = estimate_tokens(json.dumps(schemas))
+        assert toks <= 900, f"{model} ({ctx}) compact schemas took {toks} tokens (> 900)"
+
+
+
+
+
+
 
 
 
