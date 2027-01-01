@@ -279,6 +279,14 @@ def _render_unified_diff(
     )
     if not diff_lines:
         return f"{relpath}: no content changes"
+    norm_lines: list[str] = []
+    for dl in diff_lines:
+        if dl.endswith("\n"):
+            norm_lines.append(dl)
+        else:
+            norm_lines.append(dl + "\n")
+            norm_lines.append("\\ No newline at end of file\n")
+    diff_lines = norm_lines
     if len(diff_lines) > max_lines:
         shown = "".join(diff_lines[:max_lines])
         remaining = len(diff_lines) - max_lines

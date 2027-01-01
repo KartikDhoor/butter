@@ -129,6 +129,44 @@ def _should_nudge_tool_call(content: str, available_tools: set[str]) -> bool:
     return bool(match and match.group(1).lower() in available_tools)
 
 
+_READ_ONLY_STARTERS = (
+    "show",
+    "what",
+    "which",
+    "where",
+    "why",
+    "how",
+    "list",
+    "explain",
+    "read",
+    "tell",
+    "describe",
+    "display",
+    "print",
+    "open",
+    "find",
+    "search",
+)
+_ACTION_VERBS_RE = re.compile(
+    r"\b(?:create|write|add|edit|update|fix|change|make|rename|delete|remove|"
+    r"refactor|implement|replace|run|test|install|build|generate|save|append|"
+    r"insert|modify|rewrite|move|format)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_read_only_question(user_prompt: str) -> bool:
+    """Return True when prompt is a question/read request with no write/run action verbs."""
+    low = user_prompt.strip().lower()
+    if not low:
+        return False
+    first_word = re.split(r"[\s,?!.:;]+", low, maxsplit=1)[0]
+    looks_like_query = (first_word in _READ_ONLY_STARTERS) or ("?" in low)
+    if not looks_like_query:
+        return False
+    return not bool(_ACTION_VERBS_RE.search(low))
+
+
 def _is_length_finish_reason(raw_reason: str | None) -> bool:
     """Return True when the provider stop reason means the output token limit was hit."""
     return str(raw_reason or "").strip().lower() in _LENGTH_FINISH_REASONS
@@ -332,6 +370,12 @@ class Agent:
             r"\b(remember|forget|memory|note)\b", user_prompt, re.IGNORECASE
         ):
             tools = [t for t in tools if getattr(t, "name", "") != "memory"]
+        if user_prompt and _is_read_only_question(user_prompt):
+            tools = [
+                t
+                for t in tools
+                if getattr(t, "name", "") not in ("write_file", "edit_file", "run_command")
+            ]
         return tools
 
     def build_system_prompt(self, user_query: str = "") -> str:
@@ -372,6 +416,7 @@ class Agent:
                 user_query
                 and re.search(r"\b(remember|forget|memory|note)\b", user_query, re.IGNORECASE)
             ),
+            bool(user_query and _is_read_only_question(user_query)),
         )
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
@@ -848,6 +893,8 @@ class Agent:
         narration_nudges = 0
         refusal_nudges = 0
         stray_json_nudges = 0
+        fake_tool_nudges = 0
+        last_cmd_exit_code: int | None = None
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
         step_call_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
@@ -1168,6 +1215,33 @@ class Agent:
                             "Please retry."
                         ),
                     )
+                fake_tool_re = re.compile(
+                    r"<tool_response>.*?</tool_response>|<tool_call>.*?</tool_call>|"
+                    r"^\s*Running tests\.\.\..*$",
+                    re.MULTILINE | re.DOTALL,
+                )
+                has_fake_tool = (
+                    "<tool_response>" in (assistant_msg.content or "")
+                    or "<tool_call>" in (assistant_msg.content or "")
+                    or bool(re.search(r"(?m)^\s*Running tests\.\.\.", assistant_msg.content or ""))
+                )
+                if has_fake_tool and not _is_length_finish_reason(raw_finish):
+                    if fake_tool_nudges == 0 and turn < self.config.max_turns:
+                        fake_tool_nudges += 1
+                        self._record(
+                            Message(
+                                role="user",
+                                content=(
+                                    "Do not write tool output yourself; use only real tool results."
+                                ),
+                            )
+                        )
+                        continue
+                    cleaned_fake = fake_tool_re.sub("", assistant_msg.content or "").strip()
+                    assistant_msg = Message(
+                        role="assistant",
+                        content=cleaned_fake or "Done.",
+                    )
                 if grounding_nudges == 0 and turn < self.config.max_turns:
                     ans = assistant_msg.content
                     has_code_or_desc = ("```" in ans) or bool(
@@ -1219,6 +1293,11 @@ class Agent:
                     final_out = (
                         f"{final_out}\n\n---\nActions: " + "; ".join(truth_log[-5:])
                     )
+                    if last_cmd_exit_code is not None and last_cmd_exit_code != 0:
+                        final_out += (
+                            f"\nWarning: the last command failed (exit {last_cmd_exit_code}); "
+                            "the text above may be wrong."
+                        )
                 return self._finish(
                     text=final_out,
                     finish_reason="done",
@@ -1482,6 +1561,7 @@ class Agent:
                             elif call.name == "run_command":
                                 _cmd_s = str(call.arguments.get("command", "")).strip()[:40]
                                 _ec = 0 if "Exit code: 0" in str(result.output) else 1
+                                last_cmd_exit_code = _ec
                                 truth_log.append(f"ran `{_cmd_s}` -> exit {_ec}")
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 step_call_cache[call_cache_key] = (result, write_generation)

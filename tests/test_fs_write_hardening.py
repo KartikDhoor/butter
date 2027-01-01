@@ -469,6 +469,17 @@ def test_item2_baseline_accept_reject_syncs_hunks_and_counts(tmp_path: Path) -> 
     assert store.list_hunks("other.py") == []
 
 
+def test_diff_without_trailing_newline_keeps_each_line_separate(tmp_path: Path) -> None:
+    from butter.tools.fs_write import _render_unified_diff
+
+    diff = _render_unified_diff("hello.py", "print('hello')", "print('world')")
+    lines = diff.splitlines()
+    assert "-print('hello')" in lines
+    assert "+print('world')" in lines
+    assert all(not (ln.startswith("-") and "+" in ln[1:]) for ln in lines)
+
+
+
 
 
 

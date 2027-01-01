@@ -413,6 +413,17 @@ class ToolExecutor:
         tool = self.registry.get(tool_name)
         if tool is None:
             call_args = dict(raw_arguments) if isinstance(raw_arguments, dict) else {}
+            if tool_name.strip().lower() in ("undo", "revert", "rollback"):
+                result = ToolResult(
+                    ok=False,
+                    output=(
+                        "There is no undo tool. Tell the user to use /undo (CLI) or "
+                        "Reject in the review bar (VS Code). Do not edit files to imitate it."
+                    ),
+                )
+                return self._fail(
+                    tool_name, call_args, None, result, "lookup_failed"
+                )
             result = ToolResult(
                 ok=False,
                 output=(

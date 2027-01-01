@@ -247,7 +247,13 @@ class MemoryTool(Tool):
             if op == "remember":
                 text, invalid = resolve_remember_text(args)
                 if invalid:
-                    return ToolResult(ok=False, output=invalid)
+                    return ToolResult(
+                        ok=False,
+                        output=(
+                            f"{invalid} To save a new fact use operation='remember' with "
+                            "text='...'; update needs id and text."
+                        ),
+                    )
                 if fact_mentions_file(text):
                     return ToolResult(
                         ok=False,
@@ -268,7 +274,14 @@ class MemoryTool(Tool):
             if op == "update":
                 raw_id = args.get("id")
                 if not isinstance(raw_id, int):
-                    return ToolResult(ok=False, output="id (integer) is required for update.")
+                    return ToolResult(
+                        ok=False,
+                        output=(
+                            "id (integer) is required for update; call memory(operation='recall') "
+                            "first to get ids, or use operation='remember' with text='...' for a "
+                            "new fact."
+                        ),
+                    )
                 raw_text = args.get("text")
                 if raw_text is not None and fact_mentions_file(str(raw_text)):
                     return ToolResult(

@@ -319,6 +319,16 @@ class RunCommandTool(Tool):
         if not command.strip():
             return ToolResult(ok=False, output="Command must be non-empty.")
 
+        cmd_stripped = command.lstrip().lower()
+        if cmd_stripped == "butter" or cmd_stripped.startswith(("butter ", "butter\t")):
+            return ToolResult(
+                ok=False,
+                output=(
+                    "Do not run 'butter' CLI commands from run_command; "
+                    "use the workspace tools directly."
+                ),
+            )
+
         deny_reason = self.denylist.check(command)
         if deny_reason is not None:
             return ToolResult(ok=False, output=f"Blocked by denylist: {deny_reason}")

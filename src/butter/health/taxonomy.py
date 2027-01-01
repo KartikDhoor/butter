@@ -255,12 +255,9 @@ def classify_tool_failure(
             return MEMORY_ERROR
     if tool_name == "memory":
         low_out = (output or "").lower()
-        if any(
-            k in low_out
-            for k in ("is required", "invalid", "do not store", "not found", "missing")
-        ):
-            return ARGS_INVALID
-        return MEMORY_ERROR
+        if any(k in low_out for k in ("index", "database", "sqlite", "corrupt")):
+            return MEMORY_ERROR
+        return ARGS_INVALID
     for pattern, error_class in _TOOL_FAILURE_PATTERNS:
         if pattern.search(output or ""):
             return error_class

@@ -240,28 +240,30 @@ class BackupStore:
             if not src.exists():
                 raise FileNotFoundError(f"Backup file missing: {src}")
             restored_text = src.read_text(encoding="utf-8", errors="replace")
-            diff_lines = list(
-                difflib.unified_diff(
+            diff_lines = [
+                dl if dl.endswith("\n") else dl + "\n\\ No newline at end of file\n"
+                for dl in difflib.unified_diff(
                     current_text.splitlines(keepends=True),
                     restored_text.splitlines(keepends=True),
                     fromfile=f"current/{entry.target_path}",
                     tofile=f"restored/{entry.target_path}",
                 )
-            )
+            ]
             return (
                 "".join(diff_lines).rstrip()
                 if diff_lines
                 else f"{entry.target_path}: no differences from backup"
             )
 
-        diff_lines = list(
-            difflib.unified_diff(
+        diff_lines = [
+            dl if dl.endswith("\n") else dl + "\n\\ No newline at end of file\n"
+            for dl in difflib.unified_diff(
                 current_text.splitlines(keepends=True),
                 [],
                 fromfile=f"current/{entry.target_path}",
                 tofile="/dev/null (delete newly created file)",
             )
-        )
+        ]
         return (
             "".join(diff_lines).rstrip()
             if diff_lines

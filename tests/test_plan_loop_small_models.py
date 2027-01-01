@@ -1130,6 +1130,141 @@ def test_actions_footer_includes_failed_write_and_plain_json_not_blocked(tmp_pat
     assert "Actions: failed edit missing.py" in res.text
 
 
+def test_read_only_questions_hide_write_and_run_tools(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import EditFileTool, WriteFileTool
+    from butter.tools.read_tools import ListFilesTool
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.shell import RunCommandTool
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard))
+    reg.register(WriteFileTool(guard))
+    reg.register(EditFileTool(guard))
+    reg.register(RunCommandTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    agent = Agent(provider=object(), executor=exe, config=AgentConfig())  # type: ignore[arg-type]
+
+    q_names = {t.name for t in agent._visible_tools("Show me what is in the .butter folder")}
+    assert "list_files" in q_names
+    assert not ({"write_file", "edit_file", "run_command"} & q_names)
+    assert "- write_file:" not in agent.build_system_prompt("Show me what is in the .butter folder")
+
+    c_names = {t.name for t in agent._visible_tools("Create hello.py")}
+    assert {"write_file", "edit_file", "run_command"}.issubset(c_names)
+
+    f_names = {t.name for t in agent._visible_tools("What does hello.py do and fix the bug")}
+    assert {"write_file", "edit_file", "run_command"}.issubset(f_names)
+
+
+def test_fake_tool_output_stripped_and_failed_cmd_warns_in_footer(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.shell import RunCommandTool
+
+    class _FakeToolOutProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="run_command",
+                                arguments={"command": "python -c \"import sys; sys.exit(1)\""},
+                            )
+                        ],
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="Done.\n<tool_response>fake pass</tool_response>",
+                    )
+                )
+            return ChatResponse(
+                message=Message(
+                    role="assistant",
+                    content="Still done.\n<tool_call>fake</tool_call>",
+                )
+            )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(RunCommandTool(guard))
+    exe = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+        prompt_fn=lambda _req: "y",
+    )
+    agent = Agent(provider=_FakeToolOutProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    res = agent.run("Run the failing check")
+    assert "<tool_response>" not in res.text
+    assert "<tool_call>" not in res.text
+    assert "Warning: the last command failed (exit 1); the text above may be wrong." in res.text
+
+
+def test_memory_arg_error_butter_cli_block_and_undo_unknown_tool(tmp_path: Path) -> None:
+    from butter.health.taxonomy import ARGS_INVALID, MEMORY_ERROR, classify_tool_failure
+    from butter.memory.store import MarkdownMemoryStore
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.memory import MemoryTool
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.shell import RunCommandTool
+
+    assert (
+        classify_tool_failure(tool_name="memory", output="Fact text cannot be empty.")
+        == ARGS_INVALID
+    )
+    assert (
+        classify_tool_failure(tool_name="memory", output="sqlite database index corrupt")
+        == MEMORY_ERROR
+    )
+
+    guard = WorkspaceGuard(tmp_path)
+    mem_tool = MemoryTool(MarkdownMemoryStore(tmp_path))
+    m_res = mem_tool.execute({"operation": "remember", "text": ""})
+    assert not m_res.ok and "operation='remember'" in m_res.output
+
+    cmd_res = RunCommandTool(guard).execute({"command": "butter reindex"})
+    assert not cmd_res.ok and "Do not run 'butter' CLI commands" in cmd_res.output
+
+    exe = ToolExecutor(
+        registry=ToolRegistry(),
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+    )
+    u_res = exe.run("undo", {})
+    assert not u_res.ok
+    assert (
+        "There is no undo tool. Tell the user to use /undo (CLI) or Reject in the review bar"
+        in u_res.output
+    )
+
+
+
 
 
 def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) -> None:
