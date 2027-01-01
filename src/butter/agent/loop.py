@@ -167,6 +167,14 @@ def _is_read_only_question(user_prompt: str) -> bool:
     return not bool(_ACTION_VERBS_RE.search(low))
 
 
+def _is_undo_request(user_prompt: str) -> bool:
+    """Return True when prompt is a short direct undo/revert/rollback request."""
+    words = user_prompt.strip().lower().split()
+    if not words or len(words) > 12:
+        return False
+    return bool(re.match(r"^(?:undo|revert|roll\s+back|rollback)\b", " ".join(words)))
+
+
 def _is_length_finish_reason(raw_reason: str | None) -> bool:
     """Return True when the provider stop reason means the output token limit was hit."""
     return str(raw_reason or "").strip().lower() in _LENGTH_FINISH_REASONS
@@ -892,6 +900,17 @@ class Agent:
 
         self._record(Message(role="user", content=recorded_user_prompt))
 
+        if _is_undo_request(user_prompt):
+            return self._finish(
+                text=(
+                    "I can't undo changes by chat. Use /undo in the CLI or "
+                    "Reject in the review bar in VS Code."
+                ),
+                finish_reason="done",
+                turns=0,
+                tool_calls_count=0,
+            )
+
         tools: list[Any] = self._visible_tools(user_prompt)
         consecutive_failures = 0
         consecutive_denials_by_tool: dict[str, int] = {}
@@ -902,6 +921,8 @@ class Agent:
         refusal_nudges = 0
         stray_json_nudges = 0
         fake_tool_nudges = 0
+        action_without_tools_nudges = 0
+        action_tool_ran = False
         last_cmd_exit_code: int | None = None
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
@@ -1292,8 +1313,45 @@ class Agent:
                                 )
                             )
                             continue
-                final_out = assistant_msg.content
+                prompt_has_action = bool(_ACTION_VERBS_RE.search(user_prompt))
+                ans_now = assistant_msg.content or ""
+                has_code_or_claim = ("```" in ans_now) or bool(
+                    re.search(
+                        r"(?i)\b(?:i created|i wrote|i ran|created|defined|pytest failed)\b",
+                        ans_now,
+                    )
+                )
+                no_action_tools = (
+                    self.config.allowed_existing_write_files is None
+                    and prompt_has_action
+                    and not action_tool_ran
+                    and has_code_or_claim
+                    and not _is_length_finish_reason(raw_finish)
+                )
                 if (
+                    no_action_tools
+                    and action_without_tools_nudges == 0
+                    and turn < self.config.max_turns
+                ):
+                    action_without_tools_nudges += 1
+                    self._record(
+                        Message(
+                            role="user",
+                            content=(
+                                "You did not call any tool. Do the task now by calling "
+                                "write_file, edit_file or run_command; do not describe steps "
+                                "or paste code in the chat."
+                            ),
+                        )
+                    )
+                    continue
+                final_out = assistant_msg.content
+                if no_action_tools:
+                    final_out = (
+                        f"{final_out}\n\n---\nActions: none - no files were changed and no "
+                        "commands were run. For multi-step tasks use Plan mode."
+                    )
+                elif (
                     total_tool_calls > 0
                     and truth_log
                     and self.config.allowed_existing_write_files is None
@@ -1568,10 +1626,14 @@ class Agent:
                                     truth_log.append(f"failed edit {_ename}")
                             elif call.name == "run_command":
                                 _cmd_s = str(call.arguments.get("command", "")).strip()[:40]
-                                _ec = 0 if "Exit code: 0" in str(result.output) else 1
+                                _ec_m = re.search(r"Exit code:\s*(-?\d+)", str(result.output))
+                                _ec = int(_ec_m.group(1)) if _ec_m else 1
                                 last_cmd_exit_code = _ec
                                 truth_log.append(f"ran `{_cmd_s}` -> exit {_ec}")
+                                if result.ok:
+                                    action_tool_ran = True
                             if call.name in ("write_file", "edit_file") and result.ok:
+                                action_tool_ran = True
                                 step_call_cache[call_cache_key] = (result, write_generation)
                                 p_arg = call.arguments.get("path")
                                 if isinstance(p_arg, str) and p_arg.strip():

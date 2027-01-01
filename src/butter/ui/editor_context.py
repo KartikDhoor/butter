@@ -91,6 +91,10 @@ def parse_editor_context(raw: str) -> EditorContext:
     if raw_active is not None and not isinstance(raw_active, str):
         raise EditorContextError("'active_file' must be a string")
     active_file = _clean_path(raw_active or "")
+    if active_file.lower() in (".butter", ".git") or active_file.lower().startswith(
+        (".butter/", ".git/")
+    ):
+        active_file = ""
 
     raw_tabs = data.get("open_tabs", [])
     if raw_tabs is None:
@@ -102,6 +106,8 @@ def parse_editor_context(raw: str) -> EditorContext:
         if not isinstance(item, str):
             raise EditorContextError("'open_tabs' entries must be strings")
         path = _clean_path(item)
+        if path.lower() in (".butter", ".git") or path.lower().startswith((".butter/", ".git/")):
+            continue
         if path and path not in tabs:
             tabs.append(path)
         if len(tabs) >= MAX_OPEN_TABS:

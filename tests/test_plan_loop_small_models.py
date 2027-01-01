@@ -1279,6 +1279,177 @@ def test_memory_arg_error_butter_cli_block_and_undo_unknown_tool(tmp_path: Path)
     assert "[recovery]" not in u_res.output
 
 
+def test_action_without_tools_nudges_once_and_appends_none_footer(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.read_tools import ListFilesTool
+    from butter.tools.registry import ToolRegistry
+
+    # (a) Nudge triggers and second turn calls write_file
+    class _NudgeThenWriteProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="Created test_todo.py:\n```python\nassert True\n```",
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={
+                                    "path": "test_todo.py",
+                                    "content": "def test_ok(): pass\n",
+                                },
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Done."))
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ListFilesTool(guard))
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+    a1 = Agent(provider=_NudgeThenWriteProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    r1 = a1.run("Write test_todo.py")
+    assert "Actions: wrote test_todo.py" in r1.text
+    assert any(
+        m.role == "user" and "You did not call any tool." in m.content for m in a1.messages
+    )
+
+    # (b) Model still makes no action tool call -> appends Actions: none footer
+    class _StillNoToolsProvider:
+        name = "fake"
+        model = "fake"
+
+        def chat(self, messages, tools=None, **kwargs):
+            return ChatResponse(
+                message=Message(role="assistant", content="I created test_todo.py.")
+            )
+
+    a2 = Agent(provider=_StillNoToolsProvider(), executor=exe, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    r2 = a2.run("Write test_todo.py")
+    assert "Actions: none - no files were changed and no commands were run." in r2.text
+
+
+def test_deterministic_undo_and_real_exit_code_and_editor_context(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, Risk, ToolCall, ToolResult
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.base import Tool
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.registry import ToolRegistry
+    from butter.ui.editor_context import read_editor_context
+
+    class _ShouldNotBeCalledProvider:
+        name = "fake"
+        model = "fake"
+
+        def chat(self, messages, tools=None, **kwargs):
+            raise AssertionError("Model should not be called for direct undo")
+
+    guard = WorkspaceGuard(tmp_path)
+    exe = ToolExecutor(
+        registry=ToolRegistry(),
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+    )
+    a_undo = Agent(provider=_ShouldNotBeCalledProvider(), executor=exe, config=AgentConfig())  # type: ignore[arg-type]
+    u_res = a_undo.run("Undo the last change to hello.py")
+    assert "Use /undo in the CLI or Reject in the review bar in VS Code." in u_res.text
+
+    # Prompt asking "explain how undo works..." is NOT caught as direct undo
+    from butter.agent.loop import _is_undo_request
+
+    assert _is_undo_request("explain how undo works in this code") is False
+    assert _is_undo_request("Roll back my edit") is True
+
+    # Real exit code 5 in footer
+    class _FakeExit5Tool(Tool):
+        name = "run_command"
+        description = "run"
+        description_short = "run"
+        risk = Risk.EXEC
+        parameters = {"type": "object", "properties": {"command": {"type": "string"}}}
+
+        def execute(self, args, context=None):
+            return ToolResult(ok=True, output="Exit code: 5\nno tests ran")
+
+    class _Exit5Provider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="run_command",
+                                arguments={"command": "pytest -q"},
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Checked."))
+
+    reg = ToolRegistry()
+    reg.register(_FakeExit5Tool())
+    exe2 = ToolExecutor(
+        registry=reg,
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+        prompt_fn=lambda _req: "y",
+    )
+    a_e5 = Agent(provider=_Exit5Provider(), executor=exe2, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    r_e5 = a_e5.run("Run pytest")
+    assert "exit 5" in r_e5.text
+    assert "Warning: the last command failed (exit 5); the text above may be wrong." in r_e5.text
+
+    # .butter/ and .git/ excluded from active editor file context
+    ctx_dir = tmp_path / ".butter"
+    ctx_dir.mkdir(parents=True, exist_ok=True)
+    (ctx_dir / "editor-context.json").write_text(
+        '{"active_file": ".butter/manifest.json", "open_tabs": [".git/config", "app.py"]}',
+        encoding="utf-8",
+    )
+    ctx, _warn = read_editor_context(tmp_path)
+    assert ctx is not None
+    assert ctx.active_file == ""
+    assert ctx.open_tabs == ("app.py",)
+
+
+
 
 
 
