@@ -310,16 +310,31 @@ class ToolExecutor:
             ToolResult with output capped to tool.max_output_chars and truncated_from set.
         """
         limit = (
-            min(tool.max_output_chars, self.max_output_chars_override)
+            min(
+                tool.max_output_chars,
+                max(1500, self.max_output_chars_override)
+                if tool.name in ("write_file", "edit_file")
+                else self.max_output_chars_override,
+            )
             if self.max_output_chars_override is not None
             else tool.max_output_chars
         )
         if len(result.output) > limit:
             original_len = len(result.output)
+            if tool.name == "run_command":
+                head_len = max(1, int(limit * 0.4))
+                tail_len = max(1, limit - head_len)
+                body = result.output[:head_len] + "\n...\n" + result.output[-tail_len:]
+            else:
+                body = result.output[:limit]
+            hint = (
+                " Use start_line/end_line on read_file to read a specific line range."
+                if tool.name == "read_file"
+                else ""
+            )
             truncated_text = (
-                result.output[:limit]
-                + f"\n... [Output truncated from {original_len} to {limit} chars] "
-                "Use start_line/end_line on read_file to read a specific line range."
+                body
+                + f"\n... [Output truncated from {original_len} to {limit} chars]{hint}"
             )
             result.output = truncated_text
             result.truncated_from = original_len

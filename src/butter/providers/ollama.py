@@ -81,7 +81,7 @@ class OllamaProvider:
         self.first_token_timeout = first_token_timeout
         self.chunk_gap_timeout = chunk_gap_timeout
         self.num_predict: int | None = (
-            num_predict if num_predict is not None else (1024 if self.num_ctx <= 6144 else None)
+            num_predict if num_predict is not None else (1536 if self.num_ctx <= 6144 else None)
         )
         self.short_descriptions = (
             short_descriptions
@@ -147,24 +147,18 @@ class OllamaProvider:
             on_stage=on_stage,
             num_predict=self.num_predict,
         )
-        if (
-            resp.finish_reason == "length"
-            and self.num_predict is not None
-            and (
-                bool(resp.message.tool_calls)
-                or resp.message.content.lstrip().startswith("{")
-                or '"arguments"' in resp.message.content
-            )
-        ):
-            higher_cap = max(self.num_predict * 2, 2048)
+        if resp.finish_reason == "length" and self.num_predict is not None and bool(tools):
+            higher_cap = max(self.num_predict * 2, 3072)
             resp = self._chat_once(
                 messages=messages,
                 tools=tools,
-                on_delta=on_delta,
+                on_delta=None,
                 cancel=cancel,
                 on_stage=on_stage,
                 num_predict=higher_cap,
             )
+            if on_delta is not None and resp.message.content:
+                on_delta(resp.message.content)
         return resp
 
     def _chat_once(

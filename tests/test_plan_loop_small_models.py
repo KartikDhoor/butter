@@ -871,7 +871,7 @@ def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch
     from butter.core import Message
     from butter.providers.ollama import OllamaProvider
 
-    assert OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144).num_predict == 1024
+    assert OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144).num_predict == 1536
     assert OllamaProvider(model="qwen2.5-coder:7b", num_ctx=8192).num_predict is None
     assert (
         OllamaProvider(model="qwen2.5-coder:7b", num_ctx=8192, num_predict=512).num_predict
@@ -879,6 +879,7 @@ def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch
     )
 
     seen_caps: list[int | None] = []
+    deltas: list[str] = []
 
     class _FakeResp(BytesIO):
         def __enter__(self):
@@ -892,8 +893,9 @@ def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch
         seen_caps.append(body["options"].get("num_predict"))
         if len(seen_caps) == 1:
             return _FakeResp(
-                b'{"message":{"role":"assistant","content":"{\\"name\\": \\"read_file\\", '
-                b'\\"arguments\\": "},"done":true,"done_reason":"length"}\n'
+                b'{"message":{"role":"assistant","content":"","tool_calls":[{"function":'
+                b'{"name":"write_file","arguments":{"path":"a.py","content":""}}}]},'
+                b'"done":true,"done_reason":"length"}\n'
             )
         return _FakeResp(
             b'{"message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop"}\n'
@@ -901,9 +903,17 @@ def test_ollama_num_predict_defaults_and_retries_on_length_tool_call(monkeypatch
 
     p = OllamaProvider(model="qwen2.5-coder:3b", num_ctx=6144)
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
-    res = p.chat([Message(role="user", content="hi")])
-    assert seen_caps == [1024, 2048]
+    dummy_tools = [
+        {"type": "function", "function": {"name": "write_file", "description": "write"}}
+    ]
+    res = p.chat(
+        [Message(role="user", content="hi")],
+        tools=dummy_tools,
+        on_delta=deltas.append,
+    )
+    assert seen_caps == [1536, 3072]
     assert res.message.content == "ok"
+    assert deltas == ["ok"]
 
 
 def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) -> None:
@@ -940,21 +950,61 @@ def test_compact_at_ratio_fallback_when_trigger_ratio_is_none(tmp_path: Path) ->
     assert agent.run("hi").text == "ok"
 
 
-def test_compact_tool_schemas_stay_under_900_tokens(tmp_path: Path) -> None:
+def test_compact_tool_schemas_stay_under_budget(tmp_path: Path) -> None:
     import json
 
     from butter.agent.prompts import estimate_tokens
+    from butter.cli import build_agent
     from butter.providers.ollama import OllamaProvider
-    from butter.tools import create_default_registry
 
-    reg = create_default_registry(root=tmp_path)
-    tools = reg.list_tools()
     for model, ctx in (("qwen2.5-coder:3b", 6144), ("qwen2.5-coder:7b", 8192)):
         prov = OllamaProvider(model=model, num_ctx=ctx)
         assert prov.short_descriptions is True
+        agent = build_agent(workspace_path=tmp_path, provider=prov)
+        tools = agent.executor.registry.list_tools()
+        assert len(tools) == 10
         schemas = prov._format_tools_for_ollama(tools)
         toks = estimate_tokens(json.dumps(schemas))
-        assert toks <= 900, f"{model} ({ctx}) compact schemas took {toks} tokens (> 900)"
+        assert toks <= 1000, f"{model} ({ctx}) 10-tool compact schemas took {toks} tokens (> 1000)"
+
+
+def test_executor_cap_step_head_tail_read_hint_and_write_floor(tmp_path: Path) -> None:
+    from butter.core import ToolResult
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.read_tools import ListFilesTool, ReadFileTool
+    from butter.tools.registry import ToolRegistry
+    from butter.tools.shell import RunCommandTool
+
+    guard = WorkspaceGuard(tmp_path)
+    exe = ToolExecutor(
+        registry=ToolRegistry(),
+        policy=PermissionEngine(mode="trusted"),
+        guard=guard,
+    )
+    exe.max_output_chars_override = 200
+
+    # a) run_command keeps first 40% + ... + last 60%
+    cmd_out = "HEAD_" + ("a" * 300) + "_TAIL_ERROR_LINE"
+    r_cmd = exe.cap_step(RunCommandTool(guard), ToolResult(ok=True, output=cmd_out))
+    assert "HEAD_" in r_cmd.output
+    assert "_TAIL_ERROR_LINE" in r_cmd.output
+    assert "\n...\n" in r_cmd.output
+    assert "start_line/end_line" not in r_cmd.output
+
+    # b) read_file hint only on read_file
+    r_read = exe.cap_step(ReadFileTool(guard), ToolResult(ok=True, output="x" * 300))
+    assert "start_line/end_line" in r_read.output
+    r_list = exe.cap_step(ListFilesTool(guard), ToolResult(ok=True, output="x" * 300))
+    assert "start_line/end_line" not in r_list.output
+
+    # c) write_file / edit_file never cut below 1500 chars
+    r_write = exe.cap_step(WriteFileTool(guard), ToolResult(ok=True, output="w" * 1400))
+    assert len(r_write.output) == 1400
+    assert r_write.truncated_from is None
+
 
 
 
