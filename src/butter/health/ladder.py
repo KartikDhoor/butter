@@ -299,6 +299,16 @@ class RepairLadder:
         """Return the failed result with capped, read-only recovery details."""
         if error_class in DECISION_CLASSES or self.workspace_root is None:
             return result
+        out_low = (result.output or "").lower()
+        if "protected folders" in out_low or "is an internal folder" in out_low:
+            msg = (
+                "Do not read or write inside .butter/ or .git/; they are Butter's "
+                "internal folders. Use the real file path in the workspace (for example "
+                "hello.py). To undo a change use Butter's undo command, not the backup files."
+            )
+            result.output = f"{result.output}\n\n[recovery]\n{msg}"
+            result.ladder_step = "internal_folder"
+            return result
         steps = LADDER_TABLE.get(error_class, ())
         sections: list[str] = []
         names: list[str] = []
@@ -336,7 +346,13 @@ class RepairLadder:
         if step.kind == "AUTO_READ":
             return self._auto_read(args)
         if step.kind == "SUGGEST":
-            return self._suggest(step.name, error_class, args=args, attempt=attempt)
+            return self._suggest(
+                step.name,
+                error_class,
+                args=args,
+                attempt=attempt,
+                tool_name=tool_name,
+            )
         if step.kind == "STOP":
             return f"Stop and ask the user: {NEXT_ACTIONS.get(error_class, '')}"
         return ""
@@ -372,7 +388,17 @@ class RepairLadder:
         if name == "syntax_line":
             match = re.search(r"(?i)(line \d+(?:, column \d+)?)", output)
             location = f"The reported error is at {match.group(1)}. " if match else ""
-            return f"{location}{_STATIC_TEXT[name]}"
+            extra = ""
+            if re.search(
+                r"(?i)(?:syntax error.*)?unterminated (?:f-)?string literal",
+                output,
+            ):
+                extra = (
+                    " A quote broke across two lines: the \\n escape inside the string was "
+                    "turned into a real line break. Write the two characters backslash and n, "
+                    "or avoid the escape (use print(), chr(10), or a triple-quoted string)."
+                )
+            return f"{location}{_STATIC_TEXT[name]}{extra}"
         if name == "tool_schema":
             if callable(self.schema_for) and tool_name:
                 schema = self.schema_for(tool_name)
@@ -388,10 +414,26 @@ class RepairLadder:
         return _STATIC_TEXT.get(name, "")
 
     def _suggest(
-        self, name: str, error_class: str, *, args: dict[str, Any], attempt: int
+        self,
+        name: str,
+        error_class: str,
+        *,
+        args: dict[str, Any],
+        attempt: int,
+        tool_name: str = "",
     ) -> str:
         if name == "best_match":
             path = self._resolve(args.get("path"))
+            if tool_name in ("edit_file", "edit"):
+                fname = (
+                    path.name
+                    if path is not None
+                    else Path(str(args.get("path", "file"))).name
+                )
+                return (
+                    f"'{fname}' does not exist. Create it with write_file "
+                    "(pass the full content); do not use edit_file for new files."
+                )
             best = self._best_match(path)
             if best:
                 return f"Suggested next step: call read_file on '{best}'."

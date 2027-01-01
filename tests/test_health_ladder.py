@@ -476,3 +476,69 @@ def test_ladder_edge_helpers_and_empty_sections(
     blocked.mkdir()
     assert ladder._nearest_paths({"path": "blocked_dir/missing.txt"}) == ""
     assert ladder._best_match(blocked / "missing.txt") == ""
+
+
+def test_ladder_internal_folder_hint_avoids_auto_read_and_re_apply(tmp_path: Path) -> None:
+    ladder = RepairLadder(WorkspaceGuard(tmp_path))
+    res1 = ladder.apply(
+        "EDIT_STALE",
+        ToolResult(
+            ok=False,
+            output=(
+                "Refused to write '.butter/backups/a.py': "
+                "'.git/' and '.butter/' are protected folders."
+            ),
+        ),
+        tool_name="write_file",
+        args={"path": ".butter/backups/a.py"},
+    )
+    assert res1.ladder_step == "internal_folder"
+    assert (
+        "Do not read or write inside .butter/ or .git/; they are Butter's internal folders."
+        in res1.output
+    )
+    assert "re-apply" not in res1.output
+
+    res2 = ladder.apply(
+        FS_NOT_FOUND,
+        ToolResult(
+            ok=False,
+            output="Refused to read '.butter/x.py': '.butter/' is an internal folder.",
+        ),
+        tool_name="read_file",
+        args={"path": ".butter/x.py"},
+    )
+    assert res2.ladder_step == "internal_folder"
+    assert "To undo a change use Butter's undo command, not the backup files." in res2.output
+
+
+def test_ladder_unterminated_string_literal_hint(tmp_path: Path) -> None:
+    ladder = RepairLadder(WorkspaceGuard(tmp_path))
+    res = ladder.apply(
+        "EDIT_SYNTAX",
+        ToolResult(
+            ok=False,
+            output="Syntax error in 'hello.py' at line 3, column 7: unterminated f-string literal",
+        ),
+        tool_name="write_file",
+        args={"path": "hello.py"},
+    )
+    assert "A quote broke across two lines" in res.output
+    assert "chr(10)" in res.output
+
+
+def test_ladder_edit_file_missing_suggests_write_file_and_keeps_entries(tmp_path: Path) -> None:
+    (tmp_path / "existing.py").write_text("x = 1\n", encoding="utf-8")
+    ladder = RepairLadder(WorkspaceGuard(tmp_path))
+    res = ladder.apply(
+        FS_NOT_FOUND,
+        ToolResult(ok=False, output="File not found: 'new_mod.py'"),
+        tool_name="edit_file",
+        args={"path": "new_mod.py"},
+    )
+    assert "Entries: existing.py" in res.output
+    assert (
+        "'new_mod.py' does not exist. Create it with write_file (pass the full content); "
+        "do not use edit_file for new files."
+    ) in res.output
+
