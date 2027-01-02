@@ -182,6 +182,15 @@ test("Safety confirmations exist for Clear Store and MCP preset add", () => {
   assert.ok(src.includes("uvx mcp-server-fetch"));
 });
 
+test("Webview script parses cleanly with vm.Script (no template-literal syntax errors)", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const vm = require("node:vm");
+  const html = loadChatViewHtml();
+  const match = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(match && match[1], "Expected <script> block in webview HTML");
+  new vm.Script(match[1]);
+});
+
 
 
 

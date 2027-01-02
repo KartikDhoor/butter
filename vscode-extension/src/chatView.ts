@@ -3633,7 +3633,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             const planM = (cm.planner && cm.planner.model) || '';
             const workM = (cm.worker && cm.worker.model) || '';
             const searchB = cm.search_backend || 'none';
-            info.textContent = cm.label + ' [' + costBadge + ']' + (isAct ? ' — Active' : '') + '\nPlan: ' + planM + ', Build: ' + workM + ', Search: ' + searchB;
+            info.textContent = cm.label + ' [' + costBadge + ']' + (isAct ? ' — Active' : '') + '\\nPlan: ' + planM + ', Build: ' + workM + ', Search: ' + searchB;
             info.style.whiteSpace = 'pre-line';
             row.onclick = (e) => {
               if (e.target && e.target.tagName === 'BUTTON') return;
