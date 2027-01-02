@@ -155,6 +155,9 @@ class ServeState:
         from butter.agent.budget import (
             ZONE_FILES,
             ZONE_HISTORY,
+            ZONE_MEMORY,
+            ZONE_PINNED,
+            ZONE_RESERVE,
             ZONE_RULES,
             ZONE_SKILLS,
             ZONE_SYSTEM,
@@ -171,16 +174,23 @@ class ServeState:
         skills_tok = 0
         files_tok = 0
         history_tok = 0
+        memory_tok = 0
+        pinned_tok = 0
+        reserve_tok = 0
         rules_tok = int(rules_info.get("total_tokens", 0))
         if hasattr(self.agent, "_visible_tools") and hasattr(self.agent, "token_estimator"):
             rep = compute_context_budget(self.agent, window_tokens=win)
             zone_map = {z.name.lower(): int(z.used_tokens) for z in rep.zones}
-            used_total = int(rep.total_used_tokens)
+            reserve_tok = zone_map.get(ZONE_RESERVE.lower(), 0)
+            # Report real prompt tokens (exclude output reserve, which is shown separately).
+            used_total = max(0, int(rep.total_used_tokens) - reserve_tok)
             system_tok = zone_map.get(ZONE_SYSTEM.lower(), 0)
             tools_tok = zone_map.get(ZONE_TOOLS.lower(), 0)
             if not rules_tok:
                 rules_tok = zone_map.get(ZONE_RULES.lower(), 0)
             skills_tok = zone_map.get(ZONE_SKILLS.lower(), 0)
+            memory_tok = zone_map.get(ZONE_MEMORY.lower(), 0)
+            pinned_tok = zone_map.get(ZONE_PINNED.lower(), 0)
             files_tok = zone_map.get(ZONE_FILES.lower(), 0)
             history_tok = zone_map.get(ZONE_HISTORY.lower(), 0)
         trimmed: list[dict[str, str]] = []
@@ -194,8 +204,11 @@ class ServeState:
                 "tools": tools_tok,
                 "rules": rules_tok,
                 "skills": skills_tok,
+                "memory": memory_tok,
+                "pinned": pinned_tok,
                 "files": files_tok,
                 "history": history_tok,
+                "reserve": reserve_tok,
             },
             "trimmed": trimmed,
         }

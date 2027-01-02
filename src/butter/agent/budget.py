@@ -232,14 +232,19 @@ def compute_context_budget(
     estimator = agent.token_estimator
     visible_tools = agent._visible_tools()
 
+    lean_tier = window <= 6144
     system_text = build_system_prompt(
         workspace_root=agent.workspace_root,
         tools=visible_tools,
         short_tool_descriptions=agent.config.short_descriptions,
+        lean=lean_tier,
     )
     rules_text = ""
     if agent.rules_loader is not None:
-        rules_text, _ = agent.rules_loader.render(touched_paths=agent._touched_paths)
+        rules_text, _ = agent.rules_loader.render(
+            touched_paths=agent._touched_paths,
+            lean=lean_tier,
+        )
     tools_text = serialize_tools_for_budget(
         visible_tools, compact=agent.config.short_descriptions
     )

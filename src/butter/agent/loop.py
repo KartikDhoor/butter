@@ -477,14 +477,19 @@ class Agent:
         if self._sys_prompt_cache is not None and self._sys_prompt_cache[0] == cache_key:
             return self._sys_prompt_cache[1]
 
+        lean_tier = self.config.context_window_tokens <= 6144
         base = build_system_prompt(
             workspace_root=self.workspace_root,
             tools=self._visible_tools(user_query),
             short_tool_descriptions=self.config.short_descriptions,
+            lean=lean_tier,
         )
         parts = [base]
         if self.rules_loader is not None:
-            rules_text, _ = self.rules_loader.render(touched_paths=self._touched_paths)
+            rules_text, _ = self.rules_loader.render(
+                touched_paths=self._touched_paths,
+                lean=lean_tier,
+            )
             if rules_text:
                 parts.append(rules_text)
         memory_text = ""
@@ -963,9 +968,12 @@ class Agent:
         fake_tool_nudges = 0
         action_without_tools_nudges = 0
         unfinished_nudges = 0
+        readonly_nudges = 0
         action_tool_ran = False
         ran_cmd_in_run = False
         edited_after_failed_cmd = False
+        read_tools_ran = 0
+        written_files_in_run: list[str] = []
         last_cmd_exit_code: int | None = None
         write_generation = 0
         step_cmd_cache: dict[tuple[str, str], tuple[ToolResult, int]] = {}
@@ -1411,10 +1419,27 @@ class Agent:
                 )
                 has_future_intent = bool(
                     re.search(
-                        r"(?im)\b(?:let's|i will|i'll)\b|^\s*(?:now|next|plan:)\b",
+                        r"(?im)\b(?:let's|i will|i'll)\b|^\s*(?:now|next\b|plan:)",
                         ans_now,
                     )
                 )
+                if (
+                    self.config.allowed_existing_write_files is None
+                    and _is_read_only_question(user_prompt)
+                    and not _is_length_finish_reason(raw_finish)
+                    and has_future_intent
+                    and read_tools_ran < 2
+                    and readonly_nudges == 0
+                    and turn < self.config.max_turns
+                ):
+                    readonly_nudges += 1
+                    self._record(
+                        Message(
+                            role="user",
+                            content="Call read_file now, then answer the question.",
+                        )
+                    )
+                    continue
                 if (
                     (missing_run or missing_fix)
                     and has_future_intent
@@ -1432,25 +1457,51 @@ class Agent:
                         )
                     )
                     continue
+                clean_log = [t.strip().rstrip(";") for t in truth_log[-5:] if t and t.strip()]
                 final_out = assistant_msg.content
                 if no_action_tools:
-                    fail_note = "; " + "; ".join(truth_log[-5:]) if truth_log else ""
+                    fail_note = "; " + "; ".join(clean_log) if clean_log else ""
                     final_out = (
                         f"{final_out}\n\n---\nActions: none - no files were changed and no "
                         f"commands were run{fail_note}. For multi-step tasks use Plan mode."
                     )
                 elif (
                     total_tool_calls > 0
-                    and truth_log
+                    and clean_log
                     and self.config.allowed_existing_write_files is None
                 ):
                     final_out = (
-                        f"{final_out}\n\n---\nActions: " + "; ".join(truth_log[-5:])
+                        f"{final_out}\n\n---\nActions: " + "; ".join(clean_log)
                     )
                     if last_cmd_exit_code is not None and last_cmd_exit_code != 0:
                         final_out += (
                             f"\nWarning: the last command failed (exit {last_cmd_exit_code}); "
                             "the text above may be wrong."
+                        )
+                if (
+                    self.config.allowed_existing_write_files is None
+                    and prompt_has_action
+                    and written_files_in_run
+                ):
+                    prompt_named = [
+                        Path(fn).name
+                        for fn in re.findall(
+                            r"\b[\w./-]+\.(?:py|ts|tsx|js|jsx|json|toml|md|txt|html|css|go|rs)\b",
+                            user_prompt,
+                        )
+                    ]
+                    written_bases = list(
+                        dict.fromkeys(Path(w).name for w in written_files_in_run)
+                    )
+                    missing_named = list(
+                        dict.fromkeys(fn for fn in prompt_named if fn not in written_bases)
+                    )
+                    if missing_named and ("---" in final_out or total_tool_calls > 0):
+                        if "\n\n---\n" not in final_out:
+                            final_out += "\n\n---"
+                        final_out += (
+                            f"\nNote: you named {', '.join(missing_named)} but it was not "
+                            f"written; {', '.join(written_bases)} was written."
                         )
                 if (missing_run or missing_fix) and not no_action_tools:
                     nd_parts: list[str] = []
@@ -1700,6 +1751,13 @@ class Agent:
                                 ):
                                     read_files_in_turn.add(_sf.replace("\\", "/"))
                                     read_files_in_turn.add(Path(_sf).name)
+                            if call.name in (
+                                "list_files",
+                                "read_file",
+                                "search_files",
+                                "get_file_outline",
+                            ) and result.ok:
+                                read_tools_ran += 1
                             if call.name == "write_file":
                                 _wname = Path(
                                     str(
@@ -1735,6 +1793,8 @@ class Agent:
                                     action_tool_ran = True
                             if call.name in ("write_file", "edit_file") and result.ok:
                                 action_tool_ran = True
+                                if result.changed_files:
+                                    written_files_in_run.extend(result.changed_files)
                                 if last_cmd_exit_code is not None and last_cmd_exit_code != 0:
                                     edited_after_failed_cmd = True
                                 step_call_cache[call_cache_key] = (result, write_generation)

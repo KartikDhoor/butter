@@ -30,6 +30,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const modesRes = await client.getModes();
       this.view?.webview.postMessage({ type: "modes", modes: modesRes.modes ?? [] });
       const settingsRes = await client.requestJson("GET", "/settings");
+      if (typeof settingsRes.provider === "string" && typeof settingsRes.model === "string" && settingsRes.model) {
+        this.view?.webview.postMessage({
+          type: "activeModel",
+          provider: settingsRes.provider,
+          model: settingsRes.model,
+        });
+      }
       if (Array.isArray(settingsRes.keys)) {
         this.view?.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
       }
@@ -67,7 +74,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         this.postStatus("Starting Butter server & checking Ollama...");
         return;
       }
-      if (msg.type === "sendTask" && typeof msg.prompt === "string") {
+      if (msg.type === "webviewReady") {
+        try {
+          const settingsRes = await this.client.requestJson("GET", "/settings");
+          if (typeof settingsRes.provider === "string" && typeof settingsRes.model === "string" && settingsRes.model) {
+            webviewView.webview.postMessage({
+              type: "activeModel",
+              provider: settingsRes.provider,
+              model: settingsRes.model,
+            });
+          }
+          if (Array.isArray(settingsRes.keys)) {
+            webviewView.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
+          }
+          const modelsRes = await this.client.getModels();
+          webviewView.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
+        } catch {
+          // Ignore startup sync errors
+        }
+      } else if (msg.type === "sendTask" && typeof msg.prompt === "string") {
         const atts = Array.isArray(msg.attachments)
           ? (msg.attachments as Array<{ path: string }>)
           : undefined;
@@ -199,9 +224,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           provider: msg.provider,
           model: msg.model,
         });
+        const realProv = String(res.provider ?? msg.provider);
+        const realMod = String(res.model ?? msg.model);
+        webviewView.webview.postMessage({
+          type: "activeModel",
+          provider: realProv,
+          model: realMod,
+        });
         webviewView.webview.postMessage({
           type: "notice",
-          message: `Switched to ${res.provider ?? msg.provider}:${res.model ?? msg.model}`,
+          message: `Switched to ${realProv}:${realMod}`,
         });
       } else if (msg.type === "saveKey" && typeof msg.provider === "string" && typeof msg.secret === "string") {
         const res = await this.client.saveKey(msg.provider, msg.secret);
@@ -1294,7 +1326,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <div class="up-menu" id="permMenu" role="menu" aria-label="Permission Level"></div>
         </div>
         <div class="model-wrap" id="modelWrap">
-          <button type="button" class="model-btn" id="modelPickBtn" aria-haspopup="menu" aria-expanded="false" title="ollama:qwen2.5-coder:7b">qwen2.5-coder:7b</button>
+          <button type="button" class="model-btn" id="modelPickBtn" aria-haspopup="menu" aria-expanded="false" title="Connecting...">connecting...</button>
           <div class="model-menu" id="modelMenu" role="menu" aria-label="Model"></div>
         </div>
       </div>
@@ -1608,7 +1640,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     let atMatches = [];
     let atIndex = 0;
     let atTimer = null;
-    let currentModelKey = 'ollama:qwen2.5-coder:7b';
+    let currentModelKey = '';
 
     function renderChips() {
       chipsBar.innerHTML = '';
@@ -3075,11 +3107,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type === 'models' && Array.isArray(m.models)) {
-        if (m.models.length > 0) {
-          const match = m.models.find((it) => (it.provider + ':' + it.id) === currentModelKey) || m.models[0];
-          currentModelKey = match.provider + ':' + match.id;
-          modelPickBtn.textContent = match.id;
-          modelPickBtn.title = currentModelKey;
+        if (m.models.length > 0 && currentModelKey) {
+          const match = m.models.find((it) => (it.provider + ':' + it.id) === currentModelKey);
+          if (match) {
+            currentModelKey = match.provider + ':' + match.id;
+            modelPickBtn.textContent = match.id;
+            modelPickBtn.title = currentModelKey;
+          }
         }
         return;
       }
@@ -3139,14 +3173,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const trimmed = Array.isArray(m.data.trimmed) ? m.data.trimmed : [];
         ctxMeter.title = pct + '% - ' + used.toLocaleString() + ' of ' + win.toLocaleString() + ' tokens';
         const bd = m.data.breakdown || {};
-        const freeTok = Math.max(0, win - used);
+        const freeTok = Math.max(0, win - used - (bd.reserve || 0));
         const rows = [
           ['System', bd.system || 0],
-          ['Tools', bd.tools || 0],
           ['Rules', bd.rules || 0],
+          ['Tools', bd.tools || 0],
+          ['Memory', bd.memory || 0],
+          ['Pinned', bd.pinned || 0],
           ['Skills', bd.skills || 0],
           ['Files', bd.files || 0],
           ['History', bd.history || 0],
+          ['Reserve', bd.reserve || 0],
           ['Free', freeTok]
         ];
         ctxPopover.innerHTML = '<strong>Context (' + pct + '%)</strong>';
@@ -3234,10 +3271,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (m.event === 'provider_heartbeat' && m.data) {
         const hbStage = String(m.data.stage || 'Working');
         const hbModel = String(m.data.model || modelPickBtn.title || '');
+        const selModel = currentModelKey ? currentModelKey.split(':').slice(1).join(':') : '';
+        const mismatchWarn = (hbModel && selModel && hbModel !== selModel && hbModel !== currentModelKey) ? ' (mismatch: UI=' + selModel + ')' : '';
         if (isPlanRun && activeStepIdx >= 0 && lastPlanSteps[activeStepIdx]) {
-          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + hbStage + (hbModel ? ' · ' + hbModel : '');
+          baseStageLabel = 'Step ' + (activeStepIdx + 1) + '/' + lastPlanSteps.length + ' · ' + hbStage + (hbModel ? ' · ' + hbModel : '') + mismatchWarn;
         } else {
-          baseStageLabel = hbStage + (hbModel ? ' · ' + hbModel : '');
+          baseStageLabel = hbStage + (hbModel ? ' · ' + hbModel : '') + mismatchWarn;
         }
         setTaskRunning(true);
       } else if (m.event === 'error' && m.data) {
@@ -3428,6 +3467,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       scrollToBottomIfPinned(false);
     });
+    vscode.postMessage({ type: 'webviewReady' });
   </script>
 </body>
 </html>`;

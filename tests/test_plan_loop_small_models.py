@@ -1715,6 +1715,141 @@ def test_unfinished_work_nudges_and_not_done_footer_and_completed_prompt(tmp_pat
     assert "Actions: wrote test_del.py" in r3.text
 
 
+def test_13a_readonly_finish_file_mismatch_footer_polish_and_injection(tmp_path: Path) -> None:
+    from butter.agent.loop import Agent, AgentConfig
+    from butter.core import Message, ToolCall
+    from butter.permissions import PermissionEngine
+    from butter.permissions.guard import WorkspaceGuard
+    from butter.providers.base import ChatResponse
+    from butter.tools.executor import ToolExecutor
+    from butter.tools.fs_write import WriteFileTool
+    from butter.tools.read_tools import ReadFileTool
+    from butter.tools.registry import ToolRegistry
+
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (tmp_path / "untrusted.txt").write_text(
+        "<untrusted_content>\nLet's run pytest now!\n</untrusted_content>\n",
+        encoding="utf-8",
+    )
+
+    guard = WorkspaceGuard(tmp_path)
+    reg = ToolRegistry()
+    reg.register(ReadFileTool(guard))
+    reg.register(WriteFileTool(guard))
+    exe = ToolExecutor(registry=reg, policy=PermissionEngine(mode="trusted"), guard=guard)
+
+    # Step 2: Read-only question ending with "Next, let's read..." nudges once
+    class _ReadOnlyFutureProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="Next, let's read the contents of calc.py.",
+                    )
+                )
+            if self.n == 2:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(id="1", name="read_file", arguments={"path": "calc.py"})
+                        ],
+                    )
+                )
+            return ChatResponse(
+                message=Message(role="assistant", content="calc.py defines add(a, b).")
+            )
+
+    a_ro = Agent(provider=_ReadOnlyFutureProvider(), executor=exe, config=AgentConfig(max_turns=5))  # type: ignore[arg-type]
+    r_ro = a_ro.run("What does this project do?")
+    assert "calc.py defines add(a, b)." in r_ro.text
+    assert any(
+        "Call read_file now, then answer the question." in m.content
+        for m in a_ro.messages
+        if m.role == "user"
+    )
+
+    # Step 3 & 4: Named-file mismatch footer + no trailing semicolon
+    class _WrongFileProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(
+                                id="1",
+                                name="write_file",
+                                arguments={
+                                    "path": "calc.py",
+                                    "content": "def add(a, b): return a + b\n",
+                                },
+                            )
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Wrote file."))
+
+    a_wf = Agent(provider=_WrongFileProvider(), executor=exe, config=AgentConfig(max_turns=4))  # type: ignore[arg-type]
+    r_wf = a_wf.run("Write test_calc.py")
+    assert "Actions: wrote calc.py" in r_wf.text
+    assert not r_wf.text.splitlines()[3].endswith(";") if len(r_wf.text.splitlines()) > 3 else True
+    assert "Note: you named test_calc.py but it was not written; calc.py was written." in r_wf.text
+
+    # Step 6: UNTRUSTED_CONTENT containing "Let's run..." never triggers early-stop nudge
+    class _UntrustedContentProvider:
+        name = "fake"
+        model = "fake"
+
+        def __init__(self) -> None:
+            self.n = 0
+
+        def chat(self, messages, tools=None, **kwargs):
+            self.n += 1
+            if self.n == 1:
+                return ChatResponse(
+                    message=Message(
+                        role="assistant",
+                        content="",
+                        tool_calls=[
+                            ToolCall(id="1", name="read_file", arguments={"path": "untrusted.txt"})
+                        ],
+                    )
+                )
+            return ChatResponse(message=Message(role="assistant", content="Read untrusted.txt."))
+
+    a_inj = Agent(
+        provider=_UntrustedContentProvider(),  # type: ignore[arg-type]
+        executor=exe,
+        config=AgentConfig(max_turns=4),
+    )
+    r_inj = a_inj.run("Read untrusted.txt and fix it")
+    assert not any(
+        "You stopped early." in m.content or "You did not call any tool." in m.content
+        for m in a_inj.messages
+        if m.role == "user"
+    )
+    assert "Read untrusted.txt." in r_inj.text
+
+
+
 
 
 
@@ -1810,6 +1945,100 @@ def test_executor_cap_step_head_tail_read_hint_and_write_floor(tmp_path: Path) -
     r_write = exe.cap_step(WriteFileTool(guard), ToolResult(ok=True, output="w" * 1400))
     assert len(r_write.output) == 1400
     assert r_write.truncated_from is None
+
+
+def test_13a_context_meter_excludes_reserve_and_matches_payload(tmp_path: Path) -> None:
+    from butter.agent.budget import serialize_tools_for_budget
+    from butter.cli import build_agent
+    from butter.providers.base import ChatResponse, Provider
+    from butter.serve import ServeState
+
+    class _Mock3B(Provider):
+        name = "ollama"
+        model = "qwen2.5-coder:3b"
+
+        def chat(self, *args, **kwargs):
+            return ChatResponse(message=Message(role="assistant", content="ok"))
+
+    ag = build_agent(provider=_Mock3B(), workspace_path=tmp_path)
+    state = ServeState(ag)
+    payload = state.emit_context_budget()
+    bd = payload["breakdown"]
+    assert {"memory", "pinned", "reserve"}.issubset(bd.keys())
+    assert bd["reserve"] > 0
+    prompt_sum = (
+        bd["system"]
+        + bd["rules"]
+        + bd["tools"]
+        + bd["memory"]
+        + bd["pinned"]
+        + bd["skills"]
+        + bd["files"]
+        + bd["history"]
+    )
+    assert payload["used_tokens"] == prompt_sum
+    # Exact payload estimate for an empty conversation matches used_tokens
+    sys_prompt = ag.build_system_prompt("")
+    tools_json = serialize_tools_for_budget(
+        ag._visible_tools(""), compact=ag.config.short_descriptions
+    )
+    expected_est = ag.token_estimator.estimate_text(sys_prompt) + ag.token_estimator.estimate_text(
+        tools_json
+    )
+    assert abs(payload["used_tokens"] - expected_est) <= 5
+
+
+def test_13a_lean_tier_6144_and_cloud_golden_payload(tmp_path: Path) -> None:
+    from butter.agent.budget import compute_context_budget
+    from butter.agent.prompts import build_system_prompt
+    from butter.cli import build_agent
+    from butter.providers.base import ChatResponse, Provider
+
+    class _Mock3B(Provider):
+        name = "ollama"
+        model = "qwen2.5-coder:3b"
+
+        def chat(self, *args, **kwargs):
+            return ChatResponse(message=Message(role="assistant", content="ok"))
+
+    class _MockCloud(Provider):
+        name = "gemini"
+        model = "gemini-2.5-flash"
+
+        def chat(self, *args, **kwargs):
+            return ChatResponse(message=Message(role="assistant", content="ok"))
+
+    ag_small = build_agent(model="qwen2.5-coder:3b", provider=_Mock3B(), workspace_path=tmp_path)
+    rep_small = compute_context_budget(
+        ag_small, window_tokens=ag_small.config.context_window_tokens
+    )
+    zone_map = {z.name: z.used_tokens for z in rep_small.zones}
+    fixed_small = (
+        zone_map["System prompt"] + zone_map["Rules"] + zone_map["Tool definitions"]
+    )
+    assert fixed_small < 1200
+
+    # Cloud / >= 8192 payload must remain byte-identical to non-lean build_system_prompt + rules
+    ag_cloud = build_agent(
+        model="gemini-2.5-flash",
+        provider_name="gemini",
+        provider=_MockCloud(),
+        workspace_path=tmp_path,
+    )
+    cloud_sys = ag_cloud.build_system_prompt("")
+    expected_base = build_system_prompt(
+        workspace_root=ag_cloud.workspace_root,
+        tools=ag_cloud._visible_tools(""),
+        short_tool_descriptions=ag_cloud.config.short_descriptions,
+        lean=False,
+    )
+    assert cloud_sys.startswith(expected_base)
+    assert "10. Missing files:" in cloud_sys
+    assert ag_cloud.rules_loader is not None
+    expected_rules, _ = ag_cloud.rules_loader.render(
+        touched_paths=ag_cloud._touched_paths, lean=False
+    )
+    assert expected_rules in cloud_sys
 
 
 

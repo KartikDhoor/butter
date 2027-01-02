@@ -101,6 +101,9 @@ test("Memory list, Final overview label, and multi-step Chat tip are present", (
   assert.ok(html.includes("(net)"));
   assert.ok(html.includes("diff-line-add"));
   assert.ok(html.includes("m.type === 'activeModel'"));
+  assert.ok(html.includes(">connecting...</button>"));
+  assert.ok(html.includes("webviewReady"));
+  assert.ok(html.includes("mismatch: UI="));
 });
 
 
