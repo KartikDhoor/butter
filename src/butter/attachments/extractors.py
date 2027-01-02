@@ -231,14 +231,18 @@ class PdfExtractor:
         try:
             pypdf = importlib.import_module("pypdf")
         except ImportError:
-            from butter.attachments.extras import ensure_extra_installed
+            from butter.attachments.extras import (
+                ensure_extra_installed,
+                is_always_install_enabled,
+            )
 
-            ok, _ = ensure_extra_installed("docs")
-            if ok:
-                try:
-                    pypdf = importlib.import_module("pypdf")
-                except ImportError:
-                    pypdf = None
+            if is_always_install_enabled():
+                ok, _ = ensure_extra_installed("docs")
+                if ok:
+                    try:
+                        pypdf = importlib.import_module("pypdf")
+                    except ImportError:
+                        pypdf = None
             if pypdf is None:
                 return ExtractResult(
                     text_md="",
@@ -345,14 +349,18 @@ class DocxExtractor:
         try:
             docx_mod = importlib.import_module("docx")
         except ImportError:
-            from butter.attachments.extras import ensure_extra_installed
+            from butter.attachments.extras import (
+                ensure_extra_installed,
+                is_always_install_enabled,
+            )
 
-            ok, _ = ensure_extra_installed("docs")
-            if ok:
-                try:
-                    docx_mod = importlib.import_module("docx")
-                except ImportError:
-                    docx_mod = None
+            if is_always_install_enabled():
+                ok, _ = ensure_extra_installed("docs")
+                if ok:
+                    try:
+                        docx_mod = importlib.import_module("docx")
+                    except ImportError:
+                        docx_mod = None
             if docx_mod is None:
                 return ExtractResult(
                     text_md="",
@@ -404,14 +412,18 @@ class XlsxExtractor:
         try:
             openpyxl = importlib.import_module("openpyxl")
         except ImportError:
-            from butter.attachments.extras import ensure_extra_installed
+            from butter.attachments.extras import (
+                ensure_extra_installed,
+                is_always_install_enabled,
+            )
 
-            ok, _ = ensure_extra_installed("docs")
-            if ok:
-                try:
-                    openpyxl = importlib.import_module("openpyxl")
-                except ImportError:
-                    openpyxl = None
+            if is_always_install_enabled():
+                ok, _ = ensure_extra_installed("docs")
+                if ok:
+                    try:
+                        openpyxl = importlib.import_module("openpyxl")
+                    except ImportError:
+                        openpyxl = None
             if openpyxl is None:
                 return ExtractResult(
                     text_md="",

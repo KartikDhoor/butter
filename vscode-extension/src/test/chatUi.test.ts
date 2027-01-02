@@ -216,6 +216,28 @@ test("Items 8-10: install card, progress stages, word count preview, no-text ima
   assert.ok(html.includes('id="attPreview"'));
 });
 
+test("Items 1-7: upload error handling, 48px image thumbnail, paste screenshot naming, health check, docs consent", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "..", "src", "chatView.ts"),
+    "utf8"
+  );
+  assert.ok(src.includes("Could not attach "));
+  assert.ok(src.includes("If this says 404, restart butter serve."));
+  assert.ok(src.includes("butter serve is older than the extension, please restart it"));
+
+  const html = loadChatViewHtml();
+  assert.ok(html.includes(".att-thumb"));
+  assert.ok(html.includes("width: 48px"));
+  assert.ok(html.includes('id="attPreviewImg"'));
+  assert.ok(html.includes("Attaching "));
+  assert.ok(html.includes("screenshot-"));
+  assert.ok(html.includes("An image is on the clipboard but could not be read."));
+  assert.ok(html.includes("needs PDF/Office support"));
+  assert.ok(html.includes("about 10 MB"));
+});
+
 
 
 

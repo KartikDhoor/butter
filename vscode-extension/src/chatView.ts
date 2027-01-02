@@ -25,6 +25,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     });
     this.postStatus("Connected to Butter server");
     try {
+      const healthRes = await client.getHealth();
+      const caps = Array.isArray(healthRes.capabilities) ? healthRes.capabilities : [];
+      if (!caps.includes("attachments_v2")) {
+        const warnMsg = "butter serve is older than the extension, please restart it";
+        this.postStatus(warnMsg, true);
+        this.view?.webview.postMessage({
+          type: "serveEvent",
+          event: "context_notice",
+          data: { message: warnMsg },
+        });
+      }
+    } catch {
+      // Ignore startup health check error
+    }
+    try {
       const modelsRes = await client.getModels();
       this.view?.webview.postMessage({ type: "models", models: modelsRes.models ?? [] });
       const modesRes = await client.getModes();
@@ -113,20 +128,55 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         if (picked && picked.length > 0 && this.client) {
           const fsMod = await import("fs");
           const pathMod = await import("path");
+          const mimeMap: Record<string, string> = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+          };
           for (const uri of picked) {
             const fname = pathMod.basename(uri.fsPath);
+            const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             try {
-              const b64 = fsMod.readFileSync(uri.fsPath).toString("base64");
-              const res = await this.client.uploadAttachment(fname, b64, "picker");
+              const rawBytes = fsMod.readFileSync(uri.fsPath);
+              const b64 = rawBytes.toString("base64");
+              const mime = mimeMap[pathMod.extname(fname).toLowerCase()];
+              const previewDataUrl =
+                mime && rawBytes.length <= 2 * 1024 * 1024
+                  ? `data:${mime};base64,${b64}`
+                  : undefined;
               webviewView.webview.postMessage({
-                type: "attachmentUploaded",
-                attachment: res.attachment,
+                type: "attachmentAttaching",
+                tempId,
+                name: fname,
+                previewDataUrl,
               });
+              const res = await this.client.uploadAttachment(fname, b64, "picker");
+              if (!res || !res.attachment || typeof res.error === "string" || res.ok === false) {
+                const reason =
+                  res && typeof res.error === "string" && res.error
+                    ? res.error
+                    : "no attachment returned";
+                webviewView.webview.postMessage({
+                  type: "attachmentFailed",
+                  tempId,
+                  name: fname,
+                  error: `Could not attach ${fname}: ${reason}. If this says 404, restart butter serve.`,
+                });
+              } else {
+                webviewView.webview.postMessage({
+                  type: "attachmentUploaded",
+                  tempId,
+                  attachment: res.attachment,
+                });
+              }
             } catch (err) {
+              const reason = err instanceof Error ? err.message : String(err);
               webviewView.webview.postMessage({
                 type: "attachmentFailed",
+                tempId,
                 name: fname,
-                error: String(err),
+                error: `Could not attach ${fname}: ${reason}. If this says 404, restart butter serve.`,
               });
             }
           }
@@ -136,6 +186,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         typeof msg.name === "string" &&
         typeof msg.contentBase64 === "string"
       ) {
+        const tempId = typeof msg.tempId === "string" ? msg.tempId : undefined;
         if (this.client) {
           try {
             const res = await this.client.uploadAttachment(
@@ -143,17 +194,40 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
               msg.contentBase64,
               typeof msg.source === "string" ? msg.source : "drop"
             );
-            webviewView.webview.postMessage({
-              type: "attachmentUploaded",
-              attachment: res.attachment,
-            });
+            if (!res || !res.attachment || typeof res.error === "string" || res.ok === false) {
+              const reason =
+                res && typeof res.error === "string" && res.error
+                  ? res.error
+                  : "no attachment returned";
+              webviewView.webview.postMessage({
+                type: "attachmentFailed",
+                tempId,
+                name: msg.name,
+                error: `Could not attach ${msg.name}: ${reason}. If this says 404, restart butter serve.`,
+              });
+            } else {
+              webviewView.webview.postMessage({
+                type: "attachmentUploaded",
+                tempId,
+                attachment: res.attachment,
+              });
+            }
           } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
             webviewView.webview.postMessage({
               type: "attachmentFailed",
+              tempId,
               name: msg.name,
-              error: String(err),
+              error: `Could not attach ${msg.name}: ${reason}. If this says 404, restart butter serve.`,
             });
           }
+        } else {
+          webviewView.webview.postMessage({
+            type: "attachmentFailed",
+            tempId,
+            name: msg.name,
+            error: `Could not attach ${msg.name}: Butter server is not connected. If this says 404, restart butter serve.`,
+          });
         }
       } else if (msg.type === "listFiles" && typeof msg.query === "string") {
         try {
@@ -1356,6 +1430,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     padding: 0 2px;
     font-size: 12px;
   }
+  .att-thumb {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
   .at-menu {
     display: none;
     position: absolute;
@@ -1628,11 +1710,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <button type="button" class="btn btn-copy" id="installRetryBtn" style="padding:2px 8px;display:none;">Retry</button>
     </div>
   </div>
-  <div id="attPreview" style="display:none;margin:0 8px 6px;padding:8px 10px;border:1px solid var(--vscode-panel-border);border-radius:6px;background:var(--vscode-editor-background);max-height:160px;overflow-y:auto;font-size:11px;">
+  <div id="attPreview" style="display:none;margin:0 8px 6px;padding:8px 10px;border:1px solid var(--vscode-panel-border);border-radius:6px;background:var(--vscode-editor-background);max-height:300px;overflow-y:auto;font-size:11px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
       <strong id="attPreviewTitle">Attachment preview</strong>
       <button type="button" class="btn btn-no" id="attPreviewClose" style="padding:1px 6px;">×</button>
     </div>
+    <img id="attPreviewImg" alt="" style="display:none;max-width:100%;max-height:220px;border-radius:4px;margin-bottom:6px;object-fit:contain;" />
     <pre id="attPreviewBody" style="margin:0;white-space:pre-wrap;word-break:break-word;"></pre>
   </div>
   <div class="input-wrap">
@@ -2174,6 +2257,28 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       };
     }
 
+    function openAttachmentPreview(a) {
+      const pv = document.getElementById('attPreview');
+      const pvTitle = document.getElementById('attPreviewTitle');
+      const pvImg = document.getElementById('attPreviewImg');
+      const pvBody = document.getElementById('attPreviewBody');
+      const name = (a && (a.name || a.id)) || 'Attachment';
+      if (pv && pvTitle && pvBody) {
+        pvTitle.textContent = name + (a && a._thumbUrl ? ' — preview' : ' — extracted preview');
+        if (pvImg) {
+          if (a && a._thumbUrl) {
+            pvImg.src = a._thumbUrl;
+            pvImg.style.display = 'block';
+          } else {
+            pvImg.src = '';
+            pvImg.style.display = 'none';
+          }
+        }
+        pvBody.textContent = (a && a.preview) || '(No extracted text available.)';
+        pv.style.display = 'block';
+      }
+    }
+
     function renderChips() {
       chipsBar.innerHTML = '';
       for (const f of attachedFiles) {
@@ -2197,6 +2302,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         chip.className = 'chip';
         const st = String(a.status || 'ready');
         const name = a.name || a.id;
+        const isImgName = /\\.(png|jpe?g|webp)$/i.test(String(name || ''));
+        if (a._thumbUrl) {
+          const thumb = document.createElement('img');
+          thumb.className = 'att-thumb';
+          thumb.src = a._thumbUrl;
+          thumb.alt = String(name);
+          thumb.title = 'Click to preview ' + name;
+          thumb.onclick = () => openAttachmentPreview(a);
+          chip.appendChild(thumb);
+        } else if (a.kind === 'image' || isImgName) {
+          const ico = document.createElement('span');
+          ico.textContent = '🖼️';
+          ico.title = String(name);
+          chip.appendChild(ico);
+        }
         if (isAttachmentProcessing(a)) {
           const sp = document.createElement('span');
           sp.className = 'spinner';
@@ -2212,20 +2332,23 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             chip.title = 'First OCR run loads the model, it can take ~20 s';
           }
         } else if (st === 'needs_install') {
-          const grp = (a.needed_group || 'ocr').toUpperCase();
+          const grpKey = String(a.needed_group || 'ocr').toLowerCase();
+          const isDocs = grpKey === 'docs';
           const txt = document.createElement('span');
-          txt.textContent = name + ' — needs ' + grp + ' support ';
+          txt.textContent = name + (isDocs ? ' — needs PDF/Office support ' : ' — needs OCR support ');
           chip.appendChild(txt);
           const instB = document.createElement('button');
           instB.type = 'button';
-          instB.textContent = 'Install ' + grp;
+          instB.textContent = isDocs ? 'Install' : 'Install OCR';
           instB.style.marginRight = '4px';
           instB.onclick = () => {
             showInstallCard({
               id: a.id,
               name,
-              group: a.needed_group || 'ocr',
-              message: 'To read images (OCR), Butter needs: rapidocr, onnxruntime, pillow (about 60 MB). Install now?',
+              group: grpKey,
+              message: isDocs
+                ? 'To read PDF/Office files, Butter needs: pypdf, python-docx, openpyxl, pypdfium2 (about 10 MB). Install now?'
+                : 'To read images (OCR), Butter needs: rapidocr, onnxruntime, pillow (about 60 MB). Install now?',
             });
           };
           chip.appendChild(instB);
@@ -2258,16 +2381,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             txt.textContent = '✓ ' + name + (a.tokens_estimate ? ' (~' + a.tokens_estimate + ' tok)' : '');
           }
           txt.title = 'Click to preview extracted text';
-          txt.onclick = () => {
-            const pv = document.getElementById('attPreview');
-            const pvTitle = document.getElementById('attPreviewTitle');
-            const pvBody = document.getElementById('attPreviewBody');
-            if (pv && pvTitle && pvBody) {
-              pvTitle.textContent = name + ' — extracted preview';
-              pvBody.textContent = a.preview || '(No extracted text available.)';
-              pv.style.display = 'block';
-            }
-          };
+          txt.onclick = () => openAttachmentPreview(a);
           chip.appendChild(txt);
         }
         const rm = document.createElement('button');
@@ -2283,21 +2397,57 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       ensureAttElapsedTimer();
     }
 
-    function uploadBrowserFile(file, source) {
+    function uploadBrowserFile(file, source, customName) {
       if (!file) return;
+      const fname = customName || file.name || ('screenshot-' + Date.now() + '.png');
+      const tempId = 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      const isThumbImg = /^image\\/(png|jpeg|jpg|webp)$/i.test(file.type || '') || /\\.(png|jpe?g|webp)$/i.test(fname);
+      attachedIds.push({
+        id: tempId,
+        _tempId: tempId,
+        name: fname,
+        kind: isThumbImg ? 'image' : undefined,
+        status: 'processing',
+        stageText: 'Attaching ' + fname + '...',
+        _startedAt: Date.now(),
+      });
+      renderChips();
       const reader = new FileReader();
+      reader.onerror = () => {
+        attachedIds = attachedIds.filter((x) => x._tempId !== tempId && x.id !== tempId);
+        renderChips();
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = 'Could not attach ' + fname + ': failed to read file.';
+        log.appendChild(div);
+      };
       reader.onload = () => {
         const dataUrl = String(reader.result || '');
         const comma = dataUrl.indexOf(',');
         const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
-        if (b64) {
-          vscode.postMessage({
-            type: 'uploadAttachmentBytes',
-            name: file.name || ('pasted-' + Date.now() + '.png'),
-            contentBase64: b64,
-            source: source || 'drop'
-          });
+        if (!b64) {
+          attachedIds = attachedIds.filter((x) => x._tempId !== tempId && x.id !== tempId);
+          renderChips();
+          const div = document.createElement('div');
+          div.className = 'notice';
+          div.textContent = 'Could not attach ' + fname + ': file is empty.';
+          log.appendChild(div);
+          return;
         }
+        if (isThumbImg && (!file.size || file.size <= 2 * 1024 * 1024)) {
+          const item = attachedIds.find((x) => x._tempId === tempId || x.id === tempId);
+          if (item) {
+            item._thumbUrl = dataUrl;
+            renderChips();
+          }
+        }
+        vscode.postMessage({
+          type: 'uploadAttachmentBytes',
+          tempId,
+          name: fname,
+          contentBase64: b64,
+          source: source || 'drop'
+        });
       };
       reader.readAsDataURL(file);
     }
@@ -2316,13 +2466,43 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
     });
     promptEl.addEventListener('paste', (e) => {
-      const items = e.clipboardData && e.clipboardData.items;
-      if (!items) return;
-      for (const it of items) {
-        if (it.kind === 'file') {
-          const f = it.getAsFile();
-          if (f) uploadBrowserFile(f, 'paste');
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const files = cd.files;
+      const items = cd.items;
+      let handled = false;
+      if (files && files.length > 0) {
+        for (const f of files) {
+          const isImg = (f.type && f.type.indexOf('image/') === 0) || !f.name;
+          const pname = isImg ? ('screenshot-' + Date.now() + '.png') : f.name;
+          uploadBrowserFile(f, 'paste', pname);
+          handled = true;
         }
+      } else if (items && items.length > 0) {
+        let unreadableImage = false;
+        for (const it of items) {
+          if (it.kind === 'file' || (it.type && it.type.indexOf('image/') === 0)) {
+            const f = it.getAsFile();
+            if (f) {
+              const isImg = (f.type && f.type.indexOf('image/') === 0) || (it.type && it.type.indexOf('image/') === 0) || !f.name;
+              const pname = isImg ? ('screenshot-' + Date.now() + '.png') : f.name;
+              uploadBrowserFile(f, 'paste', pname);
+              handled = true;
+            } else {
+              unreadableImage = true;
+            }
+          }
+        }
+        if (unreadableImage && !handled) {
+          const div = document.createElement('div');
+          div.className = 'notice';
+          div.textContent = 'An image is on the clipboard but could not be read.';
+          log.appendChild(div);
+          handled = true;
+        }
+      }
+      if (handled) {
+        e.preventDefault();
       }
     });
 
@@ -4260,13 +4440,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         div.textContent = m.data.message;
         log.appendChild(div);
       }
+      if (m.type === 'attachmentAttaching') {
+        const tid = m.tempId || ('tmp-' + Date.now());
+        if (!attachedIds.some((x) => x._tempId === tid || x.id === tid)) {
+          attachedIds.push({
+            id: tid,
+            _tempId: tid,
+            name: m.name || 'file',
+            status: 'processing',
+            stageText: 'Attaching ' + (m.name || 'file') + '...',
+            _startedAt: Date.now(),
+            _thumbUrl: m.previewDataUrl || '',
+          });
+          renderChips();
+        }
+      }
       if (m.type === 'attachmentUploaded' && m.attachment) {
         const a = m.attachment;
         a._startedAt = a._startedAt || Date.now();
         a.stageText = a.status === 'processing' ? (a.kind === 'image' ? 'Reading image (OCR)...' : 'Extracting text...') : '';
-        const idx = attachedIds.findIndex((x) => x.id === a.id);
+        const idx = attachedIds.findIndex((x) => (m.tempId && (x._tempId === m.tempId || x.id === m.tempId)) || x.id === a.id);
         if (idx >= 0) {
-          attachedIds[idx] = { ...attachedIds[idx], ...a };
+          const prev = attachedIds[idx];
+          attachedIds[idx] = { ...prev, ...a, _thumbUrl: prev._thumbUrl || a._thumbUrl || '' };
         } else {
           attachedIds.push(a);
         }
@@ -4333,9 +4529,13 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.appendChild(div);
       }
       if (m.type === 'attachmentFailed') {
+        if (m.tempId) {
+          attachedIds = attachedIds.filter((x) => x._tempId !== m.tempId && x.id !== m.tempId);
+          renderChips();
+        }
         const div = document.createElement('div');
         div.className = 'notice';
-        div.textContent = 'Attachment failed (' + (m.name || 'file') + '): ' + (m.error || 'error');
+        div.textContent = m.error || ('Attachment failed (' + (m.name || 'file') + ')');
         log.appendChild(div);
       }
       if (m.event === 'context_budget' && m.data) {

@@ -88,11 +88,22 @@ export class ButterServeClient {
           res.on("data", (c: Buffer) => chunks.push(c));
           res.on("end", () => {
             const raw = Buffer.concat(chunks).toString("utf8");
+            const status = res.statusCode ?? 0;
+            let parsed: Record<string, unknown> | undefined;
             try {
-              resolve(JSON.parse(raw) as Record<string, unknown>);
+              parsed = JSON.parse(raw) as Record<string, unknown>;
             } catch {
-              resolve({ status: res.statusCode ?? 0, raw });
+              parsed = undefined;
             }
+            if (status < 200 || status >= 300) {
+              const errMsg =
+                parsed && typeof parsed.error === "string" && parsed.error.trim()
+                  ? parsed.error.trim()
+                  : `HTTP ${status}`;
+              reject(new Error(errMsg));
+              return;
+            }
+            resolve(parsed ?? { status, raw });
           });
         }
       );
@@ -102,6 +113,10 @@ export class ButterServeClient {
       }
       req.end();
     });
+  }
+
+  getHealth(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/health");
   }
 
   sendTask(

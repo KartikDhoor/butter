@@ -32,7 +32,7 @@ _EXTRA_PACKAGES: dict[ExtraGroup, tuple[tuple[str, str], ...]] = {
 
 EXTRA_APPROX_MB: dict[ExtraGroup, int] = {
     "ocr": 60,
-    "docs": 35,
+    "docs": 10,
     "search": 5,
 }
 
@@ -132,7 +132,12 @@ def ensure_all_missing_extras(
     on_progress: Callable[[str], None] | None = None,
     force_in_test: bool = False,
 ) -> dict[ExtraGroup, tuple[bool, str]]:
-    """Check and install any missing optional extras (docs, ocr, search)."""
+    """Check and install any missing optional extras (docs, ocr, search) when consented."""
+    if not is_always_install_enabled():
+        return {
+            grp: (False, "Auto-install requires user consent ('Always install when needed').")
+            for grp in ("ocr", "docs", "search")
+        }
     results: dict[ExtraGroup, tuple[bool, str]] = {}
     for group in ("ocr", "docs", "search"):
         grp: ExtraGroup = group

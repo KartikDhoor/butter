@@ -659,9 +659,15 @@ class ServeState:
         return [t[3] for t in scored[:cap]]
 
     def ensure_extras_async(self) -> dict[str, list[str]]:
-        from butter.attachments.extras import check_missing_extras, ensure_all_missing_extras
+        from butter.attachments.extras import (
+            check_missing_extras,
+            ensure_all_missing_extras,
+            is_always_install_enabled,
+        )
 
         missing = check_missing_extras()
+        if not is_always_install_enabled():
+            return {str(k): v for k, v in missing.items()}
         has_missing = any(missing.values())
         cfg = getattr(self.agent, "config", None)
         offline = bool(getattr(cfg, "offline", False) or getattr(cfg, "no_web", False))
@@ -1339,7 +1345,14 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/health":
-                self._send_json(HTTPStatus.OK, {"ok": True, "version": __version__})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "version": __version__,
+                        "capabilities": ["attachments_v2", "extras_consent", "health_v2"],
+                    },
+                )
                 return
             if not self._authorized():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
@@ -1499,13 +1512,19 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 max_mb = 25 if self.path == "/attachments/upload" else 1
                 self.close_connection = True
+                err_body: dict[str, Any] = {"error": f"File too large, max {max_mb} MB"}
+                if self.path == "/attachments/upload":
+                    err_body["ok"] = False
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    {"error": f"File too large, max {max_mb} MB"},
+                    err_body,
                 )
                 return
             if body is None:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+                bad_body: dict[str, Any] = {"error": "invalid json"}
+                if self.path == "/attachments/upload":
+                    bad_body["ok"] = False
+                self._send_json(HTTPStatus.BAD_REQUEST, bad_body)
                 return
             if self.path == "/task":
                 prompt = str(body.get("prompt", "")).strip()
@@ -1552,7 +1571,8 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 src = str(body.get("source", "picker")).strip()
                 if not name or not b64:
                     self._send_json(
-                        HTTPStatus.BAD_REQUEST, {"error": "missing name or content_base64"}
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "missing name or content_base64"},
                     )
                     return
                 try:
@@ -1561,7 +1581,7 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     )
                     self._send_json(HTTPStatus.OK, {"ok": True, "attachment": att_dict})
                 except Exception as exc:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
                 return
             if self.path == "/attachments/delete":
                 att_id = str(body.get("id", "")).strip()
@@ -1908,13 +1928,19 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 max_mb = 25 if self.path == "/attachments/upload" else 1
                 self.close_connection = True
+                err_body: dict[str, Any] = {"error": f"File too large, max {max_mb} MB"}
+                if self.path == "/attachments/upload":
+                    err_body["ok"] = False
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    {"error": f"File too large, max {max_mb} MB"},
+                    err_body,
                 )
                 return
             if body is None:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+                bad_body: dict[str, Any] = {"error": "invalid json"}
+                if self.path == "/attachments/upload":
+                    bad_body["ok"] = False
+                self._send_json(HTTPStatus.BAD_REQUEST, bad_body)
                 return
             if self.path.startswith("/rules/"):
                 rname = self.path[len("/rules/") :].split("?", 1)[0]
@@ -1942,13 +1968,19 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             except ValueError:
                 max_mb = 25 if self.path == "/attachments/upload" else 1
                 self.close_connection = True
+                err_body: dict[str, Any] = {"error": f"File too large, max {max_mb} MB"}
+                if self.path == "/attachments/upload":
+                    err_body["ok"] = False
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    {"error": f"File too large, max {max_mb} MB"},
+                    err_body,
                 )
                 return
             if body is None:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+                bad_body: dict[str, Any] = {"error": "invalid json"}
+                if self.path == "/attachments/upload":
+                    bad_body["ok"] = False
+                self._send_json(HTTPStatus.BAD_REQUEST, bad_body)
                 return
             if self.path.startswith("/rules/"):
                 rname = self.path[len("/rules/") :].split("?", 1)[0]

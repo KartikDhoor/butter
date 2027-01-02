@@ -97,6 +97,7 @@ def test_missing_optional_dependencies_return_clean_message(
 
     monkeypatch.setattr(builtins, "__import__", _block_optional)
     monkeypatch.setattr(importlib, "import_module", _block_import_module)
+    monkeypatch.setattr("butter.attachments.ocr._OCR_INSTANCE", None)
     limits = AttachmentLimits()
     dummy = tmp_path / "doc.bin"
     dummy.write_bytes(b"%PDF-1.4")
