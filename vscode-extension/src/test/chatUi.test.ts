@@ -115,6 +115,15 @@ test("Attachment button, drag-drop, paste, and chip lifecycle are wired", () => 
   assert.ok(html.includes("attachedIds"));
 });
 
+test("Block 13I panels include unified tabs, readable dates, built-in rules, and integrations", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("panel-tabs"));
+  assert.ok(html.includes("formatReadableDate"));
+  assert.ok(html.includes("[built-in]"));
+  assert.ok(html.includes("MCP Servers:"));
+  assert.ok(html.includes('id="settingsSummary"'));
+});
+
 
 
 

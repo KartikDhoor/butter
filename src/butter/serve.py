@@ -704,10 +704,40 @@ class ServeState:
                 {"id": att.id, "name": att.name, "done": done, "total": total, "stage": stage},
             )
 
-        ready = extract_attachment(store, att.id, on_progress=_on_prog)
-        evt = "attachment_ready" if ready.status == "ready" else "attachment_failed"
-        self.emit_custom_event(evt, {"attachment": ready.to_dict()})
-        return ready.to_dict()
+        def _extract_bg() -> None:
+            try:
+                ready = extract_attachment(store, att.id, on_progress=_on_prog)
+                if ready.status == "ready":
+                    self.emit_custom_event("attachment_ready", {"attachment": ready.to_dict()})
+                else:
+                    msg = (
+                        ready.warnings[0]
+                        if ready.warnings
+                        else "Extraction failed for this attachment."
+                    )
+                    self.emit_custom_event(
+                        "attachment_failed",
+                        {
+                            "id": att.id,
+                            "name": att.name,
+                            "attachment": ready.to_dict(),
+                            "error": msg,
+                        },
+                    )
+            except Exception:
+                self.emit_custom_event(
+                    "attachment_failed",
+                    {
+                        "id": att.id,
+                        "name": att.name,
+                        "error": "Extraction failed; check file format or optional extras.",
+                    },
+                )
+
+        threading.Thread(target=_extract_bg, daemon=True).start()
+        out = att.to_dict()
+        out["status"] = "processing"
+        return out
 
     def delete_attachment(self, attachment_id: str) -> bool:
         ws = self._workspace_root()
@@ -1190,13 +1220,15 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(raw)
 
-        def _read_json(self) -> dict[str, Any] | None:
+        def _read_json(self, max_bytes: int = 1_000_000) -> dict[str, Any] | None:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 return None
-            if length <= 0 or length > 1_000_000:
+            if length <= 0:
                 return {}
+            if length > max_bytes:
+                raise ValueError(f"too_large:{max_bytes}")
             raw = self.rfile.read(length)
             try:
                 data = json.loads(raw.decode("utf-8"))
@@ -1248,7 +1280,6 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 return
             if self.path == "/integrations":
                 self._send_json(HTTPStatus.OK, state.list_integrations())
-                return
                 return
             if self.path == "/tools":
                 self._send_json(HTTPStatus.OK, state.list_tools_info())
@@ -1361,7 +1392,17 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if not self._authorized():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
-            body = self._read_json()
+            max_body = 35_000_000 if self.path == "/attachments/upload" else 1_000_000
+            try:
+                body = self._read_json(max_bytes=max_body)
+            except ValueError:
+                max_mb = 25 if self.path == "/attachments/upload" else 1
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"error": f"File too large, max {max_mb} MB"},
+                )
+                return
             if body is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
                 return
@@ -1577,7 +1618,17 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if not self._authorized():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
-            body = self._read_json()
+            max_body = 35_000_000 if self.path == "/attachments/upload" else 1_000_000
+            try:
+                body = self._read_json(max_bytes=max_body)
+            except ValueError:
+                max_mb = 25 if self.path == "/attachments/upload" else 1
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"error": f"File too large, max {max_mb} MB"},
+                )
+                return
             if body is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
                 return
@@ -1601,7 +1652,17 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if not self._authorized():
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                 return
-            body = self._read_json()
+            max_body = 35_000_000 if self.path == "/attachments/upload" else 1_000_000
+            try:
+                body = self._read_json(max_bytes=max_body)
+            except ValueError:
+                max_mb = 25 if self.path == "/attachments/upload" else 1
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"error": f"File too large, max {max_mb} MB"},
+                )
+                return
             if body is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
                 return

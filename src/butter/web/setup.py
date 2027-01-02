@@ -236,9 +236,53 @@ def start_managed_searxng(
             "Docker not found. Use built-in 'ddgs' (pip install butter-agent[search]) "
             "or install Docker Desktop for managed SearXNG.",
         )
+
+    # Check if Docker daemon is running
+    info_proc = subprocess.run(
+        [docker_exe, "info", "--format", "{{.ServerVersion}}"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if info_proc.returncode != 0:
+        return (
+            False,
+            "Docker is installed, but the Docker daemon is not running. "
+            "Start Docker Desktop (or the docker service), or use built-in 'ddgs'.",
+        )
+
+    url = f"http://127.0.0.1:{port}"
+    cname = "butter-searxng"
+    inspect_proc = subprocess.run(
+        [docker_exe, "inspect", "-f", "{{.State.Running}}", cname],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if inspect_proc.returncode == 0:
+        state_out = inspect_proc.stdout.strip().lower()
+        if state_out == "true":
+            _save_search_state(
+                {"status": "running", "container": cname, "port": port, "updated_at": time.time()},
+                home,
+            )
+            return True, f"SearXNG is already running at {url} (container: {cname})."
+        start_proc = subprocess.run(
+            [docker_exe, "start", cname],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if start_proc.returncode == 0:
+            _save_search_state(
+                {"status": "running", "container": cname, "port": port, "updated_at": time.time()},
+                home,
+            )
+            return True, f"Started existing SearXNG container at {url} (container: {cname})."
+        subprocess.run([docker_exe, "rm", "-f", cname], capture_output=True, text=True, timeout=10)
+
     cfg_dir = home / "searxng"
     write_searxng_config(cfg_dir)
-    cname = "butter-searxng"
     cmd = [
         docker_exe,
         "run",
@@ -260,7 +304,7 @@ def start_managed_searxng(
         {"status": "running", "container": cname, "port": port, "updated_at": time.time()},
         home,
     )
-    return True, f"Started SearXNG at http://127.0.0.1:{port} (container: {cname})."
+    return True, f"Started SearXNG at {url} (container: {cname})."
 
 
 def stop_managed_searxng(*, butter_home: Path | None = None) -> tuple[bool, str]:

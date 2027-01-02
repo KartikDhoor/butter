@@ -366,13 +366,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "listTools") {
         try {
           const res = await this.client.getTools();
+          let integrations: Record<string, unknown> = {};
+          try {
+            integrations = await this.client.requestJson("GET", "/integrations");
+          } catch {
+            // Optional on older servers
+          }
           webviewView.webview.postMessage({
             type: "tools",
             tools: res.tools ?? [],
             mcp_hint: res.mcp_hint ?? "",
+            integrations,
           });
         } catch {
-          webviewView.webview.postMessage({ type: "tools", tools: [], mcp_hint: "" });
+          webviewView.webview.postMessage({ type: "tools", tools: [], mcp_hint: "", integrations: {} });
         }
       } else if (msg.type === "listMemory") {
         try {
@@ -1358,6 +1365,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <div class="row">
       <select id="ctxWinSelect" style="flex:1;">
         <option value="4096">4,096 tokens</option>
+        <option value="6144">6,144 tokens (3B)</option>
         <option value="8192" selected>8,192 tokens</option>
         <option value="16384">16,384 tokens</option>
         <option value="32768">32,768 tokens</option>
@@ -1366,6 +1374,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </select>
       <button class="btn btn-always" id="saveCtxBtn">Apply</button>
     </div>
+    <div id="settingsSummary" class="rule-meta" style="margin-top:8px;white-space:normal;line-height:1.45;"></div>
   </div>
   <div id="log" role="log" aria-live="polite"></div>
   <button type="button" id="scrollBottomBtn" class="scroll-bottom-btn" title="Jump to latest">&darr; Latest</button>
@@ -1517,6 +1526,48 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     for (const backBtn of document.querySelectorAll('[data-back="chat"]')) {
       backBtn.onclick = () => showPage(null);
+    }
+
+    // Unified drawer tab strip across all 5 inner panels + Esc to close
+    const drawerTabs = [
+      ['modesPanel', 'Modes'],
+      ['rulesPanel', 'Rules'],
+      ['cmdPanel', 'Tools'],
+      ['historyPanel', 'History'],
+      ['settingsPanel', 'Settings'],
+    ];
+    for (const [pid] of pageMap) {
+      const pEl = document.getElementById(pid);
+      const hdr = pEl && pEl.querySelector('.page-hdr');
+      if (pEl && hdr) {
+        const bar = document.createElement('div');
+        bar.className = 'panel-tabs';
+        bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;';
+        for (const [tid, tlbl] of drawerTabs) {
+          const tb = document.createElement('button');
+          tb.type = 'button';
+          tb.className = tid === pid ? 'btn btn-always' : 'btn btn-no';
+          tb.style.cssText = 'padding:2px 7px;font-size:11px;';
+          tb.textContent = tlbl;
+          tb.onclick = () => {
+            if (activePageId !== tid) showPage(tid);
+          };
+          bar.appendChild(tb);
+        }
+        hdr.insertAdjacentElement('afterend', bar);
+      }
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activePageId !== null) {
+        showPage(null);
+      }
+    });
+
+    function formatReadableDate(raw) {
+      if (!raw) return '';
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return String(raw);
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     }
 
     function matchProv(itemProv, selProv) {
@@ -2989,16 +3040,35 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           for (const t of m.tools) {
             const row = document.createElement('div');
             row.className = 'rule-row';
+            row.style.cssText = 'align-items:flex-start;gap:8px;';
             const left = document.createElement('strong');
             left.textContent = t.name + ' [' + (t.risk || 'read') + ']';
             const right = document.createElement('span');
             right.className = 'rule-meta';
-            right.style.cssText = 'flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            right.style.cssText = 'flex:1;text-align:right;white-space:normal;word-break:break-word;';
             right.textContent = t.description || '';
-            right.title = t.description || '';
             row.appendChild(left);
             row.appendChild(right);
             tl.appendChild(row);
+          }
+          const integ = m.integrations || {};
+          const sx = integ.searxng || {};
+          const mcpList = Array.isArray(integ.mcp_servers) ? integ.mcp_servers : [];
+          const searchRow = document.createElement('div');
+          searchRow.className = 'rule-row';
+          searchRow.style.cssText = 'white-space:normal;word-break:break-word;';
+          searchRow.textContent = 'Search: SearXNG (' + (sx.status || 'stopped') + ', docker=' + Boolean(sx.docker_available) + ') · fallback: ddgs';
+          tl.appendChild(searchRow);
+          const mcpRow = document.createElement('div');
+          mcpRow.className = 'rule-row';
+          mcpRow.style.cssText = 'white-space:normal;word-break:break-word;';
+          mcpRow.textContent = 'MCP Servers: ' + (mcpList.length ? mcpList.map((s) => s.name + ' (' + s.command + ')').join(', ') : 'None configured');
+          tl.appendChild(mcpRow);
+          const sumEl = document.getElementById('settingsSummary');
+          if (sumEl) {
+            const ctxSel = document.getElementById('ctxWinSelect');
+            const ctxVal = ctxSel ? ctxSel.value : '8192';
+            sumEl.textContent = 'Context: ' + ctxVal + ' tok · Search: ' + (sx.status === 'running' ? 'searxng' : 'ddgs') + ' · Attachments: enabled (25 MB) · MCP: ' + mcpList.length + ' server(s)';
           }
         }
         if (mg && ms && m.mcp_hint) {
@@ -3054,15 +3124,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             const row = document.createElement('div');
             row.className = 'rule-row';
             const info = document.createElement('div');
-            info.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-            info.textContent = cm.label + ' [' + (cm.search_backend || 'none') + ']';
+            info.style.cssText = 'flex:1;min-width:0;white-space:normal;word-break:break-word;';
+            const isAct = cm.id === currentWorkMode;
+            info.textContent = cm.label + ' [' + (cm.search_backend || 'none') + ']' + (isAct ? ' (Active)' : '');
             info.title = 'Plan: ' + (cm.planner && cm.planner.model) + ' | Search: ' + (cm.search_backend || 'none') + ' | Work: ' + (cm.worker && cm.worker.model);
             const acts = document.createElement('div');
             acts.className = 'row';
             const useB = document.createElement('button');
-            useB.className = 'btn btn-yes';
+            useB.className = isAct ? 'btn btn-always' : 'btn btn-yes';
             useB.style.padding = '2px 6px';
-            useB.textContent = 'Use';
+            useB.textContent = isAct ? 'Active' : 'Use';
             useB.onclick = () => {
               selectWorkMode(cm.id, cm.label);
               showPage(null);
@@ -3113,12 +3184,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'rules' && m.data) {
         const rows = Array.isArray(m.data.rules) ? m.data.rules : [];
+        const appliedList = Array.isArray(m.data.rules_applied) ? m.data.rules_applied : [];
         rulesBudgetLimit = m.data.budget_tokens || 1500;
         rulesList.innerHTML = '';
-        if (rows.length === 0) {
+        if (rows.length === 0 && appliedList.length === 0) {
           rulesList.textContent = 'No workspace rules yet.';
         } else {
+          const seenNames = new Set();
           for (const r of rows) {
+            seenNames.add(r.name);
             const row = document.createElement('div');
             row.className = 'rule-row';
             const left = document.createElement('label');
@@ -3128,7 +3202,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             cb.checked = Boolean(r.enabled);
             cb.onchange = () => vscode.postMessage({ type: 'toggleRule', name: r.name, enabled: cb.checked });
             const info = document.createElement('span');
-            info.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            info.style.cssText = 'white-space:normal;word-break:break-word;';
             info.textContent = r.name + ' (' + (r.tokens || 0) + ' tok, p' + (r.priority ?? 50) + ')';
             left.appendChild(cb);
             left.appendChild(info);
@@ -3150,9 +3224,17 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             row.appendChild(acts);
             rulesList.appendChild(row);
           }
+          for (const bName of appliedList) {
+            if (!seenNames.has(bName)) {
+              const brow = document.createElement('div');
+              brow.className = 'rule-row';
+              brow.textContent = bName + ' [built-in]';
+              rulesList.appendChild(brow);
+            }
+          }
         }
-        const appliedCount = Array.isArray(m.data.rules_applied) ? m.data.rules_applied.length : 0;
-        rulesFooter.textContent = 'Applied: ' + appliedCount + ' of ' + rows.length + ' rules (' + (m.data.total_tokens || 0) + ' / ' + rulesBudgetLimit + ' tok)';
+        const appliedCount = appliedList.length;
+        rulesFooter.textContent = 'Applied: ' + appliedCount + ' · Workspace: ' + rows.length + ' (' + (m.data.total_tokens || 0) + ' / ' + rulesBudgetLimit + ' tok)';
         return;
       }
       if (m.type === 'runs' && Array.isArray(m.runs)) {
@@ -3203,10 +3285,11 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           btn.type = 'button';
           btn.className = 'hist-item';
           const title = document.createElement('div');
+          title.style.cssText = 'white-space:normal;word-break:break-word;text-align:left;';
           title.textContent = s.preview || s.id;
           const meta = document.createElement('div');
           meta.className = 'hist-meta';
-          meta.textContent = (s.updated_at || s.id) + ' · ' + (s.message_count || 0) + ' msgs';
+          meta.textContent = formatReadableDate(s.updated_at || s.id) + ' · ' + (s.message_count || 0) + ' msgs';
           btn.appendChild(title);
           btn.appendChild(meta);
           btn.onclick = () => {
@@ -3294,10 +3377,39 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'attachmentUploaded' && m.attachment) {
         const a = m.attachment;
-        if (!attachedIds.some((x) => x.id === a.id)) {
+        const idx = attachedIds.findIndex((x) => x.id === a.id);
+        if (idx >= 0) {
+          attachedIds[idx] = a;
+        } else {
           attachedIds.push(a);
+        }
+        renderChips();
+      }
+      if (m.event === 'attachment_progress' && m.data) {
+        const a = attachedIds.find((x) => x.id === m.data.id);
+        if (a) {
+          a.status = m.data.total ? ('processing ' + m.data.done + '/' + m.data.total) : 'processing';
           renderChips();
         }
+      }
+      if (m.event === 'attachment_ready' && m.data && m.data.attachment) {
+        const a = m.data.attachment;
+        const idx = attachedIds.findIndex((x) => x.id === a.id);
+        if (idx >= 0) {
+          attachedIds[idx] = a;
+          renderChips();
+        }
+      }
+      if (m.event === 'attachment_failed' && m.data) {
+        const a = attachedIds.find((x) => x.id === m.data.id);
+        if (a) {
+          a.status = 'failed';
+          renderChips();
+        }
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = 'Attachment failed (' + (m.data.name || 'file') + '): ' + (m.data.error || 'Extraction failed.');
+        log.appendChild(div);
       }
       if (m.type === 'attachmentFailed') {
         const div = document.createElement('div');

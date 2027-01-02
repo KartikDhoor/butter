@@ -75,14 +75,28 @@ def test_text_code_csv_html_and_encodings(tmp_path: Path) -> None:
 def test_missing_optional_dependencies_return_clean_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import importlib
+    import sys
+
+    blocked = ("pypdf", "docx", "openpyxl", "rapidocr")
+    for mod in blocked:
+        monkeypatch.setitem(sys.modules, mod, None)  # type: ignore[arg-type]
+
     real_import = builtins.__import__
+    real_import_module = importlib.import_module
 
     def _block_optional(name, *args, **kwargs):
-        if name in ("pypdf", "docx", "openpyxl", "rapidocr"):
+        if name in blocked:
             raise ImportError(f"blocked {name}")
         return real_import(name, *args, **kwargs)
 
+    def _block_import_module(name: str, package: str | None = None):
+        if name in blocked:
+            raise ImportError(f"blocked {name}")
+        return real_import_module(name, package)
+
     monkeypatch.setattr(builtins, "__import__", _block_optional)
+    monkeypatch.setattr(importlib, "import_module", _block_import_module)
     limits = AttachmentLimits()
     dummy = tmp_path / "doc.bin"
     dummy.write_bytes(b"%PDF-1.4")

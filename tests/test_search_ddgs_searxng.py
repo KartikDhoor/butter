@@ -160,3 +160,52 @@ def test_managed_searxng_state_and_cli_status(tmp_path: Path, capsys) -> None:
     rc = main(["--workspace", str(tmp_path), "search", "status"])
     assert rc == 0
     assert "SearXNG:" in capsys.readouterr().out
+
+
+def test_start_managed_searxng_existing_container_and_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+    import subprocess
+
+    from butter.web.setup import start_managed_searxng
+
+    monkeypatch.setattr(shutil, "which", lambda name: "docker")
+
+    # 1. Daemon not running
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: types.SimpleNamespace(returncode=1, stdout="", stderr="daemon down"),
+    )
+    ok, msg = start_managed_searxng(butter_home=tmp_path)
+    assert ok is False
+    assert "daemon is not running" in msg
+
+    # 2. Container already running
+    def _run_already_running(cmd, *a, **kw):
+        if cmd[1] == "info":
+            return types.SimpleNamespace(returncode=0, stdout="27.0\n", stderr="")
+        if cmd[1] == "inspect":
+            return types.SimpleNamespace(returncode=0, stdout="true\n", stderr="")
+        raise AssertionError(f"unexpected docker call: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", _run_already_running)
+    ok2, msg2 = start_managed_searxng(butter_home=tmp_path, port=8888)
+    assert ok2 is True
+    assert "already running at http://127.0.0.1:8888" in msg2
+
+    # 3. Container stopped -> docker start
+    def _run_stopped(cmd, *a, **kw):
+        if cmd[1] == "info":
+            return types.SimpleNamespace(returncode=0, stdout="27.0\n", stderr="")
+        if cmd[1] == "inspect":
+            return types.SimpleNamespace(returncode=0, stdout="false\n", stderr="")
+        if cmd[1] == "start":
+            return types.SimpleNamespace(returncode=0, stdout="butter-searxng\n", stderr="")
+        raise AssertionError(f"unexpected docker call: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", _run_stopped)
+    ok3, msg3 = start_managed_searxng(butter_home=tmp_path, port=8888)
+    assert ok3 is True
+    assert "Started existing SearXNG container" in msg3
