@@ -727,6 +727,11 @@ class ServeState:
                 {"id": att.id, "name": att.name, "done": done, "total": total, "stage": stage},
             )
 
+        ev = threading.Event()
+        if not hasattr(self, "_att_events"):
+            self._att_events: dict[str, threading.Event] = {}
+        self._att_events[att.id] = ev
+
         def _extract_bg() -> None:
             try:
                 init_stage = (
@@ -774,6 +779,8 @@ class ServeState:
                         "error": "Extraction failed; check file format or optional extras.",
                     },
                 )
+            finally:
+                ev.set()
 
         threading.Thread(target=_extract_bg, daemon=True).start()
 
@@ -886,6 +893,16 @@ class ServeState:
             att_id = str(att.get("id", "")).strip()
             if att_id:
                 meta = att_store.load_meta(att_id)
+                if meta is not None and meta.status in ("pending", "processing"):
+                    ev = getattr(self, "_att_events", {}).get(att_id)
+                    if ev is not None and not ev.is_set():
+                        self.agent.event_bus.emit(
+                            ContextNotice(
+                                message=f"[attach] Reading {meta.name} before sending to AI..."
+                            )
+                        )
+                        ev.wait(timeout=120.0)
+                        meta = att_store.load_meta(att_id)
                 if meta is not None:
                     stored_atts.append(meta)
                 else:
@@ -936,6 +953,40 @@ class ServeState:
                 blocks.append(fit.pinned_summary)
             if fit.content:
                 blocks.append(fit.content)
+            for sa in stored_atts:
+                if sa.kind == "image":
+                    try:
+                        sa_txt = att_store.read_text(sa.id)
+                    except FileNotFoundError:
+                        sa_txt = ""
+                    wc = len(sa_txt.split()) if sa_txt.strip() else 0
+                    if wc > 0:
+                        self.agent.event_bus.emit(
+                            ContextNotice(
+                                message=(
+                                    f"[attach] Sent {sa.name} to AI "
+                                    f"(OCR read {wc} words, ~{sa.tokens_estimate} tok)"
+                                )
+                            )
+                        )
+                    else:
+                        self.agent.event_bus.emit(
+                            ContextNotice(
+                                message=(
+                                    f"[attach] Sent {sa.name} to AI "
+                                    "(no text could be read; vision model not available)"
+                                )
+                            )
+                        )
+                else:
+                    self.agent.event_bus.emit(
+                        ContextNotice(
+                            message=(
+                                f"[attach] Sent {sa.name} to AI "
+                                f"({fit.mode}, ~{sa.tokens_estimate} tok)"
+                            )
+                        )
+                    )
         if not blocks:
             return prompt, warnings
         ctx_block = "<attached_files>\n" + "\n\n".join(blocks) + "\n</attached_files>"
@@ -1119,7 +1170,12 @@ class ServeState:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
-    def start_task(self, prompt: str) -> bool:
+    def start_task(
+        self,
+        prompt: str,
+        *,
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> bool:
         with self._lock:
             if self._task_running:
                 return False
@@ -1133,10 +1189,28 @@ class ServeState:
 
         def _worker() -> None:
             try:
+                run_prompt = prompt
+                if attachments:
+                    run_prompt, att_warnings = self.prepare_prompt_with_attachments(
+                        prompt, attachments
+                    )
+                    for w in att_warnings:
+                        self.agent.event_bus.emit(ContextNotice(message=f"[attach] {w}"))
+                from butter.skills.loader import load_skills, select_skills_for_prompt
+
+                cfg = getattr(self.agent, "config", None)
+                win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
+                sk_meta, sk_block = select_skills_for_prompt(
+                    load_skills(self._workspace_root()), prompt, window_tokens=win
+                )
+                if sk_block:
+                    run_prompt = run_prompt + "\n\n" + sk_block
+                    names = ", ".join(f"{s['name']}({s['tier']})" for s in sk_meta)
+                    self.agent.event_bus.emit(ContextNotice(message=f"[skills] {names}"))
                 if self._task_runner is not None:
-                    self._task_runner(prompt, cancel_ev)
+                    self._task_runner(run_prompt, cancel_ev)
                 else:
-                    self.agent.run(prompt, cancel_event=cancel_ev)
+                    self.agent.run(run_prompt, cancel_event=cancel_ev)
             except Exception as exc:
                 tb = traceback.format_exc()
                 self.agent.event_bus.emit(ErrorEvent(message=str(exc), details=tb))
@@ -1533,24 +1607,10 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     return
                 raw_atts = body.get("attachments")
                 atts = raw_atts if isinstance(raw_atts, list) else []
-                full_prompt, att_warnings = state.prepare_prompt_with_attachments(prompt, atts)
-                from butter.skills.loader import load_skills, select_skills_for_prompt
-
-                cfg = getattr(state.agent, "config", None)
-                win = int(getattr(cfg, "context_window_tokens", 8192) or 8192)
-                sk_meta, sk_block = select_skills_for_prompt(
-                    load_skills(state._workspace_root()), prompt, window_tokens=win
-                )
-                if sk_block:
-                    full_prompt = full_prompt + "\n\n" + sk_block
-                    names = ", ".join(f"{s['name']}({s['tier']})" for s in sk_meta)
-                    state.agent.event_bus.emit(ContextNotice(message=f"[skills] {names}"))
-                for w in att_warnings:
-                    state.agent.event_bus.emit(ContextNotice(message=f"[attach] {w}"))
-                if not state.start_task(full_prompt):
+                if not state.start_task(prompt, attachments=atts):
                     self._send_json(HTTPStatus.CONFLICT, {"error": "task already running"})
                     return
-                self._send_json(HTTPStatus.ACCEPTED, {"accepted": True, "warnings": att_warnings})
+                self._send_json(HTTPStatus.ACCEPTED, {"accepted": True, "warnings": []})
                 return
             if self.path == "/permission":
                 perm_id = str(body.get("id", ""))

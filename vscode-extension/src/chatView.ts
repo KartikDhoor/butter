@@ -3034,10 +3034,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
-      if (attachedIds.some(isAttachmentProcessing)) {
-        showAttachmentProcessingNotice();
-        return;
-      }
       if (taskRunning) {
         const warn = document.createElement('div');
         warn.className = 'notice';
@@ -3070,7 +3066,47 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (empOrSplash) empOrSplash.remove();
       const div = document.createElement('div');
       div.className = 'user-msg';
-      div.textContent = p;
+      const txtEl = document.createElement('div');
+      txtEl.textContent = p;
+      div.appendChild(txtEl);
+      if (attachedFiles.length > 0 || attachedIds.length > 0) {
+        const attRow = document.createElement('div');
+        attRow.className = 'user-msg-atts';
+        attRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;';
+        for (const f of attachedFiles) {
+          const badge = document.createElement('span');
+          badge.className = 'chip';
+          badge.textContent = '📎 ' + (f.path.split('/').pop() || f.path);
+          attRow.appendChild(badge);
+        }
+        for (const a of attachedIds) {
+          const badge = document.createElement('span');
+          badge.className = 'chip';
+          if (a._thumbUrl) {
+            const im = document.createElement('img');
+            im.className = 'att-thumb';
+            im.src = a._thumbUrl;
+            im.alt = String(a.name || 'image');
+            im.style.width = '32px';
+            im.style.height = '32px';
+            badge.appendChild(im);
+          }
+          const lbl = document.createElement('span');
+          const aname = a.name || a.id;
+          if (isAttachmentProcessing(a)) {
+            lbl.textContent = aname + ' (reading OCR for AI...)';
+          } else if (a.no_text_image || (a.kind === 'image' && a.word_count === 0)) {
+            lbl.textContent = aname + ' (sent, no text read)';
+          } else if (typeof a.word_count === 'number') {
+            lbl.textContent = aname + ' (sent, ' + a.word_count + ' words)';
+          } else {
+            lbl.textContent = aname + ' (sent)';
+          }
+          badge.appendChild(lbl);
+          attRow.appendChild(badge);
+        }
+        div.appendChild(attRow);
+      }
       log.appendChild(div);
       if (currentWorkMode === 'chat') {
         const lowerP = p.toLowerCase();
@@ -3145,10 +3181,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     });
 
     document.getElementById('send').onclick = () => {
-      if (attachedIds.some(isAttachmentProcessing)) {
-        showAttachmentProcessingNotice();
-        return;
-      }
       if (taskRunning) {
         baseStageLabel = 'Stopping...';
         updateBusyLabel();

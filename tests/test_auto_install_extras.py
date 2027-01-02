@@ -222,3 +222,32 @@ def test_prepare_prompt_with_image_ocr_and_no_text_note(tmp_path: Path) -> None:
     assert warnings_empty == []
     assert "Pinned attachments:" in prompt_empty
     assert "Image attached but no text could be read" in prompt_empty
+
+    # 3) Waiting on active extraction event before preparing prompt + Sent notices
+    import threading
+
+    from butter.ui.events import ContextNotice
+
+    notices: list[str] = []
+    ag.event_bus.subscribe(
+        lambda ev: notices.append(ev.message) if isinstance(ev, ContextNotice) else None
+    )
+    att_wait = store.add_bytes(name="delayed.png", raw_bytes=png_bytes + b"\x01", source="paste")
+    ev = threading.Event()
+    state._att_events = {att_wait.id: ev}
+
+    def _finish_soon() -> None:
+        store.save_extracted(
+            att_wait.id,
+            text_md="Delayed OCR text ready",
+            tokens_estimate=8,
+            extractor="ocr",
+        )
+        ev.set()
+
+    threading.Timer(0.05, _finish_soon).start()
+    prompt_wait, _ = state.prepare_prompt_with_attachments(
+        "Read delayed image", [{"id": att_wait.id}]
+    )
+    assert "Delayed OCR text ready" in prompt_wait
+    assert any("Sent delayed.png to AI (OCR read 4 words" in n for n in notices)

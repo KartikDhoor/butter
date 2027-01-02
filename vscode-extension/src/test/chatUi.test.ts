@@ -212,7 +212,7 @@ test("Items 8-10: install card, progress stages, word count preview, no-text ima
   assert.ok(html.includes("First OCR run loads the model, it can take ~20 s"));
   assert.ok(html.includes("no text found (image only)"));
   assert.ok(html.includes("A vision model is not available, so the model will not see the picture itself."));
-  assert.ok(html.includes("Attachment still processing"));
+  assert.ok(html.includes("user-msg-atts"));
   assert.ok(html.includes('id="attPreview"'));
 });
 
@@ -237,8 +237,7 @@ test("Items 1-7: upload error handling, 48px image thumbnail, paste screenshot n
   assert.ok(html.includes("needs PDF/Office support"));
   assert.ok(html.includes("about 10 MB"));
 
-  // Regression: attachmentAttaching/Uploaded/Failed must run before the serveEvent guard,
-  // and the send guard must not be inside the serveEvent handler.
+  // Regression: attachmentAttaching/Uploaded/Failed must run before the serveEvent guard.
   const idxAttaching = html.indexOf("m.type === 'attachmentAttaching'");
   const idxUploaded = html.indexOf("m.type === 'attachmentUploaded'");
   const idxFailed = html.indexOf("m.type === 'attachmentFailed'");
@@ -246,11 +245,9 @@ test("Items 1-7: upload error handling, 48px image thumbnail, paste screenshot n
   assert.ok(idxAttaching > 0 && idxAttaching < idxServeGuard);
   assert.ok(idxUploaded > 0 && idxUploaded < idxServeGuard);
   assert.ok(idxFailed > 0 && idxFailed < idxServeGuard);
-  const idxSendGuard = html.indexOf("showAttachmentProcessingNotice");
-  assert.ok(idxSendGuard > 0 && idxSendGuard < idxServeGuard);
 });
 
-test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send clicks, 120s timeout unblocks", () => {
+test("Items 1-5: send allowed while processing, user-msg shows attachment badge, 120s timeout marks failed", () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const vm = require("node:vm");
   const html = loadChatViewHtml();
@@ -258,12 +255,13 @@ test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send
   assert.ok(match && match[1]);
   const script = match[1];
 
-  // Verify no stray isAttachmentProcessing outside helper, timer, sendPrompt, send.onclick, attachment_ready
+  // Verify sendPrompt and send.onclick do NOT block on isAttachmentProcessing
   const guardMatches = script.match(/if \(attachedIds\.some\(isAttachmentProcessing\)\)/g) || [];
-  assert.equal(guardMatches.length, 2, "Only sendPrompt and send.onclick should guard on isAttachmentProcessing");
+  assert.equal(guardMatches.length, 0, "Send must not block while attachment is processing");
 
   // Minimal DOM mock to run the actual functions in vm
   const byId = new Map<string, any>();
+  const posted: any[] = [];
   const makeEl = (tag: string): any => {
     const el: any = {
       tagName: tag.toUpperCase(),
@@ -344,7 +342,11 @@ test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send
       querySelectorAll: () => [],
       querySelector: () => null,
     },
-    acquireVsCodeApi: () => ({ postMessage() {}, getState() { return {}; }, setState() {} }),
+    acquireVsCodeApi: () => ({
+      postMessage: (m: any) => posted.push(m),
+      getState() { return {}; },
+      setState() {},
+    }),
     setInterval: () => 1,
     clearInterval: () => {},
     setTimeout: () => 1,
@@ -366,40 +368,25 @@ test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send
   const onMsg = listeners.get("message");
   assert.ok(onMsg, "message listener registered");
 
-  // (a) Upload starts processing; serveEvent progress & ready still update it
+  // (a) Upload starts processing; user can send immediately and attachment badge appears on user-msg
   onMsg!({
     data: {
       type: "attachmentUploaded",
       attachment: { id: "att1", name: "img.png", kind: "image", status: "processing" },
     },
   });
-  assert.equal(sendEl.onclick(), undefined);
-  // (b) Click Send 5 times while processing -> at most 1 attProcessingNotice in log
-  for (let i = 0; i < 4; i++) {
-    sendEl.onclick();
-  }
-  const notices = logEl.children.filter((c: any) => c.id === "attProcessingNotice");
-  assert.equal(notices.length, 1);
+  promptEl.value = "what is in this image?";
+  sendEl.onclick();
+  const sentTask = posted.find((m) => m.type === "sendTask");
+  assert.ok(sentTask, "sendTask posted even while processing");
+  assert.equal(sentTask.attachments.length, 1);
+  assert.equal(sentTask.attachments[0].id, "att1");
+  const userMsg = logEl.children.find((c: any) => c.className === "user-msg");
+  assert.ok(userMsg, "user-msg rendered");
+  const attRow = userMsg.children.find((c: any) => c.className === "user-msg-atts");
+  assert.ok(attRow && attRow.children.length === 1, "attachment badge rendered inside user-msg");
 
-  // Progress event arrives while processing
-  onMsg!({
-    data: {
-      type: "serveEvent",
-      event: "attachment_progress",
-      data: { id: "att1", done: 1, total: 1, stage: "Reading image (OCR)..." },
-    },
-  });
-  // Ready event clears processing and removes notice
-  onMsg!({
-    data: {
-      type: "serveEvent",
-      event: "attachment_ready",
-      data: { attachment: { id: "att1", name: "img.png", kind: "image", status: "ready", word_count: 5, tokens_estimate: 10 } },
-    },
-  });
-  assert.equal(byId.has("attProcessingNotice"), false);
-
-  // (c) 120s timeout marks processing chip failed and unblocks sending
+  // (b) 120s timeout marks processing chip failed
   onMsg!({
     data: {
       type: "attachmentUploaded",
@@ -407,9 +394,11 @@ test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send
     },
   });
   ctx.checkAttachmentTimeouts(Date.now() + 125000);
-  // Now clicking Send with empty prompt won't re-add attProcessingNotice because att2 is failed
-  sendEl.onclick();
-  assert.equal(byId.has("attProcessingNotice"), false);
+  ctx.renderChips();
+  const failedChip = chipsBarEl.children.find((c: any) =>
+    c.children.some((ch: any) => String(ch.textContent || "").includes("timed out"))
+  );
+  assert.ok(failedChip, "timed out chip rendered");
 });
 
 
