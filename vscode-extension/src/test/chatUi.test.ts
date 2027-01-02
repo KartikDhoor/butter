@@ -368,13 +368,17 @@ test("Items 1-5: send allowed while processing, user-msg shows attachment badge,
   const onMsg = listeners.get("message");
   assert.ok(onMsg, "message listener registered");
 
-  // (a) Upload starts processing; user can send immediately and attachment badge appears on user-msg
+  // (a) Upload returns pending (ready to send); extraction starts on prompt send
   onMsg!({
     data: {
       type: "attachmentUploaded",
-      attachment: { id: "att1", name: "img.png", kind: "image", status: "processing" },
+      attachment: { id: "att1", name: "img.png", kind: "image", status: "pending" },
     },
   });
+  const pendingChip = chipsBarEl.children.find((c: any) =>
+    c.children.some((ch: any) => String(ch.textContent || "").includes("ready to send"))
+  );
+  assert.ok(pendingChip, "pending chip shows ready to send");
   promptEl.value = "what is in this image?";
   sendEl.onclick();
   const sentTask = posted.find((m) => m.type === "sendTask");

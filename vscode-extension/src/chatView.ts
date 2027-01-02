@@ -2381,6 +2381,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
             });
           };
           chip.appendChild(instB);
+        } else if (st === 'pending') {
+          const txt = document.createElement('span');
+          txt.textContent = name + ' (ready to send)';
+          chip.appendChild(txt);
         } else if (st === 'failed') {
           chip.style.borderColor = 'var(--vscode-errorForeground)';
           const txt = document.createElement('span');
@@ -3093,8 +3097,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           }
           const lbl = document.createElement('span');
           const aname = a.name || a.id;
-          if (isAttachmentProcessing(a)) {
-            lbl.textContent = aname + ' (reading OCR for AI...)';
+          if (isAttachmentProcessing(a) || a.status === 'pending') {
+            lbl.textContent = aname + ' (extracting for AI...)';
           } else if (a.no_text_image || (a.kind === 'image' && a.word_count === 0)) {
             lbl.textContent = aname + ' (sent, no text read)';
           } else if (typeof a.word_count === 'number') {

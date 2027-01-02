@@ -23,29 +23,13 @@ class _DummyProvider(Provider):
 
 
 def test_serve_upload_list_prompt_and_delete(tmp_path: Path) -> None:
-    import time
-
-    from butter.attachments.store import AttachmentStore
-
     ag = build_agent(model="qwen2.5-coder:3b", provider=_DummyProvider(), workspace_path=tmp_path)
     state = ServeState(ag)
 
     b64 = base64.b64encode(b"def hello():\n    return 'world'\n").decode("ascii")
     uploaded = state.upload_attachment(name="hello.py", content_base64=b64, source="picker")
-    assert uploaded["status"] == "processing"
+    assert uploaded["status"] == "pending"
     att_id = uploaded["id"]
-
-    store = AttachmentStore(tmp_path)
-    for _ in range(40):
-        meta = store.load_meta(att_id)
-        if meta is not None and meta.status == "ready":
-            break
-        time.sleep(0.05)
-
-    listed = state.list_attachments()
-    assert len(listed) == 1
-    assert listed[0]["id"] == att_id
-    assert listed[0]["status"] == "ready"
 
     full_prompt, warnings = state.prepare_prompt_with_attachments(
         "Explain hello", [{"id": att_id}]
@@ -54,6 +38,11 @@ def test_serve_upload_list_prompt_and_delete(tmp_path: Path) -> None:
     assert UNTRUSTED_BEGIN in full_prompt
     assert "def hello" in full_prompt
     assert "Pinned attachments:" in full_prompt
+
+    listed = state.list_attachments()
+    assert len(listed) == 1
+    assert listed[0]["id"] == att_id
+    assert listed[0]["status"] == "ready"
 
     # Sensitive file rejected by upload_attachment
     env_b64 = base64.b64encode(b"API_KEY=123").decode("ascii")
@@ -87,8 +76,10 @@ def test_serve_upload_returns_fast_with_slow_extractor(
     res = state.upload_attachment(name="slow.txt", content_base64=b64, source="picker")
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.25
-    assert res["status"] == "processing"
-    assert done_ev.wait(timeout=2.0)
+    assert res["status"] == "pending"
+    assert not done_ev.is_set()
+    state.prepare_prompt_with_attachments("Read slow file", [{"id": res["id"]}])
+    assert done_ev.is_set()
 
 
 def test_cli_parser_attach_flag() -> None:

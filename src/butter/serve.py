@@ -848,9 +848,8 @@ class ServeState:
                 out["needed_group"] = needed_group
                 return out
 
-        self._start_attachment_extraction(store, att)
         out = att.to_dict()
-        out["status"] = "processing"
+        out["status"] = "pending"
         return out
 
     def delete_attachment(self, attachment_id: str) -> bool:
@@ -893,16 +892,27 @@ class ServeState:
             att_id = str(att.get("id", "")).strip()
             if att_id:
                 meta = att_store.load_meta(att_id)
-                if meta is not None and meta.status in ("pending", "processing"):
-                    ev = getattr(self, "_att_events", {}).get(att_id)
-                    if ev is not None and not ev.is_set():
+                ev = getattr(self, "_att_events", {}).get(att_id)
+                if ev is not None and not ev.is_set():
+                    if meta is not None:
                         self.agent.event_bus.emit(
                             ContextNotice(
                                 message=f"[attach] Reading {meta.name} before sending to AI..."
                             )
                         )
+                    ev.wait(timeout=120.0)
+                    meta = att_store.load_meta(att_id)
+                elif meta is not None and meta.status == "pending":
+                    self.agent.event_bus.emit(
+                        ContextNotice(
+                            message=f"[attach] Extracting {meta.name} for AI..."
+                        )
+                    )
+                    self._start_attachment_extraction(att_store, meta)
+                    ev = getattr(self, "_att_events", {}).get(att_id)
+                    if ev is not None:
                         ev.wait(timeout=120.0)
-                        meta = att_store.load_meta(att_id)
+                    meta = att_store.load_meta(att_id)
                 if meta is not None:
                     stored_atts.append(meta)
                 else:
