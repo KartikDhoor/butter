@@ -158,6 +158,18 @@ test("Block C: orchestration modes cards, badges, role help, paid search, and ke
   assert.ok(html.includes("Open Settings"));
 });
 
+test("Block D: rules budget bar, templates, lean warning, and grouped settings", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes('id="rulesBudgetBar"'));
+  assert.ok(html.includes('id="rulesLeanWarn"'));
+  assert.ok(html.includes('data-rtpl="safety"'));
+  assert.ok(html.includes("6,144 tokens (default 3B, lean tier)"));
+  assert.ok(html.includes('id="sxStartBtn"'));
+  assert.ok(html.includes('id="mcpAddBtn"'));
+  assert.ok(html.includes('id="clearAttBtn"'));
+  assert.ok(html.includes('id="settingsPermSelect"'));
+});
+
 
 
 

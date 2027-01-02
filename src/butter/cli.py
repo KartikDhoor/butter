@@ -2139,6 +2139,22 @@ def _run_interactive_chat_impl(
                 '  command = "npx"\n'
                 '  args = ["-y", "@modelcontextprotocol/server-filesystem", "."]'
             )
+        from butter.mcp.presets import list_mcp_servers_summary
+        from butter.web.setup import managed_searxng_status
+
+        servers = list_mcp_servers_summary(agent.workspace_root)
+        sx = managed_searxng_status()
+        print(
+            f"Search: SearXNG={sx['status']} (docker={sx['docker_available']}) | fallback=ddgs"
+        )
+        print(
+            "MCP servers: "
+            + (
+                ", ".join(f"{s['name']} ({s['command']})" for s in servers)
+                if servers
+                else "none configured"
+            )
+        )
 
     def _cmd_rules(arg: str) -> None:
         cleaned = arg.strip()
@@ -2829,14 +2845,33 @@ def _run_interactive_chat_impl(
             print(f"[role] Saved to {dest}")
 
     def _cmd_settings(arg: str) -> None:
+        from butter.attachments.ocr import is_ocr_available
+        from butter.attachments.store import AttachmentStore
+        from butter.mcp.presets import list_mcp_servers_summary
         from butter.roles import RoleSettings, save_role_settings
+        from butter.web.setup import managed_searxng_status
 
         rs = getattr(agent, "_role_settings", None)
         if not isinstance(rs, RoleSettings):
             rs = RoleSettings()
             setattr(agent, "_role_settings", rs)
         data = rs.to_dict()
-        print(f"[settings] interaction mode: {data['mode']}")
+        win = int(getattr(agent.config, "context_window_tokens", 8192) or 8192)
+        pol_mode = getattr(agent.executor.policy, "mode", "ask")
+        sx = managed_searxng_status()
+        att_cnt = len(AttachmentStore(agent.workspace_root).list_attachments())
+        mcp_cnt = len(list_mcp_servers_summary(agent.workspace_root))
+        print(f"[settings] interaction mode: {data['mode']} | permissions: {pol_mode}")
+        print(
+            f"[settings] context window: {win:,} tok"
+            + (" (lean tier)" if win <= 6144 else "")
+        )
+        print(f"[settings] search: SearXNG={sx['status']} | fallback=ddgs")
+        print(
+            f"[settings] attachments: {att_cnt} stored (25 MB/file, 100 MB store) | "
+            f"OCR={'ready' if is_ocr_available() else 'not installed'}"
+        )
+        print(f"[settings] MCP servers: {mcp_cnt} configured")
         print(
             f"[settings] planner: mode={data['planner']['mode']} "
             f"approve={data['planner']['approve']} review={data['planner']['review']}"

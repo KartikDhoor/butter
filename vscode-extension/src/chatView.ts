@@ -331,6 +331,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "getSettings") {
         try {
           const settingsRes = await this.client.requestJson("GET", "/settings");
+          let integrations: Record<string, unknown> = {};
+          let attachmentsCount = 0;
+          try {
+            integrations = await this.client.requestJson("GET", "/integrations");
+          } catch {
+            // Optional
+          }
+          try {
+            const attRes = await this.client.listAttachments();
+            attachmentsCount = Array.isArray(attRes.attachments) ? attRes.attachments.length : 0;
+          } catch {
+            // Optional
+          }
           if (typeof settingsRes.provider === "string" && typeof settingsRes.model === "string" && settingsRes.model) {
             webviewView.webview.postMessage({
               type: "activeModel",
@@ -341,8 +354,48 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           if (Array.isArray(settingsRes.keys)) {
             webviewView.webview.postMessage({ type: "keysStatus", keys: settingsRes.keys });
           }
+          webviewView.webview.postMessage({
+            type: "settingsState",
+            settings: settingsRes,
+            integrations,
+            attachmentsCount,
+          });
         } catch {
           // Ignore
+        }
+      } else if (msg.type === "searchControl" && typeof msg.action === "string") {
+        try {
+          const res = await this.client.requestJson("POST", "/integrations/search", { action: msg.action });
+          webviewView.webview.postMessage({
+            type: "searchControlResult",
+            message: String(res.message ?? ""),
+            searxng: res.searxng ?? {},
+          });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: String(err) });
+        }
+      } else if (msg.type === "mcpControl" && typeof msg.action === "string" && typeof msg.name === "string") {
+        try {
+          const res = await this.client.requestJson("POST", "/integrations/mcp", {
+            action: msg.action,
+            name: msg.name,
+          });
+          webviewView.webview.postMessage({
+            type: "mcpControlResult",
+            mcp_servers: res.mcp_servers ?? [],
+          });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: String(err) });
+        }
+      } else if (msg.type === "clearAttachments") {
+        try {
+          const res = await this.client.requestJson("POST", "/attachments/clear", {});
+          webviewView.webview.postMessage({
+            type: "attachmentsCleared",
+            cleared: Number(res.cleared ?? 0),
+          });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "notice", message: String(err) });
         }
       } else if (msg.type === "refreshModels") {
         const res = await this.client.getModels();
@@ -1378,9 +1431,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
     </div>
     <div id="rulesError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
+    <div style="height:6px;background:var(--vscode-panel-border);border-radius:3px;overflow:hidden;">
+      <div id="rulesBudgetBar" style="height:100%;width:0%;background:var(--vscode-textLink-foreground);"></div>
+    </div>
+    <div id="rulesLeanWarn" class="rule-meta" style="color:var(--vscode-editorWarning-foreground);display:none;"></div>
     <div id="rulesList">Loading...</div>
     <div id="rulesFooter" class="rule-meta"></div>
     <div id="ruleEditor" class="rule-editor">
+      <div class="row" style="flex-wrap:wrap;gap:4px;">
+        <span class="rule-meta">Templates:</span>
+        <button type="button" class="btn btn-copy" data-rtpl="safety" style="padding:1px 6px;font-size:10px;">Safety</button>
+        <button type="button" class="btn btn-copy" data-rtpl="style" style="padding:1px 6px;font-size:10px;">Style</button>
+        <button type="button" class="btn btn-copy" data-rtpl="test-first" style="padding:1px 6px;font-size:10px;">Test-first</button>
+        <button type="button" class="btn btn-copy" data-rtpl="short" style="padding:1px 6px;font-size:10px;">Keep answers short</button>
+      </div>
       <div class="row">
         <input id="ruleNameInput" type="text" placeholder="rule-name (a-z0-9-_)" style="flex:1;" />
         <input id="rulePrioInput" type="number" min="0" max="100" value="50" title="Priority (0-100)" style="width:60px;" />
@@ -1440,18 +1504,49 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     <div class="row">
       <button class="btn btn-copy" id="refreshModelsBtn">Refresh Models</button>
     </div>
-    <strong style="margin-top:6px;">Model Context Window</strong>
+    <strong style="margin-top:6px;">Models &amp; Context</strong>
     <div class="row">
       <select id="ctxWinSelect" style="flex:1;">
         <option value="4096">4,096 tokens</option>
-        <option value="6144">6,144 tokens (3B)</option>
-        <option value="8192" selected>8,192 tokens</option>
+        <option value="6144">6,144 tokens (default 3B, lean tier)</option>
+        <option value="8192" selected>8,192 tokens (7B)</option>
         <option value="16384">16,384 tokens</option>
         <option value="32768">32,768 tokens</option>
         <option value="65536">65,536 tokens</option>
         <option value="131072">131,072 tokens</option>
       </select>
       <button class="btn btn-always" id="saveCtxBtn">Apply</button>
+    </div>
+    <strong style="margin-top:6px;">Search (SearXNG &amp; ddgs)</strong>
+    <div id="settingsSearchStatus" class="rule-meta">SearXNG: checking... (fallback: ddgs)</div>
+    <div class="row" style="flex-wrap:wrap;gap:4px;">
+      <button type="button" class="btn btn-yes" id="sxStartBtn" style="padding:2px 8px;">Start</button>
+      <button type="button" class="btn btn-no" id="sxStopBtn" style="padding:2px 8px;">Stop</button>
+      <button type="button" class="btn btn-copy" id="sxTestBtn" style="padding:2px 8px;">Test</button>
+    </div>
+    <strong style="margin-top:6px;">MCP Servers</strong>
+    <div id="settingsMcpList" class="rule-meta">None configured.</div>
+    <div class="row" style="gap:4px;">
+      <select id="mcpPresetSel" style="flex:1;">
+        <option value="fetch">fetch (web fetch)</option>
+        <option value="searxng">searxng (search)</option>
+        <option value="filesystem">filesystem (read-only)</option>
+      </select>
+      <button type="button" class="btn btn-yes" id="mcpAddBtn" style="padding:2px 8px;">Add</button>
+    </div>
+    <strong style="margin-top:6px;">Attachments</strong>
+    <div class="row" style="justify-content:space-between;align-items:center;">
+      <span id="settingsAttInfo" class="rule-meta">25 MB/file, 100 MB store</span>
+      <button type="button" class="btn btn-no" id="clearAttBtn" style="padding:2px 8px;">Clear Store</button>
+    </div>
+    <strong style="margin-top:6px;">Permissions</strong>
+    <div class="row">
+      <select id="settingsPermSelect" style="flex:1;">
+        <option value="ask">Ask before edits &amp; commands</option>
+        <option value="auto">Auto (review changes after)</option>
+        <option value="full">Full (trusted)</option>
+        <option value="locked">Locked (read-only)</option>
+      </select>
     </div>
     <div id="settingsSummary" class="rule-meta" style="margin-top:8px;white-space:normal;line-height:1.45;"></div>
   </div>
@@ -1561,6 +1656,31 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const row = cachedKeys.find((k) => String(k.provider || '').toLowerCase() === p);
       const st = row && row.status ? String(row.status).toLowerCase() : '';
       return st === 'configured' || st === 'set';
+    }
+
+    function renderSettingsMcp(list) {
+      const box = document.getElementById('settingsMcpList');
+      if (!box) return;
+      box.innerHTML = '';
+      if (!Array.isArray(list) || list.length === 0) {
+        box.textContent = 'None configured.';
+        return;
+      }
+      for (const srv of list) {
+        const row = document.createElement('div');
+        row.className = 'rule-row';
+        const lbl = document.createElement('span');
+        lbl.textContent = srv.name + ' (' + srv.command + ')';
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn btn-no';
+        rm.style.padding = '1px 6px';
+        rm.textContent = 'Remove';
+        rm.onclick = () => vscode.postMessage({ type: 'mcpControl', action: 'remove', name: srv.name });
+        row.appendChild(lbl);
+        row.appendChild(rm);
+        box.appendChild(row);
+      }
     }
 
     function renderKeysStatus() {
@@ -2903,6 +3023,42 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         vscode.postMessage({ type: 'listRules' });
       }
     };
+    const ruleTemplates = {
+      safety: { name: 'safety-checks', text: 'Never run destructive shell commands or expose secrets from .env or key files.' },
+      style: { name: 'code-style', text: 'Keep functions small, typed, and consistent with existing project formatting.' },
+      'test-first': { name: 'test-first', text: 'Write or update unit tests before marking any code change complete.' },
+      short: { name: 'concise-answers', text: 'Keep answers concise; cite exact file paths and line numbers.' },
+    };
+    for (const tplBtn of document.querySelectorAll('[data-rtpl]')) {
+      tplBtn.onclick = () => {
+        const key = tplBtn.getAttribute('data-rtpl');
+        const tpl = key && ruleTemplates[key];
+        if (!tpl) return;
+        if (!ruleNameInput.disabled && !ruleNameInput.value.trim()) ruleNameInput.value = tpl.name;
+        ruleTextInput.value = tpl.text;
+        ruleTokCount.textContent = Math.ceil(tpl.text.length / 3.5) + ' est. tokens';
+      };
+    }
+    if (document.getElementById('sxStartBtn')) {
+      document.getElementById('sxStartBtn').onclick = () => vscode.postMessage({ type: 'searchControl', action: 'start' });
+      document.getElementById('sxStopBtn').onclick = () => vscode.postMessage({ type: 'searchControl', action: 'stop' });
+      document.getElementById('sxTestBtn').onclick = () => vscode.postMessage({ type: 'searchControl', action: 'test' });
+    }
+    if (document.getElementById('mcpAddBtn')) {
+      document.getElementById('mcpAddBtn').onclick = () => {
+        const sel = document.getElementById('mcpPresetSel');
+        if (sel) vscode.postMessage({ type: 'mcpControl', action: 'add', name: sel.value });
+      };
+    }
+    if (document.getElementById('clearAttBtn')) {
+      document.getElementById('clearAttBtn').onclick = () => vscode.postMessage({ type: 'clearAttachments' });
+    }
+    if (document.getElementById('settingsPermSelect')) {
+      document.getElementById('settingsPermSelect').onchange = (e) => {
+        const v = e.target.value;
+        vscode.postMessage({ type: 'setPermission', permission: v });
+      };
+    }
     document.getElementById('newRuleBtn').onclick = () => {
       ruleIsNew = true;
       ruleNameInput.value = '';
@@ -3280,6 +3436,42 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         log.appendChild(div);
         return;
       }
+      if (m.type === 'settingsState' && m.settings) {
+        const s = m.settings;
+        const ctxSel = document.getElementById('ctxWinSelect');
+        if (ctxSel && s.context_window_tokens) ctxSel.value = String(s.context_window_tokens);
+        const pSel = document.getElementById('settingsPermSelect');
+        if (pSel && s.permission) pSel.value = String(s.permission);
+        const integ = m.integrations || {};
+        const sx = integ.searxng || {};
+        const sxEl = document.getElementById('settingsSearchStatus');
+        if (sxEl) {
+          sxEl.textContent = 'SearXNG: ' + (sx.status || 'stopped') + ' (docker=' + Boolean(sx.docker_available) + ') · fallback: ddgs';
+        }
+        renderSettingsMcp(integ.mcp_servers || []);
+        const attEl = document.getElementById('settingsAttInfo');
+        if (attEl) {
+          attEl.textContent = (m.attachmentsCount || 0) + ' stored (25 MB/file, 100 MB store)';
+        }
+        return;
+      }
+      if (m.type === 'searchControlResult') {
+        const sxEl = document.getElementById('settingsSearchStatus');
+        const sx = m.searxng || {};
+        if (sxEl) {
+          sxEl.textContent = 'SearXNG: ' + (sx.status || 'stopped') + (m.message ? ' — ' + m.message : '') + ' · fallback: ddgs';
+        }
+        return;
+      }
+      if (m.type === 'mcpControlResult') {
+        renderSettingsMcp(m.mcp_servers || []);
+        return;
+      }
+      if (m.type === 'attachmentsCleared') {
+        const attEl = document.getElementById('settingsAttInfo');
+        if (attEl) attEl.textContent = '0 stored (cleared ' + (m.cleared || 0) + ')';
+        return;
+      }
       if (m.type === 'keysStatus' && Array.isArray(m.keys)) {
         cachedKeys = m.keys;
         renderKeysStatus();
@@ -3606,7 +3798,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           }
         }
         const appliedCount = appliedList.length;
-        rulesFooter.textContent = 'Applied: ' + appliedCount + ' · Workspace: ' + rows.length + ' (' + (m.data.total_tokens || 0) + ' / ' + rulesBudgetLimit + ' tok)';
+        const totTok = m.data.total_tokens || 0;
+        const barEl = document.getElementById('rulesBudgetBar');
+        if (barEl) {
+          const pctR = rulesBudgetLimit > 0 ? Math.min(100, Math.round((totTok / rulesBudgetLimit) * 100)) : 0;
+          barEl.style.width = pctR + '%';
+          barEl.style.background = pctR > 95 ? 'var(--vscode-errorForeground)' : 'var(--vscode-textLink-foreground)';
+        }
+        const leanWarn = document.getElementById('rulesLeanWarn');
+        if (leanWarn) {
+          const ctxSel = document.getElementById('ctxWinSelect');
+          const win = parseInt((ctxSel && ctxSel.value) || '8192', 10);
+          if (win <= 6144 && totTok > 614) {
+            leanWarn.textContent = 'Warning: rules (' + totTok + ' tok) exceed lean-tier 6,144 budget (614 tok).';
+            leanWarn.style.display = 'block';
+          } else {
+            leanWarn.style.display = 'none';
+          }
+        }
+        rulesFooter.textContent = 'Applied: ' + appliedCount + ' · Workspace: ' + rows.length + ' (' + totTok + ' / ' + rulesBudgetLimit + ' tok)';
         return;
       }
       if (m.type === 'runs' && Array.isArray(m.runs)) {

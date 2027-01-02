@@ -1473,6 +1473,68 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.OK, {"ok": state.delete_attachment(att_id)}
                 )
                 return
+            if self.path == "/attachments/clear":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                from butter.attachments.store import AttachmentStore
+
+                st = AttachmentStore(ws)
+                items = st.list_attachments()
+                cleared = sum(1 for a in items if st.delete(a.id))
+                self._send_json(HTTPStatus.OK, {"ok": True, "cleared": cleared})
+                return
+            if self.path == "/integrations/search":
+                action = str(body.get("action", "status")).strip().lower()
+                from butter.web.setup import (
+                    managed_searxng_status,
+                    start_managed_searxng,
+                    stop_managed_searxng,
+                    test_searxng_instance,
+                )
+
+                if action == "start":
+                    ok, msg = start_managed_searxng()
+                elif action == "stop":
+                    ok, msg = stop_managed_searxng()
+                elif action == "test":
+                    ok, msg, _ = test_searxng_instance()
+                else:
+                    ok, msg = True, "Status refreshed."
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": ok, "message": msg, "searxng": managed_searxng_status()},
+                )
+                return
+            if self.path == "/integrations/mcp":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                action = str(body.get("action", "")).strip().lower()
+                name = str(body.get("name", "")).strip().lower()
+                from butter.mcp.presets import (
+                    add_mcp_preset,
+                    list_mcp_servers_summary,
+                    remove_mcp_server,
+                )
+
+                try:
+                    if action == "add":
+                        add_mcp_preset(ws, name)
+                    elif action == "remove":
+                        remove_mcp_server(ws, name)
+                    else:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "unknown action"})
+                        return
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "mcp_servers": list_mcp_servers_summary(ws)},
+                    )
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
             if self.path == "/stop":
                 self._send_json(HTTPStatus.OK, {"stopped": state.stop_task()})
                 return
