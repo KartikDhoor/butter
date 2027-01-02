@@ -36,7 +36,18 @@ class _FakeMcpTool(Tool):
         return ToolResult(ok=True, output="ok")
 
 
-def test_mcp_presets_cli_add_list_remove(tmp_path: Path, capsys) -> None:
+def test_mcp_presets_cli_add_list_remove(tmp_path: Path, capsys, monkeypatch) -> None:
+    # Cancel does not write .butter/mcp.toml
+    monkeypatch.setattr("builtins.input", lambda _p="": "n")
+    rc_cancel = main(["--workspace", str(tmp_path), "mcp", "add", "fetch"])
+    assert rc_cancel == 0
+    cancel_out = capsys.readouterr().out
+    assert "uvx mcp-server-fetch" in cancel_out
+    assert "Cancelled." in cancel_out
+    assert not (tmp_path / ".butter" / "mcp.toml").exists()
+
+    # Confirm writes .butter/mcp.toml
+    monkeypatch.setattr("builtins.input", lambda _p="": "y")
     rc = main(["--workspace", str(tmp_path), "mcp", "add", "fetch"])
     assert rc == 0
     assert "Added MCP preset 'fetch'" in capsys.readouterr().out

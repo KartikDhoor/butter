@@ -96,6 +96,11 @@ def save_workspace_skill(
         raise ValueError("Skill description is required.")
     if not body:
         raise ValueError("Skill instructions cannot be empty.")
+    tok = estimate_tokens(body)
+    if tok > 2000:
+        raise ValueError(
+            f"Skill instructions too large ({tok} est. tokens; max 2000)."
+        )
     guard = WorkspaceGuard(workspace_root)
     target = guard.resolve_inside(f".butter/skills/{slug}/SKILL.md")
     if target.exists() and not overwrite:

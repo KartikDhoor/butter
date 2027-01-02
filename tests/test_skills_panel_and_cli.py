@@ -100,6 +100,21 @@ def test_skills_endpoints_validation_toggle_and_delete(tmp_path: Path) -> None:
         meta, _ = select_skills_for_prompt(loaded, "my-skill", window_tokens=6144)
         assert all(m["name"] != "my-skill" for m in meta)
 
+        # Over-2000 token skill instructions rejected
+        st_big, err_big = _req(
+            port,
+            state.token,
+            "POST",
+            "/skills",
+            {
+                "name": "huge-skill",
+                "description": "Use when huge",
+                "instructions": "word " * 2200,
+            },
+        )
+        assert st_big == 400
+        assert "2000" in err_big["error"]
+
         # Delete workspace skill
         st_del, _ = _req(port, state.token, "POST", "/skills/delete", {"name": "my-skill"})
         assert st_del == 200

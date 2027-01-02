@@ -4608,6 +4608,20 @@ def main(argv: list[str] | None = None) -> int:
                 if len(extra) < 2:
                     print("Usage: butter mcp add <searxng|fetch|filesystem>", file=sys.stderr)
                     return 2
+                from butter.mcp.presets import MCP_PRESETS
+
+                preset_key = extra[1].strip().lower()
+                preset_cfg = MCP_PRESETS.get(preset_key)
+                if preset_cfg is not None:
+                    cmd_preview = (
+                        f"{preset_cfg['command']} {' '.join(preset_cfg.get('args', ()))}"
+                    ).strip()
+                    print(f"Will write .butter/mcp.toml to run: {cmd_preview}")
+                    if "--yes" not in extra and "-y" not in extra:
+                        ans = input("Confirm adding this MCP server? [y/N]: ").strip().lower()
+                        if ans not in ("y", "yes"):
+                            print("Cancelled.")
+                            return 0
                 try:
                     added = add_mcp_preset(log_ws, extra[1])
                     print(f"Added MCP preset '{added['name']}' to {added['path']}")

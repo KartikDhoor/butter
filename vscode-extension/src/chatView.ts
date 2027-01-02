@@ -376,6 +376,22 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (msg.type === "mcpControl" && typeof msg.action === "string" && typeof msg.name === "string") {
         try {
+          if (msg.action === "add") {
+            const presetCmds: Record<string, string> = {
+              fetch: "uvx mcp-server-fetch",
+              searxng: "npx -y mcp-searxng",
+              filesystem: "npx -y @modelcontextprotocol/server-filesystem .",
+            };
+            const cmdLine = presetCmds[msg.name.toLowerCase()] ?? msg.name;
+            const picked = await vscode.window.showWarningMessage(
+              `Add MCP preset '${msg.name}' to .butter/mcp.toml? Command: ${cmdLine}`,
+              { modal: true },
+              "Add"
+            );
+            if (picked !== "Add") {
+              return;
+            }
+          }
           const res = await this.client.requestJson("POST", "/integrations/mcp", {
             action: msg.action,
             name: msg.name,
@@ -389,6 +405,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (msg.type === "clearAttachments") {
         try {
+          let count = 0;
+          try {
+            const listed = await this.client.listAttachments();
+            count = Array.isArray(listed.attachments) ? listed.attachments.length : 0;
+          } catch {
+            // Fall back to 0 if list fails
+          }
+          const choice = await vscode.window.showWarningMessage(
+            `Delete ${count} attachments? This cannot be undone.`,
+            { modal: true },
+            "Delete"
+          );
+          if (choice !== "Delete") {
+            return;
+          }
           const res = await this.client.requestJson("POST", "/attachments/clear", {});
           webviewView.webview.postMessage({
             type: "attachmentsCleared",

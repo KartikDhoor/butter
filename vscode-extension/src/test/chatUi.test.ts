@@ -170,6 +170,18 @@ test("Block D: rules budget bar, templates, lean warning, and grouped settings",
   assert.ok(html.includes('id="settingsPermSelect"'));
 });
 
+test("Safety confirmations exist for Clear Store and MCP preset add", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "..", "src", "chatView.ts"),
+    "utf8"
+  );
+  assert.ok(src.includes("This cannot be undone."));
+  assert.ok(src.includes("Add MCP preset"));
+  assert.ok(src.includes("uvx mcp-server-fetch"));
+});
+
 
 
 
