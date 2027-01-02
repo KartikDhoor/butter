@@ -178,3 +178,47 @@ def test_docs_extractors_require_consent_and_no_startup_auto_install(
         and "10 MB" in d["message"]
         for n, d in events
     )
+
+
+def test_prepare_prompt_with_image_ocr_and_no_text_note(tmp_path: Path) -> None:
+    from butter.attachments.store import AttachmentStore
+
+    ag = build_agent(model="qwen2.5-coder:3b", provider=_DummyProv(), workspace_path=tmp_path)
+    state = ServeState(ag)
+    store = AttachmentStore(tmp_path)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde"
+    )
+
+    # 1) Image with OCR text -> included in prompt with Pinned attachments
+    att_ok = store.add_bytes(name="screen.png", raw_bytes=png_bytes, source="paste")
+    store.save_extracted(
+        att_ok.id,
+        text_md="Error: connection refused on port 8080",
+        tokens_estimate=12,
+        extractor="ocr",
+    )
+
+    prompt_ok, warnings_ok = state.prepare_prompt_with_attachments(
+        "Explain this error", [{"id": att_ok.id}]
+    )
+    assert warnings_ok == []
+    assert "Pinned attachments:" in prompt_ok
+    assert "Error: connection refused on port 8080" in prompt_ok
+
+    # 2) Image with no OCR text -> explicit note in prompt
+    att_empty = store.add_bytes(name="photo.png", raw_bytes=png_bytes + b"\x00", source="picker")
+    store.save_extracted(
+        att_empty.id,
+        text_md="",
+        tokens_estimate=0,
+        extractor="ocr",
+    )
+
+    prompt_empty, warnings_empty = state.prepare_prompt_with_attachments(
+        "What is in this photo?", [{"id": att_empty.id}]
+    )
+    assert warnings_empty == []
+    assert "Pinned attachments:" in prompt_empty
+    assert "Image attached but no text could be read" in prompt_empty

@@ -246,8 +246,170 @@ test("Items 1-7: upload error handling, 48px image thumbnail, paste screenshot n
   assert.ok(idxAttaching > 0 && idxAttaching < idxServeGuard);
   assert.ok(idxUploaded > 0 && idxUploaded < idxServeGuard);
   assert.ok(idxFailed > 0 && idxFailed < idxServeGuard);
-  const idxSendGuard = html.indexOf("Attachment still processing");
+  const idxSendGuard = html.indexOf("showAttachmentProcessingNotice");
   assert.ok(idxSendGuard > 0 && idxSendGuard < idxServeGuard);
+});
+
+test("Items 1-5: serveEvent never blocked by processing, single notice on 5 Send clicks, 120s timeout unblocks", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const vm = require("node:vm");
+  const html = loadChatViewHtml();
+  const match = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(match && match[1]);
+  const script = match[1];
+
+  // Verify no stray isAttachmentProcessing outside helper, timer, sendPrompt, send.onclick, attachment_ready
+  const guardMatches = script.match(/if \(attachedIds\.some\(isAttachmentProcessing\)\)/g) || [];
+  assert.equal(guardMatches.length, 2, "Only sendPrompt and send.onclick should guard on isAttachmentProcessing");
+
+  // Minimal DOM mock to run the actual functions in vm
+  const byId = new Map<string, any>();
+  const makeEl = (tag: string): any => {
+    const el: any = {
+      tagName: tag.toUpperCase(),
+      id: "",
+      className: "",
+      textContent: "",
+      value: "",
+      title: "",
+      style: {},
+      children: [] as any[],
+      classList: {
+        _set: new Set<string>(),
+        add(c: string) { this._set.add(c); },
+        remove(c: string) { this._set.delete(c); },
+        contains(c: string) { return this._set.has(c); },
+        toggle(c: string, force?: boolean) {
+          if (force === true) { this._set.add(c); return true; }
+          if (force === false) { this._set.delete(c); return false; }
+          if (this._set.has(c)) { this._set.delete(c); return false; }
+          this._set.add(c); return true;
+        },
+      },
+      setAttribute() {},
+      getAttribute() { return ""; },
+      addEventListener() {},
+      appendChild(c: any) {
+        this.children.push(c);
+        if (c && c.id) byId.set(c.id, c);
+        return c;
+      },
+      remove() {
+        if (this.id) byId.delete(this.id);
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      focus() {},
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 100,
+    };
+    Object.defineProperty(el, "innerHTML", {
+      get() { return ""; },
+      set() { this.children = []; },
+    });
+    return el;
+  };
+
+  const listeners = new Map<string, Function>();
+  const logEl = makeEl("div");
+  logEl.id = "log";
+  const chipsBarEl = makeEl("div");
+  chipsBarEl.id = "chipsBar";
+  const sendEl = makeEl("button");
+  sendEl.id = "send";
+  const promptEl = makeEl("textarea");
+  promptEl.id = "prompt";
+  for (const el of [logEl, chipsBarEl, sendEl, promptEl]) {
+    byId.set(el.id, el);
+  }
+  const ctx: any = {
+    window: {
+      addEventListener: (ev: string, fn: Function) => listeners.set(ev, fn),
+    },
+    document: {
+      addEventListener: () => {},
+      getElementById: (id: string) => {
+        if (id === "attProcessingNotice") {
+          return byId.get(id) ?? null;
+        }
+        if (!byId.has(id)) {
+          const stub = makeEl("div");
+          stub.id = id;
+          byId.set(id, stub);
+        }
+        return byId.get(id);
+      },
+      createElement: (tag: string) => makeEl(tag),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    },
+    acquireVsCodeApi: () => ({ postMessage() {}, getState() { return {}; }, setState() {} }),
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn: Function) => { fn(); return 1; },
+    Date,
+    Math,
+    JSON,
+    Array,
+    Set,
+    Map,
+    RegExp,
+    String,
+    Number,
+    Boolean,
+    Object,
+  };
+  vm.runInNewContext(script, ctx);
+  const onMsg = listeners.get("message");
+  assert.ok(onMsg, "message listener registered");
+
+  // (a) Upload starts processing; serveEvent progress & ready still update it
+  onMsg!({
+    data: {
+      type: "attachmentUploaded",
+      attachment: { id: "att1", name: "img.png", kind: "image", status: "processing" },
+    },
+  });
+  assert.equal(sendEl.onclick(), undefined);
+  // (b) Click Send 5 times while processing -> at most 1 attProcessingNotice in log
+  for (let i = 0; i < 4; i++) {
+    sendEl.onclick();
+  }
+  const notices = logEl.children.filter((c: any) => c.id === "attProcessingNotice");
+  assert.equal(notices.length, 1);
+
+  // Progress event arrives while processing
+  onMsg!({
+    data: {
+      type: "serveEvent",
+      event: "attachment_progress",
+      data: { id: "att1", done: 1, total: 1, stage: "Reading image (OCR)..." },
+    },
+  });
+  // Ready event clears processing and removes notice
+  onMsg!({
+    data: {
+      type: "serveEvent",
+      event: "attachment_ready",
+      data: { attachment: { id: "att1", name: "img.png", kind: "image", status: "ready", word_count: 5, tokens_estimate: 10 } },
+    },
+  });
+  assert.equal(byId.has("attProcessingNotice"), false);
+
+  // (c) 120s timeout marks processing chip failed and unblocks sending
+  onMsg!({
+    data: {
+      type: "attachmentUploaded",
+      attachment: { id: "att2", name: "slow.png", kind: "image", status: "processing" },
+    },
+  });
+  ctx.checkAttachmentTimeouts(Date.now() + 125000);
+  // Now clicking Send with empty prompt won't re-add attProcessingNotice because att2 is failed
+  sendEl.onclick();
+  assert.equal(byId.has("attProcessingNotice"), false);
 });
 
 

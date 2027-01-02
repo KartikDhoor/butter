@@ -2175,13 +2175,42 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       return s === 'processing' || s === 'uploading' || s.indexOf('reading') === 0 || s.indexOf('extracting') === 0 || s.indexOf('first ocr') === 0;
     }
 
+    function showAttachmentProcessingNotice() {
+      let warn = document.getElementById('attProcessingNotice');
+      if (!warn) {
+        warn = document.createElement('div');
+        warn.id = 'attProcessingNotice';
+        warn.className = 'notice';
+        log.appendChild(warn);
+      }
+      warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+      scrollToBottomIfPinned(true);
+    }
+
+    function checkAttachmentTimeouts(nowMs) {
+      const now = nowMs || Date.now();
+      for (const a of attachedIds) {
+        if (isAttachmentProcessing(a)) {
+          const last = a._lastProgressAt || a._startedAt || now;
+          if (now - last > 120000) {
+            a.status = 'failed';
+            a.error = 'timed out';
+          }
+        }
+      }
+    }
+
     function ensureAttElapsedTimer() {
       const anyProc = attachedIds.some(isAttachmentProcessing);
       if (anyProc && !attElapsedTimer) {
         attElapsedTimer = setInterval(() => {
+          checkAttachmentTimeouts(Date.now());
           if (!attachedIds.some(isAttachmentProcessing)) {
             clearInterval(attElapsedTimer);
             attElapsedTimer = null;
+            const n = document.getElementById('attProcessingNotice');
+            if (n) n.remove();
+            renderChips();
             return;
           }
           renderChips();
@@ -3006,11 +3035,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const p = promptEl.value.trim();
       if (!p) return;
       if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
+        showAttachmentProcessingNotice();
         return;
       }
       if (taskRunning) {
@@ -3032,14 +3057,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           scrollToBottomIfPinned(true);
           return;
         }
-      }
-      if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
-        return;
       }
       atMenu.classList.remove('open');
       planCopyParts = [];
@@ -3100,14 +3117,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         attachedFiles.push(item);
         renderChips();
       }
-      if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
-        return;
-      }
       atMenu.classList.remove('open');
       promptEl.focus();
     }
@@ -3125,15 +3134,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const before = promptEl.value.slice(0, pos);
       const m = before.match(/(^|\s)@([^\s@]*)$/);
       if (!m) {
-        if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
-        return;
-      }
-      atMenu.classList.remove('open');
+        atMenu.classList.remove('open');
         return;
       }
       const q = m[2];
@@ -3145,11 +3146,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
 
     document.getElementById('send').onclick = () => {
       if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
+        showAttachmentProcessingNotice();
         return;
       }
       if (taskRunning) {
@@ -3187,15 +3184,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         if (e.key === 'Escape') {
           e.preventDefault();
-          if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
-        return;
-      }
-      atMenu.classList.remove('open');
+          atMenu.classList.remove('open');
           return;
         }
       }
@@ -4124,15 +4113,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'files') {
         if (m.error) {
-          if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
-        return;
-      }
-      atMenu.classList.remove('open');
+          atMenu.classList.remove('open');
           return;
         }
         atMatches = Array.isArray(m.files) ? m.files : [];
@@ -4543,6 +4524,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const a = attachedIds.find((x) => x.id === m.data.id);
         if (a) {
           a.status = 'processing';
+          a._lastProgressAt = Date.now();
           a.stageText = m.data.stage || ('Processing ' + m.data.done + '/' + m.data.total);
           renderChips();
         }
@@ -4554,6 +4536,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           const prev = attachedIds[idx];
           attachedIds[idx] = { ...prev, ...a, _thumbUrl: prev._thumbUrl || a._thumbUrl || '' };
           renderChips();
+        }
+        if (!attachedIds.some(isAttachmentProcessing)) {
+          const n = document.getElementById('attProcessingNotice');
+          if (n) n.remove();
         }
         if (a.no_text_image) {
           const div = document.createElement('div');
