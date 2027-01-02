@@ -347,6 +347,45 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       } else if (msg.type === "refreshModels") {
         const res = await this.client.getModels();
         webviewView.webview.postMessage({ type: "models", models: res.models ?? [] });
+      } else if (msg.type === "listSkills") {
+        try {
+          const res = await this.client.getSkills();
+          webviewView.webview.postMessage({ type: "skills", skills: res.skills ?? [] });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "skills", skills: [], error: String(err) });
+        }
+      } else if (msg.type === "saveSkill" && typeof msg.name === "string") {
+        try {
+          const res = await this.client.saveSkill({
+            name: msg.name,
+            description: String(msg.description ?? ""),
+            instructions: String(msg.instructions ?? ""),
+            overwrite: Boolean(msg.overwrite),
+          });
+          webviewView.webview.postMessage({ type: "skills", skills: res.skills ?? [] });
+        } catch (err) {
+          const errStr = String(err);
+          const isConflict = errStr.includes("409") || errStr.toLowerCase().includes("already exists");
+          webviewView.webview.postMessage({
+            type: "skillsError",
+            error: errStr,
+            conflict: isConflict,
+          });
+        }
+      } else if (msg.type === "toggleSkill" && typeof msg.name === "string") {
+        try {
+          const res = await this.client.toggleSkill(msg.name, Boolean(msg.enabled));
+          webviewView.webview.postMessage({ type: "skills", skills: res.skills ?? [] });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "skillsError", error: String(err) });
+        }
+      } else if (msg.type === "deleteSkill" && typeof msg.name === "string") {
+        try {
+          const res = await this.client.deleteSkill(msg.name);
+          webviewView.webview.postMessage({ type: "skills", skills: res.skills ?? [] });
+        } catch (err) {
+          webviewView.webview.postMessage({ type: "skillsError", error: String(err) });
+        }
       } else if (msg.type === "listSessions") {
         try {
           const res = await this.client.getSessions();
@@ -551,7 +590,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   }
   .icon-btn svg { width: 14px; height: 14px; display: block; }
   .icon-btn:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel, #modesPanel {
+  #settingsPanel, #historyPanel, #cmdPanel, #rulesPanel, #skillsPanel, #modesPanel {
     display: none;
     padding: 12px;
     background: var(--vscode-sideBar-background);
@@ -562,7 +601,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     overflow-y: auto;
     overflow-x: hidden;
   }
-  #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open, #modesPanel.open { display: flex; }
+  #settingsPanel.open, #historyPanel.open, #cmdPanel.open, #rulesPanel.open, #skillsPanel.open, #modesPanel.open { display: flex; }
   .page-hdr {
     display: flex;
     align-items: center;
@@ -1350,6 +1389,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
   </div>
+  <div id="skillsPanel">
+    <div class="page-hdr">
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">Skills</strong>
+      <button class="btn btn-yes" id="newSkillBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
+    </div>
+    <div id="lastSkillsNote" class="rule-meta" style="display:none;"></div>
+    <div id="skillsError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
+    <div id="skillsList">Loading...</div>
+    <div id="skillEditor" class="rule-editor">
+      <input id="skillNameInput" type="text" placeholder="skill-name (a-z0-9-_)" />
+      <input id="skillDescInput" type="text" placeholder="Use when... (triggers / short description)" />
+      <textarea id="skillTextInput" rows="4" placeholder="Skill instructions markdown..."></textarea>
+      <div id="skillWarn" class="rule-meta" style="color:var(--vscode-editorWarning-foreground);display:none;"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span id="skillTokCount" class="rule-meta">0 est. tokens</span>
+        <div class="row">
+          <button class="btn btn-no" id="cancelSkillBtn" style="padding:3px 8px;">Cancel</button>
+          <button class="btn btn-yes" id="saveSkillBtn" style="padding:3px 8px;">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="settingsPanel">
     <div class="page-hdr">
       <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
@@ -1474,6 +1536,12 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const cmdPanel = document.getElementById('cmdPanel');
     const rulesPanel = document.getElementById('rulesPanel');
     const modesPanel = document.getElementById('modesPanel');
+    const skillsPanel = document.getElementById('skillsPanel');
+    const skillsList = document.getElementById('skillsList');
+    const skillEditor = document.getElementById('skillEditor');
+    const skillsError = document.getElementById('skillsError');
+    let lastUsedSkillsText = '';
+    let pendingSkillOverwrite = false;
     const modesList = document.getElementById('modesList');
     const modeEditor = document.getElementById('modeEditor');
     let modeIsNew = true;
@@ -1510,6 +1578,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const pageMap = [
       ['modesPanel', 'modesBtn'],
       ['rulesPanel', 'rulesBtn'],
+      ['skillsPanel', 'skillsBtn'],
       ['cmdPanel', 'cmdBtn'],
       ['historyPanel', 'historyBtn'],
       ['settingsPanel', 'settingsBtn']
@@ -1569,6 +1638,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const drawerTabs = [
       ['modesPanel', 'Modes'],
       ['rulesPanel', 'Rules'],
+      ['skillsPanel', 'Skills'],
       ['cmdPanel', 'Tools'],
       ['historyPanel', 'History'],
       ['settingsPanel', 'Settings'],
@@ -1587,7 +1657,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           tb.style.cssText = 'padding:2px 7px;font-size:11px;';
           tb.textContent = tlbl;
           tb.onclick = () => {
-            if (activePageId !== tid) showPage(tid);
+            if (activePageId !== tid) {
+              showPage(tid);
+              if (tid === 'skillsPanel') vscode.postMessage({ type: 'listSkills' });
+              if (tid === 'rulesPanel') vscode.postMessage({ type: 'listRules' });
+              if (tid === 'modesPanel') vscode.postMessage({ type: 'listModes' });
+              if (tid === 'cmdPanel') vscode.postMessage({ type: 'listTools' });
+              if (tid === 'historyPanel') vscode.postMessage({ type: 'listSessions' });
+              if (tid === 'settingsPanel') vscode.postMessage({ type: 'getSettings' });
+            }
           };
           bar.appendChild(tb);
         }
@@ -2692,6 +2770,52 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         vscode.postMessage({ type: 'listModes' });
       }
     };
+    if (document.getElementById('newSkillBtn')) {
+      document.getElementById('newSkillBtn').onclick = () => {
+        pendingSkillOverwrite = false;
+        if (skillsError) skillsError.style.display = 'none';
+        document.getElementById('skillNameInput').value = '';
+        document.getElementById('skillNameInput').disabled = false;
+        document.getElementById('skillDescInput').value = '';
+        document.getElementById('skillTextInput').value = '';
+        document.getElementById('skillTokCount').textContent = '0 est. tokens';
+        document.getElementById('skillWarn').style.display = 'none';
+        if (skillEditor) skillEditor.classList.add('open');
+      };
+      document.getElementById('cancelSkillBtn').onclick = () => {
+        pendingSkillOverwrite = false;
+        if (skillEditor) skillEditor.classList.remove('open');
+      };
+      document.getElementById('skillTextInput').oninput = () => {
+        const txt = document.getElementById('skillTextInput').value || '';
+        const est = Math.ceil(txt.length / 3.5);
+        document.getElementById('skillTokCount').textContent = est + ' est. tokens';
+        const ctxSel = document.getElementById('ctxWinSelect');
+        const win = parseInt((ctxSel && ctxSel.value) || '8192', 10);
+        const warnEl = document.getElementById('skillWarn');
+        if (warnEl) {
+          if (est > Math.floor(win * 0.1)) {
+            warnEl.textContent = 'Warning: large skill for ' + win + ' token window (keep <= ' + Math.floor(win * 0.1) + ' tok).';
+            warnEl.style.display = 'block';
+          } else {
+            warnEl.style.display = 'none';
+          }
+        }
+      };
+      document.getElementById('saveSkillBtn').onclick = () => {
+        const name = (document.getElementById('skillNameInput').value || '').trim();
+        const desc = (document.getElementById('skillDescInput').value || '').trim();
+        const instr = (document.getElementById('skillTextInput').value || '').trim();
+        if (skillsError) skillsError.style.display = 'none';
+        vscode.postMessage({
+          type: 'saveSkill',
+          name,
+          description: desc,
+          instructions: instr,
+          overwrite: pendingSkillOverwrite,
+        });
+      };
+    }
     document.getElementById('newModeBtn').onclick = () => {
       modeIsNew = true;
       document.getElementById('modeIdInput').value = '';
@@ -3301,6 +3425,89 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         ruleEditor.classList.add('open');
         return;
       }
+      if (m.type === 'skills' && Array.isArray(m.skills)) {
+        if (skillsError) skillsError.style.display = 'none';
+        pendingSkillOverwrite = false;
+        if (skillEditor) skillEditor.classList.remove('open');
+        const lastNote = document.getElementById('lastSkillsNote');
+        if (lastNote) {
+          if (lastUsedSkillsText) {
+            lastNote.textContent = 'Used in last prompt: ' + lastUsedSkillsText;
+            lastNote.style.display = 'block';
+          } else {
+            lastNote.style.display = 'none';
+          }
+        }
+        if (skillsList) {
+          skillsList.innerHTML = '';
+          for (const sk of m.skills) {
+            const row = document.createElement('div');
+            row.className = 'rule-row';
+            row.style.cssText = 'align-items:flex-start;gap:6px;';
+            const left = document.createElement('label');
+            left.style.cssText = 'display:flex;align-items:flex-start;gap:6px;flex:1;min-width:0;cursor:pointer;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = sk.enabled !== false;
+            cb.onchange = () => vscode.postMessage({ type: 'toggleSkill', name: sk.name, enabled: cb.checked });
+            const info = document.createElement('div');
+            info.style.cssText = 'white-space:normal;word-break:break-word;';
+            const tok = sk.tier === 'full' ? (sk.full_tokens || 0) : (sk.compact_tokens || 0);
+            info.textContent = sk.name + ' [' + sk.source + '] (' + tok + ' tok)' + (sk.description ? ' — ' + sk.description : '');
+            left.appendChild(cb);
+            left.appendChild(info);
+            row.appendChild(left);
+            if (sk.source === 'workspace') {
+              const acts = document.createElement('div');
+              acts.className = 'row';
+              const ed = document.createElement('button');
+              ed.className = 'btn btn-no';
+              ed.style.padding = '2px 6px';
+              ed.textContent = 'Edit';
+              ed.onclick = () => {
+                pendingSkillOverwrite = true;
+                document.getElementById('skillNameInput').value = sk.name;
+                document.getElementById('skillNameInput').disabled = true;
+                document.getElementById('skillDescInput').value = sk.description || '';
+                document.getElementById('skillTextInput').value = sk.instructions || '';
+                document.getElementById('skillTokCount').textContent = (sk.full_tokens || 0) + ' est. tokens';
+                if (skillEditor) skillEditor.classList.add('open');
+              };
+              const rm = document.createElement('button');
+              rm.className = 'btn btn-no';
+              rm.style.padding = '2px 6px';
+              rm.textContent = 'Del';
+              let armed = false;
+              rm.onclick = () => {
+                if (!armed) {
+                  armed = true;
+                  rm.textContent = 'Confirm?';
+                  setTimeout(() => { armed = false; rm.textContent = 'Del'; }, 4000);
+                  return;
+                }
+                vscode.postMessage({ type: 'deleteSkill', name: sk.name });
+              };
+              acts.appendChild(ed);
+              acts.appendChild(rm);
+              row.appendChild(acts);
+            }
+            skillsList.appendChild(row);
+          }
+        }
+        return;
+      }
+      if (m.type === 'skillsError') {
+        if (skillsError) {
+          skillsError.textContent = m.error || 'Skill error';
+          skillsError.style.display = 'block';
+        }
+        if (m.conflict) {
+          pendingSkillOverwrite = true;
+          const saveBtn = document.getElementById('saveSkillBtn');
+          if (saveBtn) saveBtn.textContent = 'Overwrite';
+        }
+        return;
+      }
       if (m.type === 'rules' && m.data) {
         const rows = Array.isArray(m.data.rules) ? m.data.rules : [];
         const appliedList = Array.isArray(m.data.rules_applied) ? m.data.rules_applied : [];
@@ -3502,6 +3709,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.event === 'context_notice' && m.data.message) {
         const msgStr = String(m.data.message);
+        if (msgStr.indexOf('[skills] ') === 0) {
+          lastUsedSkillsText = msgStr.slice('[skills] '.length);
+        }
         if ((msgStr.indexOf('[plan] ') === 0 || msgStr.indexOf('[research] ') === 0) && (msgStr.indexOf('steps queued') >= 0 || msgStr.indexOf('Step ') >= 0)) {
           return;
         }

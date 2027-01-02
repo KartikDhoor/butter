@@ -165,6 +165,27 @@ export class ButterServeClient {
     return this.requestJson("POST", "/rules", rule);
   }
 
+  getSkills(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/skills");
+  }
+
+  saveSkill(skill: {
+    name: string;
+    description: string;
+    instructions: string;
+    overwrite?: boolean;
+  }): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/skills", skill);
+  }
+
+  toggleSkill(name: string, enabled: boolean): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/skills/toggle", { name, enabled });
+  }
+
+  deleteSkill(name: string): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/skills/delete", { name });
+  }
+
   updateRule(
     name: string,
     rule: { text: string; enabled: boolean; priority: number }

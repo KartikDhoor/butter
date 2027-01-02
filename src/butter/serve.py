@@ -431,9 +431,11 @@ class ServeState:
                     "description": sk.description,
                     "triggers": list(sk.triggers),
                     "source": sk.source,
+                    "enabled": sk.enabled,
                     "tier": tier,
                     "compact_tokens": estimate_tokens(sk.compact),
                     "full_tokens": estimate_tokens(sk.full),
+                    "instructions": sk.full,
                 }
             )
         return out
@@ -1588,6 +1590,63 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 mstore = MarkdownMemoryStore(state.agent.workspace_root)
                 ok_del = mstore.delete(fid)
                 self._send_json(HTTPStatus.OK, {"ok": bool(ok_del)})
+                return
+            if self.path == "/skills":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                from butter.skills.loader import save_workspace_skill
+
+                name = str(body.get("name", "")).strip()
+                desc = str(body.get("description", "")).strip()
+                instr = str(body.get("instructions", "")).strip()
+                overwrite = bool(body.get("overwrite", False))
+                try:
+                    save_workspace_skill(
+                        ws, name=name, description=desc, instructions=instr, overwrite=overwrite
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "skills": state.list_skills()})
+                except FileExistsError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path == "/skills/toggle":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                from butter.skills.loader import set_skill_enabled
+
+                name = str(body.get("name", "")).strip()
+                enabled = bool(body.get("enabled", True))
+                try:
+                    res = set_skill_enabled(ws, name, enabled)
+                    self._send_json(
+                        HTTPStatus.OK, {"ok": True, **res, "skills": state.list_skills()}
+                    )
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path == "/skills/delete":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                from butter.skills.loader import delete_workspace_skill
+
+                name = str(body.get("name", "")).strip()
+                try:
+                    ok = delete_workspace_skill(ws, name)
+                    if not ok:
+                        self._send_json(
+                            HTTPStatus.NOT_FOUND, {"error": f"Workspace skill '{name}' not found."}
+                        )
+                        return
+                    self._send_json(HTTPStatus.OK, {"ok": True, "skills": state.list_skills()})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             if self.path == "/rules":
                 try:

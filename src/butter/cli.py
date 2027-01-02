@@ -2165,8 +2165,62 @@ def _run_interactive_chat_impl(
         if not cleaned:
             print("Tip: add a rule with `/rule <text>` or `/rules add <name> | <text>`.")
 
-    def _cmd_skills(_arg: str) -> None:
-        from butter.skills.loader import load_skills, select_skills_for_prompt
+    def _cmd_skills(arg: str) -> None:
+        from butter.skills.loader import (
+            delete_workspace_skill,
+            load_skills,
+            save_workspace_skill,
+            select_skills_for_prompt,
+            set_skill_enabled,
+        )
+
+        cleaned = arg.strip()
+        parts = cleaned.split(None, 1) if cleaned else []
+        sub = parts[0].lower() if parts else "list"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        if sub == "add":
+            segs = [s.strip() for s in rest.split("|", 2)]
+            if len(segs) < 3 or not all(segs):
+                print("[skills] Usage: /skills add <name> | <description> | <text>")
+                return
+            try:
+                p = save_workspace_skill(
+                    agent.workspace_root,
+                    name=segs[0],
+                    description=segs[1],
+                    instructions=segs[2],
+                )
+                print(f"[skills] Saved '{segs[0]}' to {p}")
+            except Exception as exc:
+                print(f"[skills] Error: {exc}")
+            return
+
+        if sub in ("on", "off"):
+            if not rest:
+                print(f"[skills] Usage: /skills {sub} <name>")
+                return
+            try:
+                set_skill_enabled(agent.workspace_root, rest, sub == "on")
+                print(f"[skills] '{rest}' turned {sub}.")
+            except Exception as exc:
+                print(f"[skills] Error: {exc}")
+            return
+
+        if sub in ("remove", "rm", "delete"):
+            if not rest:
+                print("[skills] Usage: /skills remove <name>")
+                return
+            try:
+                ok = delete_workspace_skill(agent.workspace_root, rest)
+                print(
+                    f"[skills] Removed '{rest}'."
+                    if ok
+                    else f"[skills] Workspace skill '{rest}' not found."
+                )
+            except Exception as exc:
+                print(f"[skills] Error: {exc}")
+            return
 
         skills = load_skills(agent.workspace_root)
         if not skills:
@@ -2179,9 +2233,15 @@ def _run_interactive_chat_impl(
         print(f"[skills] {len(skills)} skill(s) (window={win} tok):")
         meta_map = {m["name"]: m for m in meta}
         for sk in skills:
+            state_tag = "on" if sk.enabled else "off"
             info = meta_map.get(sk.name)
-            tier_str = f"{info['tier']}, {info['tokens']} tok" if info else "over-budget"
-            print(f"  - [{sk.source}] {sk.name} ({tier_str}) triggers={list(sk.triggers)}")
+            tier_str = (
+                f"{info['tier']}, {info['tokens']} tok" if info else "disabled/over-budget"
+            )
+            print(
+                f"  - [{state_tag}] [{sk.source}] {sk.name} ({tier_str}) "
+                f"triggers={list(sk.triggers)}"
+            )
 
     def _cmd_editor(_arg: str) -> None:
         handle_editor_command(active_rules, agent.workspace_root)

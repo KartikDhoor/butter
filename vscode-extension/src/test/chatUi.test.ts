@@ -135,6 +135,18 @@ test("Block A: new chat busy confirm, saved toast with undo, and back from histo
   assert.ok(html.includes("goBack()"));
 });
 
+test("Block B: skills panel, new skill form, token warning, toggle, and last-used note", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes('id="skillsPanel"'));
+  assert.ok(html.includes('id="newSkillBtn"'));
+  assert.ok(html.includes('id="skillNameInput"'));
+  assert.ok(html.includes('id="skillDescInput"'));
+  assert.ok(html.includes('id="skillTextInput"'));
+  assert.ok(html.includes("Used in last prompt:"));
+  assert.ok(html.includes("toggleSkill"));
+  assert.ok(html.includes("deleteSkill"));
+});
+
 
 
 

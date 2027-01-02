@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from butter.agent.prompts import estimate_tokens
+from butter.permissions import WorkspaceGuard
 from butter.rules.loader import parse_front_matter
 
 _HASH_RE = re.compile(r"^<!--\s*source_hash:\s*([a-f0-9]+)\s*-->", re.I)
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent / "defaults"
 
 
@@ -24,9 +28,98 @@ class Skill:
     triggers: tuple[str, ...]
     compact: str
     full: str
-    source: str  # "workspace" | "global"
+    source: str  # "workspace" | "global" | "builtin"
     source_path: Path
     source_hash: str
+    enabled: bool = True
+
+
+def validate_skill_name(name: str) -> str:
+    """Validate a skill slug (a-z0-9-_, no path separators or traversal)."""
+    cleaned = name.strip()
+    if not _SKILL_NAME_RE.match(cleaned):
+        raise ValueError(
+            "Invalid skill name. Use 1-64 lowercase letters, digits, '-' or '_' "
+            "starting with a letter or digit."
+        )
+    return cleaned
+
+
+def _skills_state_path(workspace_root: Path) -> Path:
+    return workspace_root / ".butter" / "skills_state.json"
+
+
+def load_disabled_skills(workspace_root: Path | None) -> set[str]:
+    """Return set of disabled skill names from ``<workspace>/.butter/skills_state.json``."""
+    if workspace_root is None:
+        return set()
+    p = _skills_state_path(workspace_root)
+    if not p.is_file():
+        return set()
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        disabled = data.get("disabled", [])
+        if isinstance(disabled, list):
+            return {str(x).strip().lower() for x in disabled if str(x).strip()}
+    except (OSError, json.JSONDecodeError, TypeError):
+        pass
+    return set()
+
+
+def set_skill_enabled(workspace_root: Path, name: str, enabled: bool) -> dict[str, Any]:
+    """Persist per-workspace on/off state for a skill (workspace or built-in)."""
+    slug = validate_skill_name(name)
+    disabled = load_disabled_skills(workspace_root)
+    if enabled:
+        disabled.discard(slug)
+    else:
+        disabled.add(slug)
+    p = _skills_state_path(workspace_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"disabled": sorted(disabled)}, indent=2), encoding="utf-8")
+    return {"name": slug, "enabled": enabled}
+
+
+def save_workspace_skill(
+    workspace_root: Path,
+    *,
+    name: str,
+    description: str,
+    instructions: str,
+    overwrite: bool = False,
+) -> Path:
+    """Validate and save a workspace skill under ``<workspace>/.butter/skills/<name>/SKILL.md``."""
+    slug = validate_skill_name(name)
+    desc = " ".join(description.strip().splitlines()).strip()
+    body = instructions.strip()
+    if not desc:
+        raise ValueError("Skill description is required.")
+    if not body:
+        raise ValueError("Skill instructions cannot be empty.")
+    guard = WorkspaceGuard(workspace_root)
+    target = guard.resolve_inside(f".butter/skills/{slug}/SKILL.md")
+    if target.exists() and not overwrite:
+        raise FileExistsError(f"Skill '{slug}' already exists. Confirm overwrite to replace it.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    compact = distill_compact(body, max_tokens=200)
+    md = (
+        f"---\nname: {slug}\ndescription: {desc}\n---\n\n"
+        f"## compact\n{compact}\n\n"
+        f"## full\n{body}\n"
+    )
+    target.write_text(md, encoding="utf-8")
+    return target
+
+
+def delete_workspace_skill(workspace_root: Path, name: str) -> bool:
+    """Delete a workspace skill directory from ``<workspace>/.butter/skills/<name>``."""
+    slug = validate_skill_name(name)
+    guard = WorkspaceGuard(workspace_root)
+    target_dir = guard.resolve_inside(f".butter/skills/{slug}")
+    if not target_dir.is_dir():
+        return False
+    shutil.rmtree(target_dir, ignore_errors=True)
+    return True
 
 
 def _split_tiers(body: str) -> tuple[str, str]:
@@ -163,7 +256,24 @@ def load_skills(
                 sk = _parse_skill_file(skill_md, "workspace")
                 if sk is not None:
                     merged[sk.name] = sk
-    return sorted(merged.values(), key=lambda s: s.name.lower())
+    disabled = load_disabled_skills(workspace_root)
+    out: list[Skill] = []
+    for sk in sorted(merged.values(), key=lambda s: s.name.lower()):
+        is_on = sk.name.lower() not in disabled
+        out.append(
+            Skill(
+                name=sk.name,
+                description=sk.description,
+                triggers=sk.triggers,
+                compact=sk.compact,
+                full=sk.full,
+                source=sk.source,
+                source_path=sk.source_path,
+                source_hash=sk.source_hash,
+                enabled=is_on,
+            )
+        )
+    return out
 
 
 def select_skills_for_prompt(
@@ -177,6 +287,8 @@ def select_skills_for_prompt(
     low = prompt.lower()
     matched: list[tuple[int, Skill]] = []
     for sk in skills:
+        if not sk.enabled:
+            continue
         if sk.name.lower() in low:
             matched.append((0, sk))
             continue
