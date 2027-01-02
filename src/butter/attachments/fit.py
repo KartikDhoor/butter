@@ -248,8 +248,15 @@ def fit_attachments_to_context(
         except FileNotFoundError:
             full_text = store.read_digest(att.id)
 
-        if att.kind == "image" and not full_text.strip():
-            full_text = "Image attached but no text could be read"
+        if att.kind == "image":
+            if not full_text.strip():
+                full_text = "Image attached but no text could be read"
+            else:
+                full_text = (
+                    f"[OCR text extracted from image '{att.name}'. "
+                    "Use this text to answer the user's question about the image:]\n"
+                    + full_text
+                )
 
         if mode == "inline":
             wrapped = wrap_attachment_content(

@@ -990,10 +990,17 @@ class ServeState:
         if not blocks:
             return prompt, warnings
         ctx_block = "<attached_files>\n" + "\n\n".join(blocks) + "\n</attached_files>"
-        tool_hint = (
-            "Use workspace tools (edit_file, write_file, read_file, run_command) directly; "
-            "do NOT print raw tool-call JSON in text."
-        )
+        has_images = any(a.kind == "image" for a in stored_atts)
+        if has_images:
+            tool_hint = (
+                "The attached image(s) have already been read with OCR above. "
+                "Answer the user's question using that extracted text."
+            )
+        else:
+            tool_hint = (
+                "Use workspace tools (edit_file, write_file, read_file, run_command) directly; "
+                "do NOT print raw tool-call JSON in text."
+            )
         return f"{ctx_block}\n\nTask: {prompt}\n\n{tool_hint}", warnings
 
     def _prompt_via_event_bus(self, req: NeedsAsk) -> PromptChoice:
