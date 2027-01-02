@@ -76,6 +76,7 @@ class AgentConfig:
     compaction_trigger_ratio: float | None = DEFAULT_COMPACTION_TRIGGER_RATIO
     compaction_keep_turns: int = DEFAULT_COMPACTION_KEEP_TURNS
     short_descriptions: bool = True
+    mcp_tools_enabled_for_session: bool = False
     preset_name: str = "qwen2.5-coder:3b"
     system_prompt_override: str | None = None
     retry_max_retries: int = 3
@@ -427,6 +428,25 @@ class Agent:
                 t
                 for t in tools
                 if getattr(t, "name", "") not in ("write_file", "edit_file", "run_command")
+            ]
+        # Block 13H: hide MCP tools on <= 8k windows unless enabled or keyword-matched (top-3)
+        mcp_tools = [t for t in tools if getattr(t, "name", "").startswith("mcp__")]
+        if (
+            mcp_tools
+            and self.config.context_window_tokens <= 8192
+            and not self.config.mcp_tools_enabled_for_session
+        ):
+            from butter.mcp.presets import select_top_mcp_tools
+
+            kept_mcp = {
+                getattr(t, "name", "")
+                for t in select_top_mcp_tools(mcp_tools, user_prompt, top_k=3)
+            }
+            tools = [
+                t
+                for t in tools
+                if not getattr(t, "name", "").startswith("mcp__")
+                or getattr(t, "name", "") in kept_mcp
             ]
         return tools
 

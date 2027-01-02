@@ -249,3 +249,21 @@ Plan spec: `docs/plan/BUTTER_Part9_Phase9_Optional.md` (optional post-v1.1.0 roa
 - [ ] Web search through SearXNG works on the 7B within the web token budget; falls back cleanly when down; MCP path equivalent.
 - [ ] 12 web/MCP adversarial tests green; MCP network tools never auto-allowed.
 - [ ] README planner guide, privacy statement, and matrices published.
+
+---
+
+## Phase 13: Attachments & OCR, Fit-to-Context, Search & MCP, VS Code Panels, Rules/Skills Audit & Cloud-Safe Tiers (Blocks 13A–13K, Part 13)
+Plan spec: `docs/plan/BUTTER_Part13_Attachments_Context_Search_MCP_UI.md` (lettered blocks `13A`–`13K`, implemented one block at a time; small local models 1.5B–7B priority while keeping cloud/larger profiles byte-identical when unused).
+
+- [x] **Block 13A (2027-01-02):** Carry-over fixes from live runs — server as single source of truth for VS Code active model (`connecting...`, `webviewReady` sync, `provider_heartbeat` mismatch warning), read-only question nudge, named-file mismatch `Note:`, `Actions:` trailing `;` polish, Ollama `num_ctx`/`keep_alive`/prefix-cache check, context meter fix (exclude `Output reserve` from `used_tokens` + full zone breakdown), lean `<= 6144` tier (`1,181 < 1,200` fixed tokens with cloud golden test), and `UNTRUSTED_CONTENT` injection guard on nudges
+- [x] **Block 13B (2027-01-02):** Attachment model and store (`src/butter/attachments/`: `models.py`, `policy.py`, `store.py`, `ModelProfile` capability flags, untrusted wrapping, audit logging, 6 tests)
+- [x] **Block 13C (2027-01-02):** Extractors (`src/butter/attachments/`: `extractors.py`, `ocr.py`, `vision.py`, `chunker.py`, `pyproject.toml` `[docs]`/`[ocr]`/`[search]` extras, 11 tests)
+- [x] **Block 13D (2027-01-02):** Fit-to-Context engine (`src/butter/attachments/fit.py`, `src/butter/tools/read_attachment.py`, BM25 retrieval, map-reduce digest + cache + cancel, iterative refit, compaction omission, 3 new tests)
+- [x] **Block 13E (2027-01-02):** UI and CLI parity for attachments (`serve.py` `/attachments` & `/attachments/upload` & `/attachments/delete`, `cli.py` `--attach-file` & `/attach`/`/attachments`/`/detach`, `chatView.ts` paperclip + drag-drop + paste + chips, 21 extension + 2 Python parity tests)
+- [x] **Block 13F (2027-01-02):** Rules and Skills audit for small models (`butter doctor context`, 3 built-in small skills `<120` tok, conditional feature rules, window/priority audit & token table, 4 tests)
+- [x] **Block 13G (2027-01-02):** Web search (`DdgsBackend`, `FallbackSearchBackend` with 5-min circuit breaker & domain blocklist, `SearchCache` 24h SQLite cache, managed Docker SearXNG `start|stop|status|doctor`, 5 tests)
+- [x] **Block 13H (2027-01-02):** MCP without token bloat (`src/butter/mcp/presets.py`, `butter mcp add|list|remove`, `<=8k` hiding + BM25 top-3 selection in `loop.py`, 2 tests)
+- [x] **Block 13I (2027-01-02):** VS Code panels redesign audit & backend (`docs/plan/BUTTER_Part13_Panel_Redesign_Proposal.md`, `serve.py` `GET /integrations`; visual drawer deferred until panel screenshots are shared)
+- [x] **Block 13J (2027-01-02):** Cloud and bigger models (`PROVIDER_CAPABILITY_TABLE` in `profiles.py`, `src/butter/attachments/native.py` Claude/Gemini blocks + cost confirm, golden cloud payload & model-switch tests, 2 tests)
+- [x] **Block 13K (2027-01-02):** Quality gates, docs, release (`docs/live-test-part13.md`, `load_feature_kill_switches` in `policy.py`, full Part 13 test suite + ruff + mypy + VSIX build)
+

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import secrets
+import shutil
+import subprocess
 import time
 import tomllib
 from datetime import date
@@ -179,4 +182,107 @@ def test_searxng_instance(
             "engines": engines,
             "count": len(hits),
         },
+    )
+
+
+def _search_state_path(butter_home: Path | None = None) -> Path:
+    home = butter_home if butter_home is not None else (Path.home() / ".butter")
+    return home / "search_state.json"
+
+
+def _save_search_state(state: dict[str, Any], butter_home: Path | None = None) -> None:
+    p = _search_state_path(butter_home)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def managed_searxng_status(
+    *,
+    url: str = DEFAULT_SEARXNG_URL,
+    butter_home: Path | None = None,
+) -> dict[str, Any]:
+    """Return current managed SearXNG status, config path, and Docker availability."""
+    home = butter_home if butter_home is not None else (Path.home() / ".butter")
+    state_p = _search_state_path(home)
+    saved: dict[str, Any] = {}
+    if state_p.is_file():
+        try:
+            saved = json.loads(state_p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            saved = {}
+    docker_exe = shutil.which("docker")
+    cfg_file = home / "searxng" / "settings.yml"
+    return {
+        "docker_available": docker_exe is not None,
+        "config_path": str(cfg_file),
+        "config_exists": cfg_file.is_file(),
+        "url": url,
+        "status": str(saved.get("status", "stopped")),
+        "container": str(saved.get("container", "butter-searxng")),
+    }
+
+
+def start_managed_searxng(
+    *,
+    butter_home: Path | None = None,
+    port: int = 8888,
+) -> tuple[bool, str]:
+    """Start local Docker SearXNG bound to 127.0.0.1 with JSON enabled."""
+    home = butter_home if butter_home is not None else (Path.home() / ".butter")
+    docker_exe = shutil.which("docker")
+    if not docker_exe:
+        return (
+            False,
+            "Docker not found. Use built-in 'ddgs' (pip install butter-agent[search]) "
+            "or install Docker Desktop for managed SearXNG.",
+        )
+    cfg_dir = home / "searxng"
+    write_searxng_config(cfg_dir)
+    cname = "butter-searxng"
+    cmd = [
+        docker_exe,
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        cname,
+        "-p",
+        f"127.0.0.1:{port}:8080",
+        "-v",
+        f"{cfg_dir}:/etc/searxng:ro",
+        "searxng/searxng:latest",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "docker run failed").strip()
+        return False, f"Failed to start SearXNG: {err}"
+    _save_search_state(
+        {"status": "running", "container": cname, "port": port, "updated_at": time.time()},
+        home,
+    )
+    return True, f"Started SearXNG at http://127.0.0.1:{port} (container: {cname})."
+
+
+def stop_managed_searxng(*, butter_home: Path | None = None) -> tuple[bool, str]:
+    """Stop the managed SearXNG Docker container."""
+    home = butter_home if butter_home is not None else (Path.home() / ".butter")
+    docker_exe = shutil.which("docker")
+    cname = "butter-searxng"
+    if docker_exe:
+        subprocess.run([docker_exe, "stop", cname], capture_output=True, text=True, timeout=15)
+    _save_search_state(
+        {"status": "stopped", "container": cname, "updated_at": time.time()},
+        home,
+    )
+    return True, "Stopped managed SearXNG."
+
+
+def searxng_doctor(*, url: str = DEFAULT_SEARXNG_URL, butter_home: Path | None = None) -> str:
+    """Return a concise diagnostic summary for SearXNG and ddgs fallback."""
+    st = managed_searxng_status(url=url, butter_home=butter_home)
+    ok, msg, _ = test_searxng_instance(url)
+    return (
+        f"SearXNG status: {'reachable' if ok else 'unreachable'} ({msg})\n"
+        f"Docker: {'available' if st['docker_available'] else 'not found'} | "
+        f"Config: {st['config_path']} ({'present' if st['config_exists'] else 'missing'})"
     )

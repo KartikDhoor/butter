@@ -106,9 +106,27 @@ export class ButterServeClient {
 
   sendTask(
     prompt: string,
-    attachments?: Array<{ path: string }>
+    attachments?: Array<{ path?: string; id?: string }>
   ): Promise<Record<string, unknown>> {
     return this.requestJson("POST", "/task", attachments && attachments.length > 0 ? { prompt, attachments } : { prompt });
+  }
+
+  listAttachments(): Promise<{ attachments?: Array<Record<string, unknown>> }> {
+    return this.requestJson("GET", "/attachments") as Promise<{
+      attachments?: Array<Record<string, unknown>>;
+    }>;
+  }
+
+  uploadAttachment(
+    name: string,
+    contentBase64: string,
+    source: string
+  ): Promise<{ ok?: boolean; attachment?: Record<string, unknown>; error?: string }> {
+    return this.requestJson("POST", "/attachments/upload", {
+      name,
+      content_base64: contentBase64,
+      source,
+    }) as Promise<{ ok?: boolean; attachment?: Record<string, unknown>; error?: string }>;
   }
 
   sendPermission(id: string, choice: "y" | "n" | "a" | "x"): Promise<Record<string, unknown>> {

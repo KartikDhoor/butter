@@ -425,6 +425,8 @@ def _format_middle_transcript(middle: Sequence[Message]) -> str:
             else:
                 snippet = msg.content.replace("\n", " ")[:180]
             lines.append(f"[tool:{msg.tool_name or 'tool'}] {snippet}")
+        elif msg.meta.get("attachment"):
+            lines.append(f"[{msg.role}] [attachment content omitted; see Pinned attachments]")
         else:
             snippet = msg.content.replace("\n", " ")[:300]
             lines.append(f"[{msg.role}] {snippet}")

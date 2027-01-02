@@ -260,6 +260,14 @@ def create_parser() -> argparse.ArgumentParser:
         help="Attach selected editor text as context for the task or first prompt.",
     )
     parser.add_argument(
+        "--attach-file",
+        nargs="+",
+        dest="attach_files",
+        default=None,
+        metavar="FILE",
+        help="Attach one or more files (text, code, PDF, DOCX, XLSX, image) via attachment store.",
+    )
+    parser.add_argument(
         "--rebuild",
         action="store_true",
         default=False,
@@ -2604,6 +2612,76 @@ def _run_interactive_chat_impl(
         else:
             print("[context] Nothing to compact yet.")
 
+    session_attachments: list[str] = []
+
+    def _cmd_attach(arg: str) -> None:
+        import shlex
+
+        raw_arg = arg.strip()
+        if not raw_arg:
+            print("[attach] Usage: /attach <path>...")
+            return
+        try:
+            paths = shlex.split(raw_arg, posix=(os.name != "nt"))
+        except ValueError:
+            paths = raw_arg.split()
+        from butter.attachments.extractors import extract_attachment
+        from butter.attachments.store import AttachmentStore
+
+        store = AttachmentStore(agent.workspace_root)
+        audit = getattr(agent, "audit_logger", None)
+        for p in paths:
+            try:
+                att = store.add_file(p, source="cli", audit_logger=audit)
+                ready = extract_attachment(
+                    store,
+                    att.id,
+                    on_progress=lambda d, t, st: print(
+                        f"[attach] {att.name}: {st} ({d}/{t})", flush=True
+                    ),
+                )
+                if ready.id not in session_attachments:
+                    session_attachments.append(ready.id)
+                print(
+                    f"[attach] {ready.id} ({ready.kind}) {ready.name} — "
+                    f"~{ready.tokens_estimate} tok [{ready.status}]"
+                )
+                for w in ready.warnings:
+                    print(f"[attach] warning: {w}")
+            except KeyboardInterrupt:
+                print("[attach] Cancelled.")
+                return
+            except Exception as exc:
+                print(f"[attach] Error '{p}': {exc}")
+
+    def _cmd_attachments(_arg: str) -> None:
+        from butter.attachments.store import AttachmentStore
+
+        items = AttachmentStore(agent.workspace_root).list_attachments()
+        if not items:
+            print("[attachments] None stored in this workspace.")
+            return
+        for a in items:
+            active_tag = " [queued]" if a.id in session_attachments else ""
+            print(
+                f"  - {a.id}  {a.kind:<5}  {a.name}  ~{a.tokens_estimate} tok  "
+                f"({a.status}){active_tag}"
+            )
+
+    def _cmd_detach(arg: str) -> None:
+        target = arg.strip().lower()
+        if not target:
+            print("[detach] Usage: /detach <id>")
+            return
+        if target in session_attachments:
+            session_attachments.remove(target)
+        from butter.attachments.store import AttachmentStore
+
+        deleted = AttachmentStore(agent.workspace_root).delete(
+            target, audit_logger=getattr(agent, "audit_logger", None)
+        )
+        print(f"[detach] Removed '{target}'." if deleted else f"[detach] '{target}' not found.")
+
     def _cmd_clear(_arg: str) -> None:
         nonlocal live, session_id
         new_id = store.create_session_id()
@@ -2910,6 +2988,15 @@ def _run_interactive_chat_impl(
         "/ctx", "/ctx <tokens>", "Set context window tokens (e.g. /ctx 16384)", _cmd_context
     )
     slash_registry.register("/compact", "/compact", "Compact conversation history", _cmd_compact)
+    slash_registry.register(
+        "/attach", "/attach <path>...", "Attach files to the next prompt", _cmd_attach
+    )
+    slash_registry.register(
+        "/attachments", "/attachments", "List stored workspace attachments", _cmd_attachments
+    )
+    slash_registry.register(
+        "/detach", "/detach <id>", "Detach and remove an attachment", _cmd_detach
+    )
     slash_registry.register("/clear", "/clear", "Start a fresh session", _cmd_clear)
     slash_registry.register("/resume", "/resume <id>", "Resume a saved session by ID", _cmd_resume)
     slash_registry.register("/sessions", "/sessions", "List saved sessions", _cmd_sessions)
@@ -3161,6 +3248,30 @@ def _run_interactive_chat_impl(
                             changed_in_turn.append(fp)
 
             unsub_chg = agent.event_bus.subscribe(_collect_changed)
+            if session_attachments:
+                from butter.attachments.fit import fit_attachments_to_context
+                from butter.attachments.store import AttachmentStore
+
+                att_store = AttachmentStore(agent.workspace_root)
+                metas = [
+                    att_m
+                    for aid in session_attachments
+                    if (att_m := att_store.load_meta(aid)) is not None
+                ]
+                session_attachments.clear()
+                if metas:
+                    win = int(getattr(agent.config, "context_window_tokens", 8192) or 8192)
+                    fit = fit_attachments_to_context(
+                        att_store,
+                        metas,
+                        window_tokens=win,
+                        fixed_overhead_tokens=min(2000, int(win * 0.2)),
+                        output_reserve_tokens=round(win * 0.15),
+                        query=text,
+                    )
+                    parts = [p for p in (fit.pinned_summary, fit.content, text) if p]
+                    text = "\n\n".join(parts)
+
             try:
                 from butter.roles import load_custom_modes
 
@@ -4336,13 +4447,36 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.task == "search":
             from butter.web.setup import (
+                managed_searxng_status,
+                searxng_doctor,
                 searxng_setup_instructions,
+                start_managed_searxng,
+                stop_managed_searxng,
                 test_searxng_instance,
                 write_searxng_config,
             )
 
             extra = [str(x) for x in args.extra]
             sub = extra[0].lower() if extra else "setup"
+            if sub == "start":
+                ok, msg = start_managed_searxng()
+                print(msg)
+                return 0 if ok else 1
+            if sub == "stop":
+                ok, msg = stop_managed_searxng()
+                print(msg)
+                return 0 if ok else 1
+            if sub == "status":
+                st = managed_searxng_status()
+                print(
+                    f"SearXNG: {st['status']} | Docker: {st['docker_available']} | "
+                    f"Config: {st['config_path']}"
+                )
+                return 0
+            if sub == "doctor":
+                url = getattr(loaded_cfg.config, "searxng_url", "") or "http://127.0.0.1:8888"
+                print(searxng_doctor(url=url))
+                return 0
             if sub == "test":
                 url = (
                     getattr(loaded_cfg.config, "searxng_url", "")
@@ -4360,6 +4494,41 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Wrote SearXNG settings.yml to {written}")
                 return 0
             print(searxng_setup_instructions())
+            return 0
+
+        if args.task == "mcp":
+            from butter.mcp.presets import (
+                add_mcp_preset,
+                list_mcp_servers_summary,
+                remove_mcp_server,
+            )
+
+            extra = [str(x) for x in args.extra]
+            sub = extra[0].lower() if extra else "list"
+            if sub == "add":
+                if len(extra) < 2:
+                    print("Usage: butter mcp add <searxng|fetch|filesystem>", file=sys.stderr)
+                    return 2
+                try:
+                    added = add_mcp_preset(log_ws, extra[1])
+                    print(f"Added MCP preset '{added['name']}' to {added['path']}")
+                    return 0
+                except ValueError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    return 2
+            if sub == "remove":
+                if len(extra) < 2:
+                    print("Usage: butter mcp remove <name>", file=sys.stderr)
+                    return 2
+                ok = remove_mcp_server(log_ws, extra[1])
+                print(f"Removed '{extra[1]}'." if ok else f"Server '{extra[1]}' not found.")
+                return 0 if ok else 1
+            items = list_mcp_servers_summary(log_ws)
+            if not items:
+                print("No MCP servers configured in .butter/mcp.toml.")
+                return 0
+            for item in items:
+                print(f"  - {item['name']}: {item['command']} {' '.join(item['args'])}")
             return 0
 
         if args.task == "planner":
@@ -4383,6 +4552,39 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if args.task == "doctor":
+            extra = [str(x).lower() for x in args.extra]
+            if extra and extra[0] == "context":
+                from butter.agent.budget import compute_context_budget, format_context_table
+                from butter.providers.base import Capabilities, ChatResponse, Provider
+
+                class _OfflineProbe(Provider):
+                    name = loaded_cfg.config.provider
+                    model = loaded_cfg.config.model
+
+                    def capabilities(self) -> Capabilities:
+                        return Capabilities(
+                            tool_calling="native", streaming=True, max_context=8192
+                        )
+
+                    def list_models(self) -> list[str]:
+                        return [self.model]
+
+                    def chat(self, *a: Any, **kw: Any) -> ChatResponse:
+                        return ChatResponse(message=Message(role="assistant", content=""))
+
+                ctx_agent = build_agent(
+                    model=loaded_cfg.config.model,
+                    workspace_path=log_ws,
+                    provider=_OfflineProbe(),
+                    provider_name=loaded_cfg.config.provider,
+                    offline=False,
+                    no_web=bool(loaded_cfg.config.no_web),
+                )
+                rep = compute_context_budget(
+                    ctx_agent, window_tokens=ctx_agent.config.context_window_tokens
+                )
+                print(format_context_table(rep))
+                return 0
             report, text = run_doctor(
                 log_ws, loaded_cfg.config, quick=args.quick
             )
@@ -4571,6 +4773,37 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 2
+
+        if getattr(args, "attach_files", None):
+            from butter.attachments.extractors import extract_attachment
+            from butter.attachments.fit import fit_attachments_to_context
+            from butter.attachments.store import AttachmentStore
+
+            att_store = AttachmentStore(agent.workspace_root)
+            audit = getattr(agent, "audit_logger", None)
+            metas = []
+            for raw_p in args.attach_files:
+                try:
+                    att = att_store.add_file(raw_p, source="cli", audit_logger=audit)
+                    ready = extract_attachment(att_store, att.id)
+                    metas.append(ready)
+                except Exception as exc:
+                    print(f"Error attaching '{raw_p}': {exc}", file=sys.stderr)
+                    return 2
+            if metas:
+                win = int(getattr(agent.config, "context_window_tokens", 8192) or 8192)
+                fit = fit_attachments_to_context(
+                    att_store,
+                    metas,
+                    window_tokens=win,
+                    fixed_overhead_tokens=min(2000, int(win * 0.2)),
+                    output_reserve_tokens=round(win * 0.15),
+                    query=str(args.task or ""),
+                )
+                att_ctx = "\n\n".join(p for p in (fit.pinned_summary, fit.content) if p)
+                editor_context = (
+                    f"{att_ctx}\n\n{editor_context}".strip() if editor_context else att_ctx
+                )
 
         if args.task == "serve":
             from butter.providers.discovery import (

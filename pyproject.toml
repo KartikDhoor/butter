@@ -26,6 +26,9 @@ dependencies = [
 [project.optional-dependencies]
 mcp = ["mcp"]
 keyring = ["keyring"]
+docs = ["pypdf", "python-docx", "openpyxl", "pypdfium2"]
+ocr = ["rapidocr", "onnxruntime", "pillow"]
+search = ["ddgs"]
 dev = [
     "pytest",
     "pytest-cov",
@@ -42,6 +45,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "butter.rules" = ["defaults/*.md"]
+"butter.skills" = ["defaults/*/*.md"]
 "butter.planner" = ["templates/*.md"]
 "butter.data" = ["*.toml"]
 

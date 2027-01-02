@@ -106,6 +106,15 @@ test("Memory list, Final overview label, and multi-step Chat tip are present", (
   assert.ok(html.includes("mismatch: UI="));
 });
 
+test("Attachment button, drag-drop, paste, and chip lifecycle are wired", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes('id="attachBtn"'));
+  assert.ok(html.includes("pickAttachment"));
+  assert.ok(html.includes("uploadAttachmentBytes"));
+  assert.ok(html.includes("attachmentUploaded"));
+  assert.ok(html.includes("attachedIds"));
+});
+
 
 
 

@@ -12,6 +12,7 @@ from butter.agent.prompts import estimate_tokens
 from butter.rules.loader import parse_front_matter
 
 _HASH_RE = re.compile(r"^<!--\s*source_hash:\s*([a-f0-9]+)\s*-->", re.I)
+BUILTIN_SKILLS_DIR = Path(__file__).resolve().parent / "defaults"
 
 
 @dataclass(frozen=True)
@@ -139,9 +140,16 @@ def _parse_skill_file(path: Path, source: str) -> Skill | None:
 def load_skills(
     workspace_root: Path | None,
     global_skills_dir: Path | None = None,
+    *,
+    include_builtins: bool = True,
 ) -> list[Skill]:
-    """Load global and workspace skills (workspace overrides global by name)."""
+    """Load builtin, global, and workspace skills (workspace overrides global/builtin)."""
     merged: dict[str, Skill] = {}
+    if include_builtins and BUILTIN_SKILLS_DIR.is_dir():
+        for skill_md in sorted(BUILTIN_SKILLS_DIR.glob("*/SKILL.md")):
+            sk = _parse_skill_file(skill_md, "builtin")
+            if sk is not None:
+                merged[sk.name] = sk
     gdir = global_skills_dir or (Path.home() / ".butter" / "skills")
     if gdir.is_dir():
         for skill_md in sorted(gdir.glob("*/SKILL.md")):
@@ -176,7 +184,7 @@ def select_skills_for_prompt(
         if hits > 0:
             matched.append((-hits, sk))
     matched.sort(key=lambda pair: (pair[0], pair[1].name.lower()))
-    chosen = [pair[1] for pair in matched[:max_skills]]
+    chosen = [pair[1] for pair in matched[: (1 if window_tokens < 5000 else max_skills)]]
 
     total_budget = max(256, int(window_tokens * 0.15))
     used = 0

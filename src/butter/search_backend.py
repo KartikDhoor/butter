@@ -8,6 +8,9 @@ docs/adr/ADR-13-search-backends.md.
 from __future__ import annotations
 
 import html
+import importlib
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlparse
@@ -375,6 +378,112 @@ class ExaBackend:
         return results
 
 
+class DdgsBackend:
+    """Zero-server DuckDuckGo search via the optional ``ddgs`` package (Block 13G)."""
+
+    name = "ddgs"
+
+    def __init__(self, *, timeout: float = 15.0) -> None:
+        self._timeout = timeout
+
+    def search(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[SearchResult]:
+        clean_query = query.strip()
+        if not clean_query:
+            raise ValueError("search query must not be empty")
+        limit = _clamp_limit(max_results)
+
+        ddgs_cls: Any = None
+        for mod_name in ("ddgs", "duckduckgo_search"):
+            try:
+                mod = importlib.import_module(mod_name)
+                ddgs_cls = getattr(mod, "DDGS", None)
+                if ddgs_cls is not None:
+                    break
+            except ImportError:
+                continue
+        if ddgs_cls is None:
+            raise SearchBackendError(
+                "ddgs search backend is not installed. Run: pip install butter-agent[search]"
+            )
+
+        try:
+            with ddgs_cls(timeout=self._timeout) as client:
+                raw_items = list(client.text(clean_query, max_results=limit))
+        except Exception as exc:
+            raise SearchBackendError(f"ddgs search failed: {exc}") from exc
+
+        results: list[SearchResult] = []
+        for item in raw_items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("href") or item.get("url")
+            if not isinstance(url, str) or not url.strip():
+                continue
+            results.append(
+                SearchResult(
+                    title=str(item.get("title") or "").strip(),
+                    url=url.strip(),
+                    snippet=_clean_snippet(item.get("body") or item.get("snippet")),
+                )
+            )
+        return results
+
+
+class FallbackSearchBackend:
+    """Ordered fallback chain with 5-minute circuit breaker, dedupe, and domain blocklist."""
+
+    name = "fallback"
+
+    def __init__(
+        self,
+        backends: Sequence[SearchBackend],
+        *,
+        circuit_ttl_s: float = 300.0,
+        block_domains: Sequence[str] = (),
+    ) -> None:
+        self._backends = list(backends)
+        self._circuit_ttl_s = circuit_ttl_s
+        self._block_domains = tuple(d.strip().lower() for d in block_domains if d.strip())
+        self._open_until: dict[str, float] = {}
+
+    def is_circuit_open(self, backend_name: str) -> bool:
+        until = self._open_until.get(backend_name, 0.0)
+        return time.monotonic() < until
+
+    def search(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[SearchResult]:
+        clean_query = query.strip()
+        if not clean_query:
+            raise ValueError("search query must not be empty")
+        limit = _clamp_limit(max_results)
+        errors: list[str] = []
+
+        for backend in self._backends:
+            bname = getattr(backend, "name", type(backend).__name__)
+            if self.is_circuit_open(bname):
+                continue
+            try:
+                raw = backend.search(clean_query, max_results=limit)
+                seen_urls: set[str] = set()
+                filtered: list[SearchResult] = []
+                for res in raw:
+                    host = (urlparse(res.url).hostname or "").lower()
+                    if any(host == bd or host.endswith("." + bd) for bd in self._block_domains):
+                        continue
+                    norm_url = res.url.rstrip("/")
+                    if norm_url in seen_urls:
+                        continue
+                    seen_urls.add(norm_url)
+                    filtered.append(res)
+                return filtered[:limit]
+            except Exception as exc:
+                self._open_until[bname] = time.monotonic() + self._circuit_ttl_s
+                errors.append(f"{bname}: {exc}")
+
+        raise SearchBackendError(
+            "All search backends failed or have open circuits: " + "; ".join(errors)
+        )
+
+
 _BACKENDS: dict[str, type[DuckDuckGoLiteBackend] | type[TavilyBackend] | type[ExaBackend]] = {
     "duckduckgo-lite": DuckDuckGoLiteBackend,
     "tavily": TavilyBackend,
@@ -398,6 +507,32 @@ def create_search_backend(
             "exa_api_key under [web]), or remove the tool."
         )
     key = name.strip().lower()
+    if "," in key:
+        chain: list[SearchBackend] = []
+        for part in key.split(","):
+            p = part.strip()
+            if not p:
+                continue
+            try:
+                chain.append(
+                    create_search_backend(
+                        p,
+                        tavily_api_key=tavily_api_key,
+                        exa_api_key=exa_api_key,
+                        client=client,
+                    )
+                )
+            except SearchBackendError:
+                continue
+        if not chain:
+            raise SearchBackendError(f"No usable backends in search chain '{name}'.")
+        return FallbackSearchBackend(chain)
+    if key == "ddgs":
+        return DdgsBackend()
+    if key == "searxng":
+        from butter.web.searxng import SearxngBackend
+
+        return SearxngBackend()
     if key == "tavily":
         return TavilyBackend(tavily_api_key, client=client)
     if key == "exa":

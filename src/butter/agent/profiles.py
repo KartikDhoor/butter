@@ -12,7 +12,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from butter.agent.prompts import estimate_tokens
 from butter.permissions import is_sensitive_path
@@ -31,6 +31,50 @@ class ModelProfile:
     plan_state_budget_tokens: int = 200
     supports_prompt_cache: bool = False
     tool_reliability: str = "medium"
+    supports_images: bool = False
+    supports_pdf: bool = False
+    attachment_mode: Literal["extract", "native"] = "extract"
+    max_attachment_tokens: int = 2000
+    supports_native_search: bool = False
+
+
+PROVIDER_CAPABILITY_TABLE: dict[str, dict[str, Any]] = {
+    "gemini": {
+        "supports_images": True,
+        "supports_pdf": True,
+        "attachment_mode": "native",
+        "supports_native_search": True,
+        "max_cap": 32000,
+    },
+    "anthropic": {
+        "supports_images": True,
+        "supports_pdf": True,
+        "attachment_mode": "native",
+        "supports_native_search": True,
+        "max_cap": 32000,
+    },
+    "claude": {
+        "supports_images": True,
+        "supports_pdf": True,
+        "attachment_mode": "native",
+        "supports_native_search": True,
+        "max_cap": 32000,
+    },
+    "openai": {
+        "supports_images": True,
+        "supports_pdf": False,
+        "attachment_mode": "extract",
+        "supports_native_search": False,
+        "max_cap": 16000,
+    },
+    "deepseek": {
+        "supports_images": False,
+        "supports_pdf": False,
+        "attachment_mode": "extract",
+        "supports_native_search": False,
+        "max_cap": 8000,
+    },
+}
 
 
 def resolve_model_profile(
@@ -92,15 +136,35 @@ def resolve_model_profile(
         except (OSError, tomllib.TOMLDecodeError, ValueError, TypeError):
             pass
 
+    eff_win = max(1024, win)
+    cap_row = PROVIDER_CAPABILITY_TABLE.get(prov)
+    if cap_row is not None:
+        sup_images = bool(cap_row["supports_images"])
+        sup_pdf = bool(cap_row["supports_pdf"])
+        att_mode = cap_row["attachment_mode"]
+        sup_native_search = bool(cap_row["supports_native_search"])
+        max_att_tok = min(int(cap_row["max_cap"]), max(2000, eff_win // 4))
+    else:
+        sup_images = False
+        sup_pdf = False
+        att_mode = "extract"
+        sup_native_search = False
+        max_att_tok = max(400, int(eff_win * 0.15))
+
     return ModelProfile(
         provider=prov,
         model=mod,
-        effective_window_tokens=max(1024, win),
+        effective_window_tokens=eff_win,
         compact_at_ratio=max(0.3, min(0.95, compact_ratio)),
         repo_map_budget_tokens=max(100, min(2048, repo_budget)),
         plan_state_budget_tokens=max(80, min(2000, plan_budget)),
         supports_prompt_cache=prov in ("deepseek", "gemini"),
         tool_reliability=reliability,
+        supports_images=sup_images,
+        supports_pdf=sup_pdf,
+        attachment_mode=att_mode,
+        max_attachment_tokens=max_att_tok,
+        supports_native_search=sup_native_search,
     )
 
 

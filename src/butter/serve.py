@@ -656,11 +656,76 @@ class ServeState:
         scored.sort(key=lambda t: (t[0], t[1], t[2]))
         return [t[3] for t in scored[:cap]]
 
+    def list_integrations(self) -> dict[str, Any]:
+        ws = self._workspace_root()
+        from butter.mcp.presets import list_mcp_servers_summary
+        from butter.web.setup import managed_searxng_status
+
+        return {
+            "searxng": managed_searxng_status(),
+            "mcp_servers": list_mcp_servers_summary(ws) if ws is not None else [],
+        }
+
+    def list_attachments(self) -> list[dict[str, Any]]:
+        ws = self._workspace_root()
+        if ws is None:
+            return []
+        from butter.attachments.store import AttachmentStore
+
+        return [a.to_dict() for a in AttachmentStore(ws).list_attachments()]
+
+    def upload_attachment(
+        self,
+        *,
+        name: str,
+        content_base64: str,
+        source: str = "picker",
+    ) -> dict[str, Any]:
+        import base64
+
+        from butter.attachments.extractors import extract_attachment
+        from butter.attachments.models import AttachmentSource
+        from butter.attachments.store import AttachmentStore
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise ValueError("No active workspace.")
+        raw = base64.b64decode(content_base64.encode("ascii"), validate=True)
+        src: AttachmentSource = (
+            source if source in ("picker", "drop", "paste", "cli", "path") else "picker"  # type: ignore[assignment]
+        )
+        store = AttachmentStore(ws)
+        audit = getattr(self.agent, "audit_logger", None)
+        att = store.add_bytes(name=name, raw_bytes=raw, source=src, audit_logger=audit)
+
+        def _on_prog(done: int, total: int, stage: str) -> None:
+            self.emit_custom_event(
+                "attachment_progress",
+                {"id": att.id, "name": att.name, "done": done, "total": total, "stage": stage},
+            )
+
+        ready = extract_attachment(store, att.id, on_progress=_on_prog)
+        evt = "attachment_ready" if ready.status == "ready" else "attachment_failed"
+        self.emit_custom_event(evt, {"attachment": ready.to_dict()})
+        return ready.to_dict()
+
+    def delete_attachment(self, attachment_id: str) -> bool:
+        ws = self._workspace_root()
+        if ws is None:
+            return False
+        from butter.attachments.store import AttachmentStore
+
+        audit = getattr(self.agent, "audit_logger", None)
+        return AttachmentStore(ws).delete(attachment_id, audit_logger=audit)
+
     def prepare_prompt_with_attachments(
         self, prompt: str, attachments: list[dict[str, Any]] | None
     ) -> tuple[str, list[str]]:
         if not attachments:
             return prompt, []
+        from butter.attachments.fit import fit_attachments_to_context
+        from butter.attachments.models import Attachment
+        from butter.attachments.store import AttachmentStore
         from butter.permissions import WorkspaceGuard, is_sensitive_path
         from butter.tools.read_tools import _resolve_tool_path
 
@@ -677,7 +742,18 @@ class ServeState:
         per_file_chars = max(500, budget_chars // max(1, len(attachments)))
         blocks: list[str] = []
         warnings: list[str] = []
+        stored_atts: list[Attachment] = []
+        att_store = AttachmentStore(ws)
+
         for att in attachments:
+            att_id = str(att.get("id", "")).strip()
+            if att_id:
+                meta = att_store.load_meta(att_id)
+                if meta is not None:
+                    stored_atts.append(meta)
+                else:
+                    warnings.append(f"Attachment '{att_id}' not found.")
+                continue
             raw_p = str(att.get("path", "")).strip()
             if not raw_p:
                 continue
@@ -710,6 +786,19 @@ class ServeState:
                 snippet = text
             rel = target.relative_to(guard.root).as_posix()
             blocks.append(f'<file path="{rel}" lines="1-{total_lines}">\n{snippet}\n</file>')
+        if stored_atts:
+            fit = fit_attachments_to_context(
+                att_store,
+                stored_atts,
+                window_tokens=win,
+                fixed_overhead_tokens=min(2000, int(win * 0.2)),
+                output_reserve_tokens=round(win * 0.15),
+                query=prompt,
+            )
+            if fit.pinned_summary:
+                blocks.append(fit.pinned_summary)
+            if fit.content:
+                blocks.append(fit.content)
         if not blocks:
             return prompt, warnings
         ctx_block = "<attached_files>\n" + "\n\n".join(blocks) + "\n</attached_files>"
@@ -1154,6 +1243,13 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
             if self.path == "/skills":
                 self._send_json(HTTPStatus.OK, {"skills": state.list_skills()})
                 return
+            if self.path == "/attachments":
+                self._send_json(HTTPStatus.OK, {"attachments": state.list_attachments()})
+                return
+            if self.path == "/integrations":
+                self._send_json(HTTPStatus.OK, state.list_integrations())
+                return
+                return
             if self.path == "/tools":
                 self._send_json(HTTPStatus.OK, state.list_tools_info())
                 return
@@ -1307,6 +1403,32 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 updated = state.update_settings(body)
                 state.emit_context_budget()
                 self._send_json(HTTPStatus.OK, updated)
+                return
+            if self.path == "/attachments/upload":
+                name = str(body.get("name", "")).strip()
+                b64 = str(body.get("content_base64", "")).strip()
+                src = str(body.get("source", "picker")).strip()
+                if not name or not b64:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST, {"error": "missing name or content_base64"}
+                    )
+                    return
+                try:
+                    att_dict = state.upload_attachment(
+                        name=name, content_base64=b64, source=src
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "attachment": att_dict})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            if self.path == "/attachments/delete":
+                att_id = str(body.get("id", "")).strip()
+                if not att_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing id"})
+                    return
+                self._send_json(
+                    HTTPStatus.OK, {"ok": state.delete_attachment(att_id)}
+                )
                 return
             if self.path == "/stop":
                 self._send_json(HTTPStatus.OK, {"stopped": state.stop_task()})

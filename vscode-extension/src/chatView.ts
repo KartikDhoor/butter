@@ -94,13 +94,81 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
       } else if (msg.type === "sendTask" && typeof msg.prompt === "string") {
         const atts = Array.isArray(msg.attachments)
-          ? (msg.attachments as Array<{ path: string }>)
+          ? (msg.attachments as Array<{ path?: string; id?: string }>)
           : undefined;
         await this.client.sendTask(msg.prompt, atts);
+      } else if (msg.type === "pickAttachment") {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectMany: true,
+          openLabel: "Attach to Butter",
+          filters: {
+            "Documents, Code & Images": [
+              "txt", "md", "py", "ts", "js", "json", "csv",
+              "pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp",
+            ],
+            "All Files": ["*"],
+          },
+        });
+        if (picked && picked.length > 0 && this.client) {
+          const fsMod = await import("fs");
+          const pathMod = await import("path");
+          for (const uri of picked) {
+            const fname = pathMod.basename(uri.fsPath);
+            try {
+              const b64 = fsMod.readFileSync(uri.fsPath).toString("base64");
+              const res = await this.client.uploadAttachment(fname, b64, "picker");
+              webviewView.webview.postMessage({
+                type: "attachmentUploaded",
+                attachment: res.attachment,
+              });
+            } catch (err) {
+              webviewView.webview.postMessage({
+                type: "attachmentFailed",
+                name: fname,
+                error: String(err),
+              });
+            }
+          }
+        }
+      } else if (
+        msg.type === "uploadAttachmentBytes" &&
+        typeof msg.name === "string" &&
+        typeof msg.contentBase64 === "string"
+      ) {
+        if (this.client) {
+          try {
+            const res = await this.client.uploadAttachment(
+              msg.name,
+              msg.contentBase64,
+              typeof msg.source === "string" ? msg.source : "drop"
+            );
+            webviewView.webview.postMessage({
+              type: "attachmentUploaded",
+              attachment: res.attachment,
+            });
+          } catch (err) {
+            webviewView.webview.postMessage({
+              type: "attachmentFailed",
+              name: msg.name,
+              error: String(err),
+            });
+          }
+        }
       } else if (msg.type === "listFiles" && typeof msg.query === "string") {
         try {
           const res = await this.client.getFiles(msg.query, 8);
-          webviewView.webview.postMessage({ type: "files", files: res.files ?? [] });
+          let recentAtts: Array<Record<string, unknown>> = [];
+          try {
+            const attRes = await this.client.listAttachments();
+            recentAtts = Array.isArray(attRes.attachments) ? attRes.attachments.slice(0, 4) : [];
+          } catch {
+            // Optional when server is older
+          }
+          webviewView.webview.postMessage({
+            type: "files",
+            files: res.files ?? [],
+            recentAttachments: recentAtts,
+          });
         } catch (err) {
           webviewView.webview.postMessage({ type: "files", files: [], error: String(err) });
         }
@@ -1330,6 +1398,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           <div class="model-menu" id="modelMenu" role="menu" aria-label="Model"></div>
         </div>
       </div>
+      <button type="button" class="ctx-ring-btn" id="attachBtn" title="Attach file, document, or image" aria-label="Attach file">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 7.5l-5.3 5.3a3 3 0 01-4.2-4.2l5.8-5.8a2 2 0 012.8 2.8L5.8 11.4a1 1 0 01-1.4-1.4l5.1-5.1"/></svg>
+      </button>
       <button type="button" class="ctx-ring-btn" id="ctxMeter" title="Context window used — click for breakdown" aria-label="Context usage">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
           <circle cx="10" cy="10" r="7" fill="none" stroke="var(--vscode-panel-border)" stroke-width="2.5"></circle>
@@ -1636,7 +1707,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     renderInitialSplash();
     const atMenu = document.getElementById('atMenu');
     const chipsBar = document.getElementById('chipsBar');
+    const attachBtn = document.getElementById('attachBtn');
     let attachedFiles = [];
+    let attachedIds = [];
     let atMatches = [];
     let atIndex = 0;
     let atTimer = null;
@@ -1660,7 +1733,67 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         chip.appendChild(rm);
         chipsBar.appendChild(chip);
       }
+      for (const a of attachedIds) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        const tok = a.tokens_estimate ? ' (~' + a.tokens_estimate + ' tok)' : '';
+        const st = a.status && a.status !== 'ready' ? ' [' + a.status + ']' : '';
+        chip.textContent = (a.name || a.id) + tok + st;
+        chip.title = 'Attachment ' + a.id + ' (' + (a.kind || 'file') + ')';
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.onclick = () => {
+          attachedIds = attachedIds.filter((x) => x.id !== a.id);
+          renderChips();
+        };
+        chip.appendChild(rm);
+        chipsBar.appendChild(chip);
+      }
     }
+
+    function uploadBrowserFile(file, source) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const comma = dataUrl.indexOf(',');
+        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        if (b64) {
+          vscode.postMessage({
+            type: 'uploadAttachmentBytes',
+            name: file.name || ('pasted-' + Date.now() + '.png'),
+            contentBase64: b64,
+            source: source || 'drop'
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    if (attachBtn) {
+      attachBtn.onclick = () => vscode.postMessage({ type: 'pickAttachment' });
+    }
+    promptEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+    promptEl.addEventListener('drop', (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0) {
+        e.preventDefault();
+        for (const f of files) uploadBrowserFile(f, 'drop');
+      }
+    });
+    promptEl.addEventListener('paste', (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.kind === 'file') {
+          const f = it.getAsFile();
+          if (f) uploadBrowserFile(f, 'paste');
+        }
+      }
+    });
 
     function appendInlineMd(parent, raw) {
       const bt = String.fromCharCode(96);
@@ -2213,12 +2346,16 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       scrollToBottomIfPinned(true);
       baseStageLabel = currentWorkMode + ' · ' + (modelPickBtn.title || 'model') + ' · Starting...';
       setTaskRunning(true);
-      const atts = attachedFiles.map((f) => ({ path: f.path }));
+      const atts = [
+        ...attachedFiles.map((f) => ({ path: f.path })),
+        ...attachedIds.map((a) => ({ id: a.id })),
+      ];
       vscode.postMessage({ type: 'sendTask', prompt: p, attachments: atts });
       promptEl.value = '';
       promptEl.style.height = 'auto';
       promptEl.style.overflowY = 'hidden';
       attachedFiles = [];
+      attachedIds = [];
       renderChips();
     }
 
@@ -3153,6 +3290,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const div = document.createElement('div');
         div.className = 'notice';
         div.textContent = m.data.message;
+        log.appendChild(div);
+      }
+      if (m.type === 'attachmentUploaded' && m.attachment) {
+        const a = m.attachment;
+        if (!attachedIds.some((x) => x.id === a.id)) {
+          attachedIds.push(a);
+          renderChips();
+        }
+      }
+      if (m.type === 'attachmentFailed') {
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = 'Attachment failed (' + (m.name || 'file') + '): ' + (m.error || 'error');
         log.appendChild(div);
       }
       if (m.event === 'context_budget' && m.data) {
