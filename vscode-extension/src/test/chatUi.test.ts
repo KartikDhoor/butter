@@ -147,6 +147,17 @@ test("Block B: skills panel, new skill form, token warning, toggle, and last-use
   assert.ok(html.includes("deleteSkill"));
 });
 
+test("Block C: orchestration modes cards, badges, role help, paid search, and key check", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("local (free)"));
+  assert.ok(html.includes("cloud (paid)"));
+  assert.ok(html.includes("SearXNG (default, local)"));
+  assert.ok(html.includes("Tavily (paid)"));
+  assert.ok(html.includes("Exa (paid)"));
+  assert.ok(html.includes("needs API key"));
+  assert.ok(html.includes("Open Settings"));
+});
+
 
 
 

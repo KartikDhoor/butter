@@ -3083,8 +3083,10 @@ def _run_interactive_chat_impl(
     slash_registry.register(
         "/grants", "/grants [clear]", "Show or clear session grants", _cmd_grants
     )
+    work_mode = "plan" if (planner is not None and planner.mode == "always") else "chat"
 
     def _cmd_modes(arg: str) -> None:
+        nonlocal work_mode
         from butter.roles import (
             VALID_SEARCH_BACKENDS,
             CustomMode,
@@ -3100,7 +3102,7 @@ def _run_interactive_chat_impl(
             if not parts:
                 print(
                     "[modes] Usage: /modes create <id> | plan=<prov:model> | "
-                    "research=<prov:model> | search=<tavily|exa|searxng|none> | "
+                    "research=<prov:model> | search=<searxng|ddgs|tavily|exa|none> | "
                     "work=<prov:model> | review=<prov:model>"
                 )
                 return
@@ -3161,23 +3163,26 @@ def _run_interactive_chat_impl(
             if not matches and target not in ("chat", "plan", "research"):
                 print(f"[modes] Unknown mode '{target}'. Use /modes to list.")
                 return
-            print(f"[modes] Selected '{target}' (use Shift+Tab in TUI or select in VS Code).")
+            work_mode = target
+            if planner is not None and target in ("chat", "plan", "research"):
+                planner.mode = "always" if work_mode == "plan" else "off"
+            print(f"[modes] Active mode is now '{target}'.")
             return
         print("[modes] Available orchestration modes:")
         for m in modes:
             tag = "preset" if m.preset else "custom"
+            act = " (active)" if m.id == work_mode else ""
             print(
-                f"  - {m.id} ({tag}): {m.label} | "
-                f"plan={m.planner.provider}:{m.planner.model}, "
-                f"research={m.researcher.provider}:{m.researcher.model}, "
-                f"search={m.search_backend}, "
-                f"work={m.worker.provider}:{m.worker.model}, "
-                f"review={m.reviewer.provider}:{m.reviewer.model}"
+                f"  - {m.id} ({tag}){act}: {m.label}\n"
+                f"    Plan: {m.planner.provider}:{m.planner.model}, "
+                f"Research: {m.researcher.provider}:{m.researcher.model}, "
+                f"Build: {m.worker.provider}:{m.worker.model}, "
+                f"Review: {m.reviewer.provider}:{m.reviewer.model}, "
+                f"Search: {m.search_backend}"
             )
         print(
-            "Create: /modes create my-mode | plan=ollama:qwen2.5-coder:7b | "
-            "research=ollama:qwen2.5-coder:3b | search=tavily | "
-            "work=ollama:qwen2.5-coder:3b | review=ollama:qwen2.5-coder:7b"
+            "Switch: /modes <id>  |  Create: /modes create my-mode | "
+            "plan=ollama:qwen2.5-coder:7b | search=searxng"
         )
 
     slash_registry.register(
@@ -3200,7 +3205,6 @@ def _run_interactive_chat_impl(
 
         from butter.ui.fullscreen import FullScreenStatus, run_fullscreen_tui
 
-        work_mode = "plan" if (planner is not None and planner.mode == "always") else "chat"
         perm_level = "ask"
 
         def _sync_policy_and_planner() -> None:

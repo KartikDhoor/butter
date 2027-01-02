@@ -1339,26 +1339,32 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         <select id="modePlanProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
         <select id="modePlanMod" style="flex:1;"></select>
       </div>
+      <span class="rule-meta" style="font-size:10px;margin-top:-4px;">Breaks down the request into ordered file steps.</span>
       <div class="row"><span class="rule-meta" style="width:68px;">Researcher</span>
         <select id="modeResProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
         <select id="modeResMod" style="flex:1;"></select>
       </div>
+      <span class="rule-meta" style="font-size:10px;margin-top:-4px;">Gathers workspace context and web docs before edits.</span>
       <div class="row"><span class="rule-meta" style="width:68px;">Search</span>
         <select id="modeSearchBackend" style="flex:1;">
+          <option value="searxng" selected>SearXNG (default, local)</option>
+          <option value="ddgs">ddgs (zero-server, free)</option>
+          <option value="tavily">Tavily (paid)</option>
+          <option value="exa">Exa (paid)</option>
           <option value="none">None (workspace only)</option>
-          <option value="tavily">Tavily</option>
-          <option value="exa">Exa</option>
-          <option value="searxng">SearXNG</option>
         </select>
       </div>
       <div class="row"><span class="rule-meta" style="width:68px;">Worker</span>
         <select id="modeWorkProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
         <select id="modeWorkMod" style="flex:1;"></select>
       </div>
+      <span class="rule-meta" style="font-size:10px;margin-top:-4px;">Edits files and runs verification commands step by step.</span>
       <div class="row"><span class="rule-meta" style="width:68px;">Reviewer</span>
         <select id="modeRevProv"><option value="ollama">ollama</option><option value="llama_cpp">llama_cpp</option><option value="gemini">gemini</option><option value="deepseek">deepseek</option><option value="openai">openai</option></select>
         <select id="modeRevMod" style="flex:1;"></select>
       </div>
+      <span class="rule-meta" style="font-size:10px;margin-top:-4px;">Checks final diffs, test results, and summary accuracy.</span>
+      <div id="modeEditorError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
       <div style="display:flex;justify-content:flex-end;gap:6px;">
         <button class="btn btn-no" id="cancelModeBtn" style="padding:3px 8px;">Cancel</button>
         <button class="btn btn-yes" id="saveModeBtn" style="padding:3px 8px;">Save</button>
@@ -2844,17 +2850,47 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       modeEditor.classList.remove('open');
     };
     document.getElementById('saveModeBtn').onclick = () => {
+      const errEl = document.getElementById('modeEditorError');
+      if (errEl) { errEl.style.display = 'none'; errEl.innerHTML = ''; }
       const label = document.getElementById('modeLabelInput').value.trim();
       const rawId = document.getElementById('modeIdInput').value.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-      if (!rawId) return;
+      if (!rawId || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(rawId)) {
+        if (errEl) { errEl.textContent = 'Invalid mode id (use a-z, 0-9, -, _).'; errEl.style.display = 'block'; }
+        return;
+      }
+      const roles = [
+        ['Planner', document.getElementById('modePlanProv').value, document.getElementById('modePlanMod').value.trim()],
+        ['Researcher', document.getElementById('modeResProv').value, document.getElementById('modeResMod').value.trim()],
+        ['Worker', document.getElementById('modeWorkProv').value, document.getElementById('modeWorkMod').value.trim()],
+        ['Reviewer', document.getElementById('modeRevProv').value, document.getElementById('modeRevMod').value.trim()],
+      ];
+      for (const [rName, rProv, rMod] of roles) {
+        if (!rMod) {
+          if (errEl) { errEl.textContent = rName + ': select a valid model for ' + rProv + '.'; errEl.style.display = 'block'; }
+          return;
+        }
+        if ((rProv === 'gemini' || rProv === 'deepseek' || rProv === 'openai') && !hasApiKey(rProv)) {
+          if (errEl) {
+            errEl.textContent = rName + ' (' + rProv + ') needs API key. ';
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'btn btn-copy';
+            link.textContent = 'Open Settings';
+            link.onclick = () => showPage('settingsPanel');
+            errEl.appendChild(link);
+            errEl.style.display = 'block';
+          }
+          return;
+        }
+      }
       const modeObj = {
         id: rawId,
         label: label || rawId,
-        planner: { provider: document.getElementById('modePlanProv').value, model: document.getElementById('modePlanMod').value.trim() },
-        researcher: { provider: document.getElementById('modeResProv').value, model: document.getElementById('modeResMod').value.trim() },
+        planner: { provider: roles[0][1], model: roles[0][2] },
+        researcher: { provider: roles[1][1], model: roles[1][2] },
         search_backend: document.getElementById('modeSearchBackend').value,
-        worker: { provider: document.getElementById('modeWorkProv').value, model: document.getElementById('modeWorkMod').value.trim() },
-        reviewer: { provider: document.getElementById('modeRevProv').value, model: document.getElementById('modeRevMod').value.trim() }
+        worker: { provider: roles[2][1], model: roles[2][2] },
+        reviewer: { provider: roles[3][1], model: roles[3][2] }
       };
       vscode.postMessage({ type: 'saveMode', isNew: modeIsNew, mode: modeObj });
       modeEditor.classList.remove('open');
@@ -3366,11 +3402,21 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           for (const cm of m.modes) {
             const row = document.createElement('div');
             row.className = 'rule-row';
+            row.style.cssText = 'align-items:flex-start;gap:8px;cursor:pointer;';
             const info = document.createElement('div');
             info.style.cssText = 'flex:1;min-width:0;white-space:normal;word-break:break-word;';
             const isAct = cm.id === currentWorkMode;
-            info.textContent = cm.label + ' [' + (cm.search_backend || 'none') + ']' + (isAct ? ' (Active)' : '');
-            info.title = 'Plan: ' + (cm.planner && cm.planner.model) + ' | Search: ' + (cm.search_backend || 'none') + ' | Work: ' + (cm.worker && cm.worker.model);
+            const costBadge = cm.has_cloud ? 'cloud (paid)' : 'local (free)';
+            const planM = (cm.planner && cm.planner.model) || '';
+            const workM = (cm.worker && cm.worker.model) || '';
+            const searchB = cm.search_backend || 'none';
+            info.textContent = cm.label + ' [' + costBadge + ']' + (isAct ? ' — Active' : '') + '\nPlan: ' + planM + ', Build: ' + workM + ', Search: ' + searchB;
+            info.style.whiteSpace = 'pre-line';
+            row.onclick = (e) => {
+              if (e.target && e.target.tagName === 'BUTTON') return;
+              selectWorkMode(cm.id, cm.label);
+              showPage(null);
+            };
             const acts = document.createElement('div');
             acts.className = 'row';
             const useB = document.createElement('button');

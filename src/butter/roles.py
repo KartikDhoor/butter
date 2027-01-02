@@ -14,7 +14,7 @@ from butter.permissions import PermissionMode
 
 CLOUD_PROVIDERS = frozenset({"gemini", "deepseek", "openai"})
 KNOWN_PROVIDERS = frozenset({"ollama", "llama_cpp", "llama-server", *CLOUD_PROVIDERS})
-VALID_SEARCH_BACKENDS = frozenset({"none", "tavily", "exa", "searxng"})
+VALID_SEARCH_BACKENDS = frozenset({"none", "searxng", "ddgs", "tavily", "exa"})
 _MODE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 
 InteractionMode = Literal["ask", "plan", "act"]
@@ -184,7 +184,7 @@ class CustomMode:
 BUILTIN_PRESET_MODES: tuple[CustomMode, ...] = (
     CustomMode(
         id="local-duo",
-        label="Local: 7b plans, 3b builds, 7b reviews",
+        label="Local small (3B/7B)",
         planner=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
         researcher=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
         worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
@@ -194,12 +194,22 @@ BUILTIN_PRESET_MODES: tuple[CustomMode, ...] = (
     ),
     CustomMode(
         id="hybrid-cloud-plan",
-        label="Hybrid: DeepSeek plans, 3b builds, 7b reviews",
+        label="Cloud plan + local build",
         planner=RoleEndpoint("deepseek", "deepseek-chat"),
         researcher=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
-        worker=RoleEndpoint("ollama", "qwen2.5-coder:3b"),
+        worker=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
         reviewer=RoleEndpoint("ollama", "qwen2.5-coder:7b"),
-        search_backend="tavily",
+        search_backend="searxng",
+        preset=True,
+    ),
+    CustomMode(
+        id="all-cloud",
+        label="All cloud",
+        planner=RoleEndpoint("gemini", "gemini-2.5-flash"),
+        researcher=RoleEndpoint("gemini", "gemini-2.5-flash"),
+        worker=RoleEndpoint("deepseek", "deepseek-chat"),
+        reviewer=RoleEndpoint("gemini", "gemini-2.5-flash"),
+        search_backend="searxng",
         preset=True,
     ),
 )
