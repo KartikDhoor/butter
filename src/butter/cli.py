@@ -2702,6 +2702,14 @@ def _run_interactive_chat_impl(
         except ValueError:
             paths = raw_arg.split()
         from butter.attachments.extractors import extract_attachment
+        from butter.attachments.extras import (
+            EXTRA_APPROX_MB,
+            ExtraGroup,
+            check_missing_extras,
+            ensure_extra_installed,
+            is_always_install_enabled,
+            set_always_install_enabled,
+        )
         from butter.attachments.store import AttachmentStore
 
         store = AttachmentStore(agent.workspace_root)
@@ -2709,6 +2717,38 @@ def _run_interactive_chat_impl(
         for p in paths:
             try:
                 att = store.add_file(p, source="cli", audit_logger=audit)
+                needed_group: ExtraGroup | None = (
+                    "ocr"
+                    if att.kind == "image"
+                    else ("docs" if att.kind in ("pdf", "docx", "xlsx") else None)
+                )
+                if needed_group is not None:
+                    miss = check_missing_extras().get(needed_group, [])
+                    if miss and not is_always_install_enabled():
+                        mb = EXTRA_APPROX_MB.get(needed_group, 50)
+                        lbl = (
+                            "read images (OCR)"
+                            if needed_group == "ocr"
+                            else f"read {att.kind.upper()} files"
+                        )
+                        ans = read_input(
+                            f"To {lbl}, Butter needs: {', '.join(miss)} (about {mb} MB). "
+                            "Install now? [y/N/a (always)]: "
+                        ).strip().lower()
+                        if ans in ("y", "yes", "a", "always"):
+                            if ans in ("a", "always"):
+                                set_always_install_enabled(True)
+                            ok_inst, msg_inst = ensure_extra_installed(
+                                needed_group,
+                                offline=bool(agent.config.offline or agent.config.no_web),
+                                on_progress=lambda m: print(f"[attach] {m}", flush=True),
+                            )
+                            if not ok_inst:
+                                print(f"[attach] {msg_inst}")
+                                continue
+                        else:
+                            print(f"[attach] {att.name}: needs {needed_group.upper()} support")
+                            continue
                 ready = extract_attachment(
                     store,
                     att.id,
@@ -2722,6 +2762,16 @@ def _run_interactive_chat_impl(
                     f"[attach] {ready.id} ({ready.kind}) {ready.name} — "
                     f"~{ready.tokens_estimate} tok [{ready.status}]"
                 )
+                if ready.kind == "image" and ready.status == "ready":
+                    try:
+                        txt_body = store.read_text(ready.id)
+                    except FileNotFoundError:
+                        txt_body = ""
+                    if not txt_body.strip():
+                        print(
+                            "[attach] No text found (image only); a vision model is not "
+                            "available, so the model will not see the picture itself."
+                        )
                 for w in ready.warnings:
                     print(f"[attach] warning: {w}")
             except KeyboardInterrupt:
@@ -3228,21 +3278,6 @@ def _run_interactive_chat_impl(
     )
     slash_registry.register("/exit", "/exit", "Exit Butter", _cmd_exit)
     slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
-
-    if (
-        not agent.config.offline
-        and not agent.config.no_web
-        and not os.environ.get("PYTEST_CURRENT_TEST")
-        and os.environ.get("BUTTER_NO_AUTO_INSTALL") != "1"
-    ):
-        def _cli_ensure_extras() -> None:
-            from butter.attachments.extras import check_missing_extras, ensure_all_missing_extras
-
-            missing = check_missing_extras()
-            if any(missing.values()):
-                ensure_all_missing_extras(offline=False)
-
-        threading.Thread(target=_cli_ensure_extras, daemon=True).start()
 
     if (
         _should_use_tui(plain=plain)

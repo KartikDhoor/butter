@@ -712,29 +712,8 @@ class ServeState:
 
         return [a.to_dict() for a in AttachmentStore(ws).list_attachments()]
 
-    def upload_attachment(
-        self,
-        *,
-        name: str,
-        content_base64: str,
-        source: str = "picker",
-    ) -> dict[str, Any]:
-        import base64
-
+    def _start_attachment_extraction(self, store: Any, att: Any) -> None:
         from butter.attachments.extractors import extract_attachment
-        from butter.attachments.models import AttachmentSource
-        from butter.attachments.store import AttachmentStore
-
-        ws = self._workspace_root()
-        if ws is None:
-            raise ValueError("No active workspace.")
-        raw = base64.b64decode(content_base64.encode("ascii"), validate=True)
-        src: AttachmentSource = (
-            source if source in ("picker", "drop", "paste", "cli", "path") else "picker"  # type: ignore[assignment]
-        )
-        store = AttachmentStore(ws)
-        audit = getattr(self.agent, "audit_logger", None)
-        att = store.add_bytes(name=name, raw_bytes=raw, source=src, audit_logger=audit)
 
         def _on_prog(done: int, total: int, stage: str) -> None:
             self.emit_custom_event(
@@ -744,9 +723,27 @@ class ServeState:
 
         def _extract_bg() -> None:
             try:
+                init_stage = (
+                    "Extracting text..."
+                    if att.kind != "image"
+                    else "Reading image (OCR)..."
+                )
+                _on_prog(0, 1, init_stage)
                 ready = extract_attachment(store, att.id, on_progress=_on_prog)
                 if ready.status == "ready":
-                    self.emit_custom_event("attachment_ready", {"attachment": ready.to_dict()})
+                    try:
+                        txt = store.read_text(ready.id)
+                    except FileNotFoundError:
+                        txt = ""
+                    word_count = len(txt.split()) if txt.strip() else 0
+                    preview = txt[:1000]
+                    no_text_image = ready.kind == "image" and word_count == 0
+                    _on_prog(1, 1, "Done")
+                    att_dict = ready.to_dict()
+                    att_dict["word_count"] = word_count
+                    att_dict["preview"] = preview
+                    att_dict["no_text_image"] = no_text_image
+                    self.emit_custom_event("attachment_ready", {"attachment": att_dict})
                 else:
                     msg = (
                         ready.warnings[0]
@@ -773,6 +770,72 @@ class ServeState:
                 )
 
         threading.Thread(target=_extract_bg, daemon=True).start()
+
+    def upload_attachment(
+        self,
+        *,
+        name: str,
+        content_base64: str,
+        source: str = "picker",
+    ) -> dict[str, Any]:
+        import base64
+
+        from butter.attachments.extras import (
+            EXTRA_APPROX_MB,
+            ExtraGroup,
+            check_missing_extras,
+            is_always_install_enabled,
+        )
+        from butter.attachments.models import AttachmentSource
+        from butter.attachments.store import AttachmentStore
+
+        ws = self._workspace_root()
+        if ws is None:
+            raise ValueError("No active workspace.")
+        raw = base64.b64decode(content_base64.encode("ascii"), validate=True)
+        src: AttachmentSource = (
+            source if source in ("picker", "drop", "paste", "cli", "path") else "picker"  # type: ignore[assignment]
+        )
+        store = AttachmentStore(ws)
+        audit = getattr(self.agent, "audit_logger", None)
+        att = store.add_bytes(name=name, raw_bytes=raw, source=src, audit_logger=audit)
+
+        needed_group: ExtraGroup | None = None
+        if att.kind == "image":
+            needed_group = "ocr"
+        elif att.kind in ("pdf", "docx", "xlsx"):
+            needed_group = "docs"
+
+        if needed_group is not None:
+            missing_pkgs = check_missing_extras().get(needed_group, [])
+            if missing_pkgs and not is_always_install_enabled():
+                mb = EXTRA_APPROX_MB.get(needed_group, 50)
+                label = (
+                    "read images (OCR)"
+                    if needed_group == "ocr"
+                    else f"read {att.kind.upper()} files"
+                )
+                msg = (
+                    f"To {label}, Butter needs: {', '.join(missing_pkgs)} "
+                    f"(about {mb} MB). Install now?"
+                )
+                self.emit_custom_event(
+                    "attachment_needs_install",
+                    {
+                        "id": att.id,
+                        "name": att.name,
+                        "group": needed_group,
+                        "packages": missing_pkgs,
+                        "approx_mb": mb,
+                        "message": msg,
+                    },
+                )
+                out = att.to_dict()
+                out["status"] = "needs_install"
+                out["needed_group"] = needed_group
+                return out
+
+        self._start_attachment_extraction(store, att)
         out = att.to_dict()
         out["status"] = "processing"
         return out
@@ -1510,8 +1573,68 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             if self.path == "/extras/ensure":
-                missing = state.ensure_extras_async()
-                self._send_json(HTTPStatus.OK, {"ok": True, "missing": missing})
+                from butter.attachments.extras import check_missing_extras
+
+                self._send_json(HTTPStatus.OK, {"ok": True, "missing": check_missing_extras()})
+                return
+            if self.path == "/extras/install":
+                from butter.attachments.extras import (
+                    ExtraGroup,
+                    ensure_extra_installed,
+                    set_always_install_enabled,
+                )
+                from butter.attachments.store import AttachmentStore
+
+                grp_raw = str(body.get("group", "ocr")).strip().lower()
+                if grp_raw not in ("ocr", "docs", "search"):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "unknown extra group"})
+                    return
+                grp: ExtraGroup = grp_raw  # type: ignore[assignment]
+                always = bool(body.get("always", False))
+                att_id = str(body.get("attachment_id", "")).strip()
+                if always:
+                    set_always_install_enabled(True)
+                cfg = getattr(state.agent, "config", None)
+                offline = bool(getattr(cfg, "offline", False) or getattr(cfg, "no_web", False))
+
+                def _install_bg() -> None:
+                    ok, msg = ensure_extra_installed(grp, offline=offline)
+                    state.emit_custom_event(
+                        "extras_install_result",
+                        {
+                            "ok": ok,
+                            "group": grp,
+                            "message": msg,
+                            "attachment_id": att_id,
+                            "missing": state.list_integrations().get("missing_extras", {}),
+                        },
+                    )
+                    if ok and att_id:
+                        ws = state._workspace_root()
+                        if ws is not None:
+                            st = AttachmentStore(ws)
+                            meta = st.load_meta(att_id)
+                            if meta is not None:
+                                state._start_attachment_extraction(st, meta)
+
+                threading.Thread(target=_install_bg, daemon=True).start()
+                self._send_json(HTTPStatus.ACCEPTED, {"ok": True, "installing": grp})
+                return
+            if self.path == "/attachments/retry":
+                ws = state._workspace_root()
+                if ws is None:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "no workspace"})
+                    return
+                att_id = str(body.get("id", "")).strip()
+                from butter.attachments.store import AttachmentStore
+
+                st = AttachmentStore(ws)
+                meta = st.load_meta(att_id)
+                if meta is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "attachment not found"})
+                    return
+                state._start_attachment_extraction(st, meta)
+                self._send_json(HTTPStatus.OK, {"ok": True, "status": "processing"})
                 return
             if self.path == "/attachments/clear":
                 ws = state._workspace_root()

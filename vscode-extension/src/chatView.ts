@@ -404,6 +404,29 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         } catch (err) {
           webviewView.webview.postMessage({ type: "notice", message: String(err) });
         }
+      } else if (msg.type === "installExtra" && typeof msg.group === "string") {
+        if (this.client) {
+          try {
+            await this.client.requestJson("POST", "/extras/install", {
+              group: msg.group,
+              always: Boolean(msg.always),
+              attachment_id: typeof msg.attachmentId === "string" ? msg.attachmentId : "",
+            });
+          } catch (err) {
+            webviewView.webview.postMessage({
+              event: "extras_install_result",
+              data: { ok: false, group: msg.group, message: String(err) },
+            });
+          }
+        }
+      } else if (msg.type === "retryAttachment" && typeof msg.id === "string") {
+        if (this.client) {
+          try {
+            await this.client.requestJson("POST", "/attachments/retry", { id: msg.id });
+          } catch (err) {
+            webviewView.webview.postMessage({ type: "notice", message: String(err) });
+          }
+        }
       } else if (msg.type === "clearAttachments") {
         try {
           let count = 0;
@@ -1571,6 +1594,10 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       <span id="settingsAttInfo" class="rule-meta">25 MB/file, 100 MB store</span>
       <button type="button" class="btn btn-no" id="clearAttBtn" style="padding:2px 8px;">Clear Store</button>
     </div>
+    <div class="row" style="justify-content:space-between;align-items:center;">
+      <span id="settingsOcrInfo" class="rule-meta">OCR support: checking...</span>
+      <button type="button" class="btn btn-yes" id="settingsOcrInstallBtn" style="padding:2px 8px;display:none;">Install</button>
+    </div>
     <strong style="margin-top:6px;">Permissions</strong>
     <div class="row">
       <select id="settingsPermSelect" style="flex:1;">
@@ -1588,6 +1615,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div id="busyBar" class="stage-bar" aria-live="polite">
     <span class="spinner" aria-hidden="true"></span>
     <span id="stageText" style="min-width:0;flex:1;white-space:normal;overflow-wrap:anywhere;line-height:1.35;">Thinking...</span>
+  </div>
+  <div id="installCard" style="display:none;margin:0 8px 6px;padding:8px 10px;border:1px solid var(--vscode-panel-border);border-radius:6px;background:var(--vscode-editorWidget-background);font-size:12px;flex-direction:column;gap:6px;">
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span id="installSpin" class="spinner" style="display:none;" aria-hidden="true"></span>
+      <span id="installMsg" style="flex:1;white-space:normal;word-break:break-word;"></span>
+    </div>
+    <div id="installBtns" class="row" style="flex-wrap:wrap;gap:6px;">
+      <button type="button" class="btn btn-yes" id="installNowBtn" style="padding:2px 8px;">Install</button>
+      <button type="button" class="btn btn-no" id="installNotNowBtn" style="padding:2px 8px;">Not now</button>
+      <button type="button" class="btn btn-always" id="installAlwaysBtn" style="padding:2px 8px;">Always install when needed</button>
+      <button type="button" class="btn btn-copy" id="installRetryBtn" style="padding:2px 8px;display:none;">Retry</button>
+    </div>
+  </div>
+  <div id="attPreview" style="display:none;margin:0 8px 6px;padding:8px 10px;border:1px solid var(--vscode-panel-border);border-radius:6px;background:var(--vscode-editor-background);max-height:160px;overflow-y:auto;font-size:11px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+      <strong id="attPreviewTitle">Attachment preview</strong>
+      <button type="button" class="btn btn-no" id="attPreviewClose" style="padding:1px 6px;">×</button>
+    </div>
+    <pre id="attPreviewBody" style="margin:0;white-space:pre-wrap;word-break:break-word;"></pre>
   </div>
   <div class="input-wrap">
     <div id="ctxPopover" class="ctx-popover"></div>
@@ -2034,10 +2080,99 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     const attachBtn = document.getElementById('attachBtn');
     let attachedFiles = [];
     let attachedIds = [];
+    let attElapsedTimer = null;
+    let pendingInstallReq = null;
     let atMatches = [];
     let atIndex = 0;
     let atTimer = null;
     let currentModelKey = '';
+
+    function isAttachmentProcessing(a) {
+      const s = String((a && a.status) || '').toLowerCase();
+      return s === 'processing' || s === 'uploading' || s.indexOf('reading') === 0 || s.indexOf('extracting') === 0 || s.indexOf('first ocr') === 0;
+    }
+
+    function ensureAttElapsedTimer() {
+      const anyProc = attachedIds.some(isAttachmentProcessing);
+      if (anyProc && !attElapsedTimer) {
+        attElapsedTimer = setInterval(() => {
+          if (!attachedIds.some(isAttachmentProcessing)) {
+            clearInterval(attElapsedTimer);
+            attElapsedTimer = null;
+            return;
+          }
+          renderChips();
+        }, 1000);
+      } else if (!anyProc && attElapsedTimer) {
+        clearInterval(attElapsedTimer);
+        attElapsedTimer = null;
+      }
+    }
+
+    function showInstallCard(req) {
+      pendingInstallReq = req;
+      const card = document.getElementById('installCard');
+      const msgEl = document.getElementById('installMsg');
+      const spin = document.getElementById('installSpin');
+      const retryBtn = document.getElementById('installRetryBtn');
+      const nowBtn = document.getElementById('installNowBtn');
+      const notNowBtn = document.getElementById('installNotNowBtn');
+      const alwaysBtn = document.getElementById('installAlwaysBtn');
+      if (!card || !msgEl) return;
+      msgEl.textContent = req.message || 'To read images (OCR), Butter needs: rapidocr, onnxruntime, pillow (about 60 MB). Install now?';
+      if (spin) spin.style.display = 'none';
+      if (retryBtn) retryBtn.style.display = 'none';
+      if (nowBtn) nowBtn.style.display = '';
+      if (notNowBtn) notNowBtn.style.display = '';
+      if (alwaysBtn) alwaysBtn.style.display = '';
+      card.style.display = 'flex';
+    }
+
+    function triggerExtraInstall(always) {
+      if (!pendingInstallReq) return;
+      const msgEl = document.getElementById('installMsg');
+      const spin = document.getElementById('installSpin');
+      const nowBtn = document.getElementById('installNowBtn');
+      const notNowBtn = document.getElementById('installNotNowBtn');
+      const alwaysBtn = document.getElementById('installAlwaysBtn');
+      const retryBtn = document.getElementById('installRetryBtn');
+      if (spin) spin.style.display = 'inline-block';
+      if (msgEl) msgEl.textContent = 'Installing... (takes about a minute)';
+      if (nowBtn) nowBtn.style.display = 'none';
+      if (notNowBtn) notNowBtn.style.display = 'none';
+      if (alwaysBtn) alwaysBtn.style.display = 'none';
+      if (retryBtn) retryBtn.style.display = 'none';
+      vscode.postMessage({
+        type: 'installExtra',
+        group: pendingInstallReq.group || 'ocr',
+        always: Boolean(always),
+        attachmentId: pendingInstallReq.id || '',
+      });
+    }
+
+    if (document.getElementById('installNowBtn')) {
+      document.getElementById('installNowBtn').onclick = () => triggerExtraInstall(false);
+      document.getElementById('installAlwaysBtn').onclick = () => triggerExtraInstall(true);
+      document.getElementById('installRetryBtn').onclick = () => triggerExtraInstall(false);
+      document.getElementById('installNotNowBtn').onclick = () => {
+        const card = document.getElementById('installCard');
+        if (card) card.style.display = 'none';
+        if (pendingInstallReq && pendingInstallReq.id) {
+          const item = attachedIds.find((x) => x.id === pendingInstallReq.id);
+          if (item) {
+            item.status = 'needs_install';
+            item.needed_group = pendingInstallReq.group || 'ocr';
+            renderChips();
+          }
+        }
+      };
+    }
+    if (document.getElementById('attPreviewClose')) {
+      document.getElementById('attPreviewClose').onclick = () => {
+        const pv = document.getElementById('attPreview');
+        if (pv) pv.style.display = 'none';
+      };
+    }
 
     function renderChips() {
       chipsBar.innerHTML = '';
@@ -2060,10 +2195,81 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       for (const a of attachedIds) {
         const chip = document.createElement('span');
         chip.className = 'chip';
-        const tok = a.tokens_estimate ? ' (~' + a.tokens_estimate + ' tok)' : '';
-        const st = a.status && a.status !== 'ready' ? ' [' + a.status + ']' : '';
-        chip.textContent = (a.name || a.id) + tok + st;
-        chip.title = 'Attachment ' + a.id + ' (' + (a.kind || 'file') + ')';
+        const st = String(a.status || 'ready');
+        const name = a.name || a.id;
+        if (isAttachmentProcessing(a)) {
+          const sp = document.createElement('span');
+          sp.className = 'spinner';
+          sp.style.cssText = 'width:10px;height:10px;margin-right:4px;';
+          chip.appendChild(sp);
+          const elapsed = a._startedAt ? Math.max(0, Math.round((Date.now() - a._startedAt) / 1000)) : 0;
+          const stageLbl = a.stageText || 'Uploading...';
+          const ocrTag = (a.kind === 'image' || stageLbl.toLowerCase().indexOf('ocr') >= 0) ? ' (OCR ' + elapsed + 's)' : ' (' + elapsed + 's)';
+          const txt = document.createElement('span');
+          txt.textContent = name + ' · ' + stageLbl + ocrTag;
+          chip.appendChild(txt);
+          if (a.kind === 'image') {
+            chip.title = 'First OCR run loads the model, it can take ~20 s';
+          }
+        } else if (st === 'needs_install') {
+          const grp = (a.needed_group || 'ocr').toUpperCase();
+          const txt = document.createElement('span');
+          txt.textContent = name + ' — needs ' + grp + ' support ';
+          chip.appendChild(txt);
+          const instB = document.createElement('button');
+          instB.type = 'button';
+          instB.textContent = 'Install ' + grp;
+          instB.style.marginRight = '4px';
+          instB.onclick = () => {
+            showInstallCard({
+              id: a.id,
+              name,
+              group: a.needed_group || 'ocr',
+              message: 'To read images (OCR), Butter needs: rapidocr, onnxruntime, pillow (about 60 MB). Install now?',
+            });
+          };
+          chip.appendChild(instB);
+        } else if (st === 'failed') {
+          chip.style.borderColor = 'var(--vscode-errorForeground)';
+          const txt = document.createElement('span');
+          txt.textContent = name + ' — ' + (a.error || 'failed') + ' ';
+          chip.appendChild(txt);
+          const retryB = document.createElement('button');
+          retryB.type = 'button';
+          retryB.textContent = 'Retry';
+          retryB.style.marginRight = '4px';
+          retryB.onclick = () => {
+            a.status = 'processing';
+            a.stageText = 'Retrying...';
+            a._startedAt = Date.now();
+            renderChips();
+            vscode.postMessage({ type: 'retryAttachment', id: a.id });
+          };
+          chip.appendChild(retryB);
+        } else {
+          const txt = document.createElement('span');
+          txt.style.cursor = 'pointer';
+          if (a.no_text_image || (a.kind === 'image' && a.word_count === 0)) {
+            txt.textContent = '✓ ' + name + ' - no text found (image only)';
+          } else if (typeof a.word_count === 'number') {
+            const prefix = a.kind === 'image' ? 'OCR found ' : 'found ';
+            txt.textContent = '✓ ' + name + ' - ' + prefix + a.word_count + ' words (~' + (a.tokens_estimate || 0) + ' tok)';
+          } else {
+            txt.textContent = '✓ ' + name + (a.tokens_estimate ? ' (~' + a.tokens_estimate + ' tok)' : '');
+          }
+          txt.title = 'Click to preview extracted text';
+          txt.onclick = () => {
+            const pv = document.getElementById('attPreview');
+            const pvTitle = document.getElementById('attPreviewTitle');
+            const pvBody = document.getElementById('attPreviewBody');
+            if (pv && pvTitle && pvBody) {
+              pvTitle.textContent = name + ' — extracted preview';
+              pvBody.textContent = a.preview || '(No extracted text available.)';
+              pv.style.display = 'block';
+            }
+          };
+          chip.appendChild(txt);
+        }
         const rm = document.createElement('button');
         rm.type = 'button';
         rm.textContent = '×';
@@ -2074,6 +2280,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         chip.appendChild(rm);
         chipsBar.appendChild(chip);
       }
+      ensureAttElapsedTimer();
     }
 
     function uploadBrowserFile(file, source) {
@@ -2618,6 +2825,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     function sendPrompt() {
       const p = promptEl.value.trim();
       if (!p) return;
+      if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       if (taskRunning) {
         const warn = document.createElement('div');
         warn.className = 'notice';
@@ -2725,6 +2940,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
     });
 
     document.getElementById('send').onclick = () => {
+      if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       if (taskRunning) {
         baseStageLabel = 'Stopping...';
         updateBusyLabel();
@@ -3080,6 +3303,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       document.getElementById('mcpAddBtn').onclick = () => {
         const sel = document.getElementById('mcpPresetSel');
         if (sel) vscode.postMessage({ type: 'mcpControl', action: 'add', name: sel.value });
+      };
+    }
+    if (document.getElementById('settingsOcrInstallBtn')) {
+      document.getElementById('settingsOcrInstallBtn').onclick = () => {
+        showInstallCard({
+          group: 'ocr',
+          message: 'To read images (OCR), Butter needs: rapidocr, onnxruntime, pillow (about 60 MB). Install now?',
+        });
+        showPage(null);
       };
     }
     if (document.getElementById('clearAttBtn')) {
@@ -3482,10 +3714,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         renderSettingsMcp(integ.mcp_servers || []);
         const attEl = document.getElementById('settingsAttInfo');
+        const ocrEl = document.getElementById('settingsOcrInfo');
+        const ocrBtn = document.getElementById('settingsOcrInstallBtn');
+        const miss = integ.missing_extras || {};
+        const ocrReady = !Array.isArray(miss.ocr) || miss.ocr.length === 0;
         if (attEl) {
-          const miss = integ.missing_extras || {};
-          const ocrReady = !Array.isArray(miss.ocr) || miss.ocr.length === 0;
-          attEl.textContent = (m.attachmentsCount || 0) + ' stored (25 MB/file, 100 MB store) · OCR: ' + (ocrReady ? 'ready' : 'installing/missing');
+          attEl.textContent = (m.attachmentsCount || 0) + ' stored (25 MB/file, 100 MB store)';
+        }
+        if (ocrEl) {
+          ocrEl.textContent = 'OCR support: ' + (ocrReady ? 'installed' : 'not installed');
+        }
+        if (ocrBtn) {
+          ocrBtn.style.display = ocrReady ? 'none' : '';
         }
         return;
       }
@@ -3972,6 +4212,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (m.type !== 'serveEvent') return;
+      if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       if (taskRunning) {
         lastEventAt = Date.now();
       }
@@ -4014,18 +4262,47 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'attachmentUploaded' && m.attachment) {
         const a = m.attachment;
+        a._startedAt = a._startedAt || Date.now();
+        a.stageText = a.status === 'processing' ? (a.kind === 'image' ? 'Reading image (OCR)...' : 'Extracting text...') : '';
         const idx = attachedIds.findIndex((x) => x.id === a.id);
         if (idx >= 0) {
-          attachedIds[idx] = a;
+          attachedIds[idx] = { ...attachedIds[idx], ...a };
         } else {
           attachedIds.push(a);
         }
         renderChips();
       }
+      if (m.event === 'attachment_needs_install' && m.data) {
+        showInstallCard(m.data);
+      }
+      if (m.event === 'extras_install_result' && m.data) {
+        const msgEl = document.getElementById('installMsg');
+        const spin = document.getElementById('installSpin');
+        const retryBtn = document.getElementById('installRetryBtn');
+        const card = document.getElementById('installCard');
+        if (spin) spin.style.display = 'none';
+        if (m.data.ok) {
+          if (msgEl) msgEl.textContent = 'Installed. Reading your image now...';
+          if (m.data.attachment_id) {
+            const item = attachedIds.find((x) => x.id === m.data.attachment_id);
+            if (item) {
+              item.status = 'processing';
+              item.stageText = 'Reading image (OCR)...';
+              item._startedAt = Date.now();
+              renderChips();
+            }
+          }
+          setTimeout(() => { if (card) card.style.display = 'none'; }, 2500);
+        } else {
+          if (msgEl) msgEl.textContent = m.data.message || 'Install failed.';
+          if (retryBtn) retryBtn.style.display = '';
+        }
+      }
       if (m.event === 'attachment_progress' && m.data) {
         const a = attachedIds.find((x) => x.id === m.data.id);
         if (a) {
-          a.status = m.data.total ? ('processing ' + m.data.done + '/' + m.data.total) : 'processing';
+          a.status = 'processing';
+          a.stageText = m.data.stage || ('Processing ' + m.data.done + '/' + m.data.total);
           renderChips();
         }
       }
@@ -4036,11 +4313,18 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           attachedIds[idx] = a;
           renderChips();
         }
+        if (a.no_text_image) {
+          const div = document.createElement('div');
+          div.className = 'notice';
+          div.textContent = (a.name || 'Image') + ': no text found (image only). A vision model is not available, so the model will not see the picture itself.';
+          log.appendChild(div);
+        }
       }
       if (m.event === 'attachment_failed' && m.data) {
         const a = attachedIds.find((x) => x.id === m.data.id);
         if (a) {
           a.status = 'failed';
+          a.error = m.data.error || 'Extraction failed.';
           renderChips();
         }
         const div = document.createElement('div');

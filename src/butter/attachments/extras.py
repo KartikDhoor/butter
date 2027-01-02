@@ -1,19 +1,20 @@
-"""Auto-detection and safe on-demand installation of optional Butter extras."""
+"""Auto-detection, consent persistence, and safe installation of optional Butter extras."""
 
 from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
 import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
 ExtraGroup = Literal["docs", "ocr", "search"]
 
-# Map extra group -> list of (import_module_name, pip_package_name)
 _EXTRA_PACKAGES: dict[ExtraGroup, tuple[tuple[str, str], ...]] = {
     "docs": (
         ("pypdf", "pypdf"),
@@ -29,8 +30,38 @@ _EXTRA_PACKAGES: dict[ExtraGroup, tuple[tuple[str, str], ...]] = {
     "search": (("ddgs", "ddgs"),),
 }
 
+EXTRA_APPROX_MB: dict[ExtraGroup, int] = {
+    "ocr": 60,
+    "docs": 35,
+    "search": 5,
+}
+
 _INSTALL_LOCK = threading.Lock()
 _ATTEMPTED_GROUPS: set[str] = set()
+
+
+def _consent_path(butter_home: Path | None = None) -> Path:
+    home = butter_home if butter_home is not None else (Path.home() / ".butter")
+    return home / "extras_consent.json"
+
+
+def is_always_install_enabled(butter_home: Path | None = None) -> bool:
+    """Return True if the user chose 'Always install when needed'."""
+    p = _consent_path(butter_home)
+    if not p.is_file():
+        return False
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return bool(data.get("always_install", False))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return False
+
+
+def set_always_install_enabled(enabled: bool, butter_home: Path | None = None) -> None:
+    """Persist the user's 'Always install when needed' preference."""
+    p = _consent_path(butter_home)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"always_install": bool(enabled)}, indent=2), encoding="utf-8")
 
 
 def check_missing_extras() -> dict[ExtraGroup, list[str]]:
@@ -65,7 +96,7 @@ def ensure_extra_installed(
     force_in_test: bool = False,
     timeout_s: float = 180.0,
 ) -> tuple[bool, str]:
-    """Ensure optional packages for ``group`` are installed; install via pip if missing."""
+    """Install missing optional packages for ``group`` via pip."""
     missing = check_missing_extras().get(group, [])
     if not missing:
         return True, f"{group} already installed"
@@ -73,11 +104,10 @@ def ensure_extra_installed(
         return False, f"Missing {group} packages ({', '.join(missing)}); auto-install skipped."
 
     with _INSTALL_LOCK:
-        # Re-check inside lock
         missing = check_missing_extras().get(group, [])
         if not missing:
             return True, f"{group} already installed"
-        if group in _ATTEMPTED_GROUPS:
+        if group in _ATTEMPTED_GROUPS and not force_in_test:
             return False, f"Auto-install for {group} already attempted this session."
         _ATTEMPTED_GROUPS.add(group)
 

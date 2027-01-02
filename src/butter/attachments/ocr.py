@@ -65,8 +65,13 @@ def get_ocr_engine(on_progress: Callable[[str], None] | None = None) -> object |
         try:
             mod = importlib.import_module("rapidocr")
         except ImportError:
-            from butter.attachments.extras import ensure_extra_installed
+            from butter.attachments.extras import (
+                ensure_extra_installed,
+                is_always_install_enabled,
+            )
 
+            if not is_always_install_enabled():
+                return None
             ok, _ = ensure_extra_installed("ocr", on_progress=on_progress)
             if not ok:
                 return None

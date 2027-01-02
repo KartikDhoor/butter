@@ -94,6 +94,8 @@ class TextCodeExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        if on_progress is not None:
+            on_progress(1, 1, "Extracting text...")
         raw = path.read_bytes()
         text, line_endings, warnings = _decode_text_bytes(raw)
         if not text:
@@ -144,6 +146,8 @@ class CsvExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        if on_progress is not None:
+            on_progress(1, 1, "Extracting text...")
         raw = path.read_bytes()
         text, line_endings, warnings = _decode_text_bytes(raw)
         if not text.strip():
@@ -245,6 +249,8 @@ class PdfExtractor:
                     extractor=self.name,
                 )
 
+        if on_progress is not None:
+            on_progress(1, 1, "Extracting text...")
         warnings: list[str] = []
         raw_pages: list[str] = []
         try:
@@ -263,7 +269,7 @@ class PdfExtractor:
                 )
             for idx in range(total):
                 if on_progress is not None:
-                    on_progress(idx + 1, total, "extract_pdf")
+                    on_progress(idx + 1, total, f"Reading page {idx + 1}/{total}...")
                 txt = reader.pages[idx].extract_text() or ""
                 raw_pages.append(txt.strip())
         except Exception as exc:
@@ -283,7 +289,11 @@ class PdfExtractor:
                 try:
                     for pos, page_idx in enumerate(scanned_indices, start=1):
                         if on_progress is not None:
-                            on_progress(pos, len(scanned_indices), "ocr_pdf_page")
+                            on_progress(
+                                pos,
+                                len(scanned_indices),
+                                f"Reading page {page_idx + 1}/{total} (OCR)...",
+                            )
                         page = pdf_doc[page_idx]
                         try:
                             bitmap = page.render(scale=180 / 72)
@@ -352,6 +362,8 @@ class DocxExtractor:
                     confidence=0.0,
                     extractor=self.name,
                 )
+        if on_progress is not None:
+            on_progress(1, 1, "Extracting text...")
         try:
             doc = docx_mod.Document(str(path))
             parts: list[str] = []
@@ -409,6 +421,8 @@ class XlsxExtractor:
                     confidence=0.0,
                     extractor=self.name,
                 )
+        if on_progress is not None:
+            on_progress(1, 1, "Extracting text...")
         warnings: list[str] = []
         sections: list[str] = []
         wb_f = None
@@ -472,10 +486,18 @@ class ImageExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        if on_progress is not None:
+            on_progress(0, 1, "Reading image (OCR)...")
         raw = path.read_bytes()
         ocr_res = ocr_image_bytes(
             raw,
-            on_progress=(lambda msg: on_progress(0, 1, msg)) if on_progress else None,
+            on_progress=(
+                lambda msg: on_progress(0, 1, "First OCR run loads the model, it can take ~20 s")
+                if "loading" in msg.lower()
+                else on_progress(0, 1, msg)
+            )
+            if on_progress
+            else None,
         )
         if ocr_res.text:
             return ExtractResult(

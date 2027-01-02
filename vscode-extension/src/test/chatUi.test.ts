@@ -199,7 +199,21 @@ test("Reload triggers /extras/ensure and settings shows OCR status", () => {
     "utf8"
   );
   assert.ok(src.includes("/extras/ensure"));
-  assert.ok(src.includes("OCR: "));
+  assert.ok(src.includes("OCR support:"));
+});
+
+test("Items 8-10: install card, progress stages, word count preview, no-text image, and send guard", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes('id="installCard"'));
+  assert.ok(html.includes("Always install when needed"));
+  assert.ok(html.includes("Installing... (takes about a minute)"));
+  assert.ok(html.includes("Installed. Reading your image now..."));
+  assert.ok(html.includes("needs "));
+  assert.ok(html.includes("First OCR run loads the model, it can take ~20 s"));
+  assert.ok(html.includes("no text found (image only)"));
+  assert.ok(html.includes("A vision model is not available, so the model will not see the picture itself."));
+  assert.ok(html.includes("Attachment still processing"));
+  assert.ok(html.includes('id="attPreview"'));
 });
 
 

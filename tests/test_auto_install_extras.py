@@ -53,19 +53,50 @@ def test_check_missing_extras_and_auto_install(monkeypatch: pytest.MonkeyPatch) 
     assert "skipped" in msg_off
 
 
-def test_serve_ensure_extras_endpoint_state(
+def test_serve_needs_install_event_and_install_continues_extraction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import base64
+    import time
+
     ag = build_agent(model="qwen2.5-coder:3b", provider=_DummyProv(), workspace_path=tmp_path)
     state = ServeState(ag)
+    events: list[tuple[str, dict]] = []
+    orig_emit = state.emit_custom_event
+    def _rec_emit(name: str, data: dict) -> None:
+        events.append((name, data))
+        orig_emit(name, data)
+
+    state.emit_custom_event = _rec_emit  # type: ignore[method-assign]
+
     monkeypatch.setattr(
         extras_mod,
-        "ensure_all_missing_extras",
-        lambda **kw: {
-            "ocr": (True, "ocr already installed"),
-            "docs": (True, "ok"),
-            "search": (True, "ok"),
-        },
+        "check_missing_extras",
+        lambda: {"ocr": ["rapidocr", "onnxruntime", "pillow"], "docs": [], "search": []},
     )
-    missing = state.ensure_extras_async()
-    assert set(missing.keys()) == {"docs", "ocr", "search"}
+    monkeypatch.setattr(extras_mod, "is_always_install_enabled", lambda: False)
+
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde"
+    )
+    res = state.upload_attachment(
+        name="figure-65.png",
+        content_base64=base64.b64encode(png_bytes).decode("ascii"),
+        source="drop",
+    )
+    assert res["status"] == "needs_install"
+    assert any(n == "attachment_needs_install" and "60 MB" in d["message"] for n, d in events)
+
+    # Progress & word_count / no_text_image emitted when extraction runs
+    from butter.attachments.store import AttachmentStore
+
+    store = AttachmentStore(tmp_path)
+    meta = store.load_meta(res["id"])
+    assert meta is not None
+    state._start_attachment_extraction(store, meta)
+    for _ in range(40):
+        if any(n in ("attachment_ready", "attachment_failed") for n, _ in events):
+            break
+        time.sleep(0.05)
+    assert any(n == "attachment_progress" for n, _ in events)
