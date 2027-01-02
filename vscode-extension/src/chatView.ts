@@ -266,7 +266,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           webviewView.webview.postMessage({ type: "notice", message: `Report unavailable: ${String(err)}` });
         }
       } else if (msg.type === "newSession") {
+        let prevId = "";
+        try {
+          const sList = await this.client.getSessions();
+          const first = Array.isArray(sList.sessions) ? sList.sessions[0] : undefined;
+          if (first && typeof first.id === "string") {
+            prevId = first.id;
+          }
+        } catch {
+          // Ignore
+        }
         await this.client.newSession();
+        if (msg.showToast) {
+          webviewView.webview.postMessage({ type: "sessionSavedToast", previousSessionId: prevId });
+        }
       } else if (
         msg.type === "permission" &&
         typeof msg.id === "string" &&
@@ -1241,8 +1254,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   <div id="statusLine" class="status-line" style="display:none;"></div>
   <div id="cmdPanel">
     <div class="page-hdr">
-      <strong>Commands &amp; Tools</strong>
-      <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">Commands &amp; Tools</strong>
+      <span style="width:24px;"></span>
     </div>
     <button class="hist-item" data-cmd="undo">Undo last edit <span class="hist-meta">/undo</span></button>
     <button class="hist-item" data-cmd="compact">Compact history <span class="hist-meta">/compact</span></button>
@@ -1260,22 +1274,20 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="historyPanel">
     <div class="page-hdr">
-      <strong>History</strong>
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">History</strong>
       <div class="row">
         <button class="btn btn-no" id="tabChats" style="padding:2px 6px;font-size:11px;">Chats</button>
         <button class="btn btn-no" id="tabRuns" style="padding:2px 6px;font-size:11px;">Runs</button>
-        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
       </div>
     </div>
     <div id="historyList">Loading...</div>
   </div>
   <div id="modesPanel">
     <div class="page-hdr">
-      <strong>Custom Orchestration Modes</strong>
-      <div class="row">
-        <button class="btn btn-yes" id="newModeBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
-        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
-      </div>
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">Modes</strong>
+      <button class="btn btn-yes" id="newModeBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
     </div>
     <div id="modesList">Loading...</div>
     <datalist id="knownModelsList"></datalist>
@@ -1316,11 +1328,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="rulesPanel">
     <div class="page-hdr">
-      <strong>Workspace Rules (.butter/rules)</strong>
-      <div class="row">
-        <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
-        <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
-      </div>
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">Workspace Rules</strong>
+      <button class="btn btn-yes" id="newRuleBtn" style="padding:2px 8px;font-size:11px;">+ New</button>
     </div>
     <div id="rulesError" class="status-line err" style="display:none;padding:2px 0;border:none;"></div>
     <div id="rulesList">Loading...</div>
@@ -1342,8 +1352,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
   </div>
   <div id="settingsPanel">
     <div class="page-hdr">
-      <strong>Settings &amp; API Keys</strong>
-      <button type="button" class="back-btn" data-back="chat">&larr; Chat</button>
+      <button type="button" class="back-btn" data-back="prev" title="Back">&larr;</button>
+      <strong style="flex:1;text-align:center;white-space:nowrap;">Settings &amp; API Keys</strong>
+      <span style="width:24px;"></span>
     </div>
     <span class="rule-meta">Saved once locally — no login required.</span>
     <div id="keysStatus" class="row" style="flex-wrap:wrap;gap:4px;"></div>
@@ -1504,10 +1515,19 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       ['settingsPanel', 'settingsBtn']
     ];
     let activePageId = null;
+    const navStack = [];
+    let openedFromHistory = false;
+    let lastSavedChatHtml = '';
+    let lastSavedSessionId = '';
+    let undoToastTimer = null;
 
-    function showPage(panelId) {
-      if (panelId && activePageId === panelId) {
+    function showPage(panelId, opts) {
+      const pushHistory = !(opts && opts.pushHistory === false);
+      if (panelId && activePageId === panelId && !(opts && opts.force)) {
         panelId = null;
+      }
+      if (pushHistory && activePageId !== panelId) {
+        navStack.push(activePageId);
       }
       activePageId = panelId;
       for (const [pid, bid] of pageMap) {
@@ -1524,8 +1544,25 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       if (inChat) { updateScrollBtn(); } else if (scrollBottomBtn) { scrollBottomBtn.classList.remove('open'); }
     }
 
-    for (const backBtn of document.querySelectorAll('[data-back="chat"]')) {
-      backBtn.onclick = () => showPage(null);
+    function goBack() {
+      if (activePageId === null && openedFromHistory) {
+        openedFromHistory = false;
+        showPage('historyPanel', { pushHistory: false, force: true });
+        vscode.postMessage({ type: 'listSessions' });
+        return;
+      }
+      if (navStack.length > 0) {
+        const prev = navStack.pop();
+        showPage(prev ?? null, { pushHistory: false, force: true });
+        return;
+      }
+      if (activePageId !== null) {
+        showPage(null, { pushHistory: false });
+      }
+    }
+
+    for (const backBtn of document.querySelectorAll('[data-back]')) {
+      backBtn.onclick = () => goBack();
     }
 
     // Unified drawer tab strip across all 5 inner panels + Esc to close
@@ -1558,8 +1595,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
     }
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && activePageId !== null) {
-        showPage(null);
+      if (e.key === 'Escape' && (activePageId !== null || openedFromHistory)) {
+        goBack();
       }
     });
 
@@ -2550,15 +2587,97 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       historyList.textContent = 'Loading...';
       vscode.postMessage({ type: 'listRuns' });
     };
-    document.getElementById('newBtn').onclick = () => {
-      showPage(null);
+    function performNewChat() {
+      const hasContent = Boolean(log.querySelector('.user-msg, .ai-msg')) || attachedFiles.length > 0 || attachedIds.length > 0;
+      showPage(null, { pushHistory: false });
+      openedFromHistory = false;
+      if (!hasContent) {
+        if (promptEl) promptEl.focus();
+        return;
+      }
+      lastSavedChatHtml = log.innerHTML;
       log.innerHTML = '';
       activePlanBox = null;
       planActive = false;
       planCopyParts = [];
       isPlanRun = false;
+      attachedFiles = [];
+      attachedIds = [];
+      renderChips();
       renderInitialSplash();
-      vscode.postMessage({ type: 'newSession' });
+      vscode.postMessage({ type: 'newSession', showToast: true });
+    }
+
+    function showNewChatConfirm() {
+      let box = document.getElementById('newChatConfirm');
+      if (box) box.remove();
+      box = document.createElement('div');
+      box.id = 'newChatConfirm';
+      box.className = 'notice';
+      box.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+      const lbl = document.createElement('span');
+      lbl.textContent = 'A task is still running. Stop it and start a new chat?';
+      const acts = document.createElement('div');
+      acts.className = 'row';
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'btn btn-no';
+      stopBtn.textContent = 'Stop & New';
+      stopBtn.onclick = () => {
+        box.remove();
+        vscode.postMessage({ type: 'stopTask' });
+        performNewChat();
+      };
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-copy';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.onclick = () => box.remove();
+      acts.appendChild(stopBtn);
+      acts.appendChild(cancelBtn);
+      box.appendChild(lbl);
+      box.appendChild(acts);
+      log.appendChild(box);
+      scrollToBottomIfPinned(true);
+    }
+
+    function showSavedChatToast(prevId) {
+      lastSavedSessionId = prevId || '';
+      const old = document.getElementById('newChatToast');
+      if (old) old.remove();
+      if (undoToastTimer) clearTimeout(undoToastTimer);
+      const toast = document.createElement('div');
+      toast.id = 'newChatToast';
+      toast.className = 'notice';
+      toast.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+      const txt = document.createElement('span');
+      txt.textContent = 'Chat saved to History. Started a new chat.';
+      const undo = document.createElement('button');
+      undo.type = 'button';
+      undo.className = 'btn btn-copy';
+      undo.textContent = 'Undo';
+      undo.onclick = () => {
+        toast.remove();
+        if (lastSavedSessionId) {
+          vscode.postMessage({ type: 'loadSession', id: lastSavedSessionId });
+        } else if (lastSavedChatHtml) {
+          log.innerHTML = lastSavedChatHtml;
+        }
+      };
+      toast.appendChild(txt);
+      toast.appendChild(undo);
+      log.appendChild(toast);
+      undoToastTimer = setTimeout(() => {
+        if (toast.parentNode) toast.remove();
+      }, 10000);
+    }
+
+    document.getElementById('newBtn').onclick = () => {
+      if (typeof taskRunning !== 'undefined' && taskRunning) {
+        showNewChatConfirm();
+        return;
+      }
+      performNewChat();
     };
     document.getElementById('settingsBtn').onclick = () => {
       showPage('settingsPanel');
@@ -3293,15 +3412,33 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           btn.appendChild(title);
           btn.appendChild(meta);
           btn.onclick = () => {
-            showPage(null);
+            openedFromHistory = true;
+            navStack.length = 0;
+            showPage(null, { pushHistory: false });
             vscode.postMessage({ type: 'loadSession', id: s.id });
           };
           historyList.appendChild(btn);
         }
         return;
       }
+      if (m.type === 'sessionSavedToast') {
+        showSavedChatToast(m.previousSessionId || '');
+        return;
+      }
       if (m.type === 'sessionLoaded') {
         log.innerHTML = '';
+        if (openedFromHistory) {
+          const backBar = document.createElement('div');
+          backBar.className = 'notice';
+          backBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;';
+          const bBtn = document.createElement('button');
+          bBtn.type = 'button';
+          bBtn.className = 'btn btn-copy';
+          bBtn.textContent = '← Back to History';
+          bBtn.onclick = () => goBack();
+          backBar.appendChild(bBtn);
+          log.appendChild(backBar);
+        }
         if (Array.isArray(m.messages)) {
           for (const msg of m.messages) {
             const empOrSplash = log.querySelector('.empty-box, .splash-box');

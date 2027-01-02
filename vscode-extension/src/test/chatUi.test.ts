@@ -124,6 +124,17 @@ test("Block 13I panels include unified tabs, readable dates, built-in rules, and
   assert.ok(html.includes('id="settingsSummary"'));
 });
 
+test("Block A: new chat busy confirm, saved toast with undo, and back from history", () => {
+  const html = loadChatViewHtml();
+  assert.ok(html.includes("A task is still running. Stop it and start a new chat?"));
+  assert.ok(html.includes("Stop & New"));
+  assert.ok(html.includes("Chat saved to History. Started a new chat."));
+  assert.ok(html.includes("showSavedChatToast"));
+  assert.ok(html.includes("openedFromHistory"));
+  assert.ok(html.includes("← Back to History"));
+  assert.ok(html.includes("goBack()"));
+});
+
 
 
 
