@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from butter.attachments.chunker import chunk_markdown
 from butter.attachments.models import Attachment, AttachmentKind, estimate_attachment_tokens
@@ -223,17 +223,27 @@ class PdfExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        pypdf: Any = None
         try:
             pypdf = importlib.import_module("pypdf")
         except ImportError:
-            return ExtractResult(
-                text_md="",
-                warnings=(
-                    "PDF extraction requires optional extra: pip install butter-agent[docs]",
-                ),
-                confidence=0.0,
-                extractor=self.name,
-            )
+            from butter.attachments.extras import ensure_extra_installed
+
+            ok, _ = ensure_extra_installed("docs")
+            if ok:
+                try:
+                    pypdf = importlib.import_module("pypdf")
+                except ImportError:
+                    pypdf = None
+            if pypdf is None:
+                return ExtractResult(
+                    text_md="",
+                    warnings=(
+                        "PDF extraction requires optional extra: pip install butter-agent[docs]",
+                    ),
+                    confidence=0.0,
+                    extractor=self.name,
+                )
 
         warnings: list[str] = []
         raw_pages: list[str] = []
@@ -321,17 +331,27 @@ class DocxExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        docx_mod: Any = None
         try:
             docx_mod = importlib.import_module("docx")
         except ImportError:
-            return ExtractResult(
-                text_md="",
-                warnings=(
-                    "DOCX extraction requires optional extra: pip install butter-agent[docs]",
-                ),
-                confidence=0.0,
-                extractor=self.name,
-            )
+            from butter.attachments.extras import ensure_extra_installed
+
+            ok, _ = ensure_extra_installed("docs")
+            if ok:
+                try:
+                    docx_mod = importlib.import_module("docx")
+                except ImportError:
+                    docx_mod = None
+            if docx_mod is None:
+                return ExtractResult(
+                    text_md="",
+                    warnings=(
+                        "DOCX extraction requires optional extra: pip install butter-agent[docs]",
+                    ),
+                    confidence=0.0,
+                    extractor=self.name,
+                )
         try:
             doc = docx_mod.Document(str(path))
             parts: list[str] = []
@@ -368,17 +388,27 @@ class XlsxExtractor:
         *,
         on_progress: ProgressCallback | None = None,
     ) -> ExtractResult:
+        openpyxl: Any = None
         try:
             openpyxl = importlib.import_module("openpyxl")
         except ImportError:
-            return ExtractResult(
-                text_md="",
-                warnings=(
-                    "XLSX extraction requires optional extra: pip install butter-agent[docs]",
-                ),
-                confidence=0.0,
-                extractor=self.name,
-            )
+            from butter.attachments.extras import ensure_extra_installed
+
+            ok, _ = ensure_extra_installed("docs")
+            if ok:
+                try:
+                    openpyxl = importlib.import_module("openpyxl")
+                except ImportError:
+                    openpyxl = None
+            if openpyxl is None:
+                return ExtractResult(
+                    text_md="",
+                    warnings=(
+                        "XLSX extraction requires optional extra: pip install butter-agent[docs]",
+                    ),
+                    confidence=0.0,
+                    extractor=self.name,
+                )
         warnings: list[str] = []
         sections: list[str] = []
         wb_f = None

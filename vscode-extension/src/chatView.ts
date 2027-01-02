@@ -75,6 +75,7 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (msg.type === "webviewReady") {
+        this.client?.requestJson("POST", "/extras/ensure", {}).catch(() => {});
         try {
           const settingsRes = await this.client.requestJson("GET", "/settings");
           if (typeof settingsRes.provider === "string" && typeof settingsRes.model === "string" && settingsRes.model) {
@@ -3482,7 +3483,9 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         renderSettingsMcp(integ.mcp_servers || []);
         const attEl = document.getElementById('settingsAttInfo');
         if (attEl) {
-          attEl.textContent = (m.attachmentsCount || 0) + ' stored (25 MB/file, 100 MB store)';
+          const miss = integ.missing_extras || {};
+          const ocrReady = !Array.isArray(miss.ocr) || miss.ocr.length === 0;
+          attEl.textContent = (m.attachmentsCount || 0) + ' stored (25 MB/file, 100 MB store) · OCR: ' + (ocrReady ? 'ready' : 'installing/missing');
         }
         return;
       }

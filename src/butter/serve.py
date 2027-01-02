@@ -658,14 +658,50 @@ class ServeState:
         scored.sort(key=lambda t: (t[0], t[1], t[2]))
         return [t[3] for t in scored[:cap]]
 
+    def ensure_extras_async(self) -> dict[str, list[str]]:
+        from butter.attachments.extras import check_missing_extras, ensure_all_missing_extras
+
+        missing = check_missing_extras()
+        has_missing = any(missing.values())
+        cfg = getattr(self.agent, "config", None)
+        offline = bool(getattr(cfg, "offline", False) or getattr(cfg, "no_web", False))
+        if has_missing and not offline and not getattr(self, "_extras_install_started", False):
+            self._extras_install_started = True
+
+            def _bg() -> None:
+                res = ensure_all_missing_extras(
+                    offline=offline,
+                    on_progress=lambda msg: self.agent.event_bus.emit(
+                        ContextNotice(message=f"[extras] {msg}")
+                    ),
+                )
+                installed = [
+                    g for g, (ok, msg) in res.items() if ok and msg.startswith("Installed")
+                ]
+                if installed:
+                    self.agent.event_bus.emit(
+                        ContextNotice(
+                            message=f"[extras] Installed optional extras: {', '.join(installed)}"
+                        )
+                    )
+                self.emit_custom_event(
+                    "extras_ready",
+                    {"missing": check_missing_extras()},
+                )
+
+            threading.Thread(target=_bg, daemon=True).start()
+        return {str(k): v for k, v in missing.items()}
+
     def list_integrations(self) -> dict[str, Any]:
         ws = self._workspace_root()
+        from butter.attachments.extras import check_missing_extras
         from butter.mcp.presets import list_mcp_servers_summary
         from butter.web.setup import managed_searxng_status
 
         return {
             "searxng": managed_searxng_status(),
             "mcp_servers": list_mcp_servers_summary(ws) if ws is not None else [],
+            "missing_extras": check_missing_extras(),
         }
 
     def list_attachments(self) -> list[dict[str, Any]]:
@@ -1472,6 +1508,10 @@ def _make_handler(state: ServeState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     HTTPStatus.OK, {"ok": state.delete_attachment(att_id)}
                 )
+                return
+            if self.path == "/extras/ensure":
+                missing = state.ensure_extras_async()
+                self._send_json(HTTPStatus.OK, {"ok": True, "missing": missing})
                 return
             if self.path == "/attachments/clear":
                 ws = state._workspace_root()

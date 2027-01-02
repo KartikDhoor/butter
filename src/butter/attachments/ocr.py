@@ -64,15 +64,23 @@ def get_ocr_engine(on_progress: Callable[[str], None] | None = None) -> object |
             return _OCR_INSTANCE
         try:
             mod = importlib.import_module("rapidocr")
-            rapid_cls = getattr(mod, "RapidOCR", None)
-            if rapid_cls is None:
-                return None
-            if on_progress is not None:
-                on_progress("loading OCR")
-            _OCR_INSTANCE = rapid_cls()
-            return _OCR_INSTANCE
         except ImportError:
+            from butter.attachments.extras import ensure_extra_installed
+
+            ok, _ = ensure_extra_installed("ocr", on_progress=on_progress)
+            if not ok:
+                return None
+            try:
+                mod = importlib.import_module("rapidocr")
+            except ImportError:
+                return None
+        rapid_cls = getattr(mod, "RapidOCR", None)
+        if rapid_cls is None:
             return None
+        if on_progress is not None:
+            on_progress("loading OCR")
+        _OCR_INSTANCE = rapid_cls()
+        return _OCR_INSTANCE
 
 
 def ocr_image_bytes(

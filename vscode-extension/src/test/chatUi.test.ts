@@ -191,6 +191,17 @@ test("Webview script parses cleanly with vm.Script (no template-literal syntax e
   new vm.Script(match[1]);
 });
 
+test("Reload triggers /extras/ensure and settings shows OCR status", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "..", "src", "chatView.ts"),
+    "utf8"
+  );
+  assert.ok(src.includes("/extras/ensure"));
+  assert.ok(src.includes("OCR: "));
+});
+
 
 
 

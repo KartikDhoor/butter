@@ -3230,6 +3230,21 @@ def _run_interactive_chat_impl(
     slash_registry.register("/quit", "/quit", "Exit Butter", _cmd_exit)
 
     if (
+        not agent.config.offline
+        and not agent.config.no_web
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+        and os.environ.get("BUTTER_NO_AUTO_INSTALL") != "1"
+    ):
+        def _cli_ensure_extras() -> None:
+            from butter.attachments.extras import check_missing_extras, ensure_all_missing_extras
+
+            missing = check_missing_extras()
+            if any(missing.values()):
+                ensure_all_missing_extras(offline=False)
+
+        threading.Thread(target=_cli_ensure_extras, daemon=True).start()
+
+    if (
         _should_use_tui(plain=plain)
         and input_fn is None
         and sys.stdin.isatty()
