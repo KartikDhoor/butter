@@ -236,6 +236,18 @@ test("Items 1-7: upload error handling, 48px image thumbnail, paste screenshot n
   assert.ok(html.includes("An image is on the clipboard but could not be read."));
   assert.ok(html.includes("needs PDF/Office support"));
   assert.ok(html.includes("about 10 MB"));
+
+  // Regression: attachmentAttaching/Uploaded/Failed must run before the serveEvent guard,
+  // and the send guard must not be inside the serveEvent handler.
+  const idxAttaching = html.indexOf("m.type === 'attachmentAttaching'");
+  const idxUploaded = html.indexOf("m.type === 'attachmentUploaded'");
+  const idxFailed = html.indexOf("m.type === 'attachmentFailed'");
+  const idxServeGuard = html.indexOf("if (m.type !== 'serveEvent') return;");
+  assert.ok(idxAttaching > 0 && idxAttaching < idxServeGuard);
+  assert.ok(idxUploaded > 0 && idxUploaded < idxServeGuard);
+  assert.ok(idxFailed > 0 && idxFailed < idxServeGuard);
+  const idxSendGuard = html.indexOf("Attachment still processing");
+  assert.ok(idxSendGuard > 0 && idxSendGuard < idxServeGuard);
 });
 
 

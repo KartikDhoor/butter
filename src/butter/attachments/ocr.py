@@ -84,6 +84,9 @@ def get_ocr_engine(on_progress: Callable[[str], None] | None = None) -> object |
             return None
         if on_progress is not None:
             on_progress("loading OCR")
+        import logging
+
+        logging.getLogger("RapidOCR").setLevel(logging.ERROR)
         _OCR_INSTANCE = rapid_cls()
         return _OCR_INSTANCE
 

@@ -130,10 +130,15 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     });
     serverProc.stderr?.on("data", (chunk: Buffer) => {
-      const errTxt = chunk.toString("utf8").trim();
-      if (errTxt) {
-        chatProvider.postStatus(errTxt.split("\n")[0], true);
+      const clean = chunk.toString("utf8").replace(/\x1b\[[0-9;]*m/g, "").trim();
+      if (!clean) {
+        return;
       }
+      const firstLine = clean.split("\n").find((l) => l.trim().length > 0)?.trim() ?? "";
+      if (!firstLine || /^\[?(INFO|DEBUG)\]?/i.test(firstLine)) {
+        return;
+      }
+      chatProvider.postStatus(firstLine, true);
     });
     serverProc.on("error", (err) => {
       chatProvider.postStatus(`Failed to start Butter: ${err.message}`, true);

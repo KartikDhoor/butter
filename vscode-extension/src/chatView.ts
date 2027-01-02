@@ -3033,6 +3033,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
           return;
         }
       }
+      if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       atMenu.classList.remove('open');
       planCopyParts = [];
       isPlanRun = false;
@@ -3092,6 +3100,14 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         attachedFiles.push(item);
         renderChips();
       }
+      if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
       atMenu.classList.remove('open');
       promptEl.focus();
     }
@@ -3109,7 +3125,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       const before = promptEl.value.slice(0, pos);
       const m = before.match(/(^|\s)@([^\s@]*)$/);
       if (!m) {
-        atMenu.classList.remove('open');
+        if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
+      atMenu.classList.remove('open');
         return;
       }
       const q = m[2];
@@ -3163,7 +3187,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         if (e.key === 'Escape') {
           e.preventDefault();
-          atMenu.classList.remove('open');
+          if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
+      atMenu.classList.remove('open');
           return;
         }
       }
@@ -4092,7 +4124,15 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
       }
       if (m.type === 'files') {
         if (m.error) {
-          atMenu.classList.remove('open');
+          if (attachedIds.some(isAttachmentProcessing)) {
+        const warn = document.createElement('div');
+        warn.className = 'notice';
+        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
+        log.appendChild(warn);
+        scrollToBottomIfPinned(true);
+        return;
+      }
+      atMenu.classList.remove('open');
           return;
         }
         atMatches = Array.isArray(m.files) ? m.files : [];
@@ -4391,15 +4431,48 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         }
         return;
       }
-      if (m.type !== 'serveEvent') return;
-      if (attachedIds.some(isAttachmentProcessing)) {
-        const warn = document.createElement('div');
-        warn.className = 'notice';
-        warn.textContent = 'Attachment still processing — please wait until extraction finishes.';
-        log.appendChild(warn);
-        scrollToBottomIfPinned(true);
+      if (m.type === 'attachmentAttaching') {
+        const tid = m.tempId || ('tmp-' + Date.now());
+        if (!attachedIds.some((x) => x._tempId === tid || x.id === tid)) {
+          attachedIds.push({
+            id: tid,
+            _tempId: tid,
+            name: m.name || 'file',
+            status: 'processing',
+            stageText: 'Attaching ' + (m.name || 'file') + '...',
+            _startedAt: Date.now(),
+            _thumbUrl: m.previewDataUrl || '',
+          });
+          renderChips();
+        }
         return;
       }
+      if (m.type === 'attachmentUploaded' && m.attachment) {
+        const a = m.attachment;
+        a._startedAt = a._startedAt || Date.now();
+        a.stageText = a.status === 'processing' ? (a.kind === 'image' ? 'Reading image (OCR)...' : 'Extracting text...') : '';
+        const idx = attachedIds.findIndex((x) => (m.tempId && (x._tempId === m.tempId || x.id === m.tempId)) || x.id === a.id);
+        if (idx >= 0) {
+          const prev = attachedIds[idx];
+          attachedIds[idx] = { ...prev, ...a, _thumbUrl: prev._thumbUrl || a._thumbUrl || '' };
+        } else {
+          attachedIds.push(a);
+        }
+        renderChips();
+        return;
+      }
+      if (m.type === 'attachmentFailed') {
+        if (m.tempId) {
+          attachedIds = attachedIds.filter((x) => x._tempId !== m.tempId && x.id !== m.tempId);
+          renderChips();
+        }
+        const div = document.createElement('div');
+        div.className = 'notice';
+        div.textContent = m.error || ('Attachment failed (' + (m.name || 'file') + ')');
+        log.appendChild(div);
+        return;
+      }
+      if (m.type !== 'serveEvent') return;
       if (taskRunning) {
         lastEventAt = Date.now();
       }
@@ -4440,34 +4513,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         div.textContent = m.data.message;
         log.appendChild(div);
       }
-      if (m.type === 'attachmentAttaching') {
-        const tid = m.tempId || ('tmp-' + Date.now());
-        if (!attachedIds.some((x) => x._tempId === tid || x.id === tid)) {
-          attachedIds.push({
-            id: tid,
-            _tempId: tid,
-            name: m.name || 'file',
-            status: 'processing',
-            stageText: 'Attaching ' + (m.name || 'file') + '...',
-            _startedAt: Date.now(),
-            _thumbUrl: m.previewDataUrl || '',
-          });
-          renderChips();
-        }
-      }
-      if (m.type === 'attachmentUploaded' && m.attachment) {
-        const a = m.attachment;
-        a._startedAt = a._startedAt || Date.now();
-        a.stageText = a.status === 'processing' ? (a.kind === 'image' ? 'Reading image (OCR)...' : 'Extracting text...') : '';
-        const idx = attachedIds.findIndex((x) => (m.tempId && (x._tempId === m.tempId || x.id === m.tempId)) || x.id === a.id);
-        if (idx >= 0) {
-          const prev = attachedIds[idx];
-          attachedIds[idx] = { ...prev, ...a, _thumbUrl: prev._thumbUrl || a._thumbUrl || '' };
-        } else {
-          attachedIds.push(a);
-        }
-        renderChips();
-      }
       if (m.event === 'attachment_needs_install' && m.data) {
         showInstallCard(m.data);
       }
@@ -4506,7 +4551,8 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const a = m.data.attachment;
         const idx = attachedIds.findIndex((x) => x.id === a.id);
         if (idx >= 0) {
-          attachedIds[idx] = a;
+          const prev = attachedIds[idx];
+          attachedIds[idx] = { ...prev, ...a, _thumbUrl: prev._thumbUrl || a._thumbUrl || '' };
           renderChips();
         }
         if (a.no_text_image) {
@@ -4526,16 +4572,6 @@ export class ButterChatViewProvider implements vscode.WebviewViewProvider {
         const div = document.createElement('div');
         div.className = 'notice';
         div.textContent = 'Attachment failed (' + (m.data.name || 'file') + '): ' + (m.data.error || 'Extraction failed.');
-        log.appendChild(div);
-      }
-      if (m.type === 'attachmentFailed') {
-        if (m.tempId) {
-          attachedIds = attachedIds.filter((x) => x._tempId !== m.tempId && x.id !== m.tempId);
-          renderChips();
-        }
-        const div = document.createElement('div');
-        div.className = 'notice';
-        div.textContent = m.error || ('Attachment failed (' + (m.name || 'file') + ')');
         log.appendChild(div);
       }
       if (m.event === 'context_budget' && m.data) {
